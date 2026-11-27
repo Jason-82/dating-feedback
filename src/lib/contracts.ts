@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   DATE_OUTCOMES,
+  DISPLAY_OUTCOMES,
   KINDS,
   LINK_STATUSES,
   MET_VIA,
@@ -45,11 +46,14 @@ export const CreateDateBody = z.object({
 });
 export type CreateDateBody = z.infer<typeof CreateDateBody>;
 
+/** dateOfDate and metVia can change only until the date has a link. An outcome can be changed, not cleared. */
 export const UpdateDateBody = z
   .object({
     label: label.optional(),
-    outcome: z.enum(DATE_OUTCOMES).nullable().optional(),
-    askedOn: isoDate.nullable().optional(),
+    dateOfDate: isoDate.optional(),
+    metVia: z.enum(MET_VIA).optional(),
+    outcome: z.enum(DATE_OUTCOMES).optional(),
+    askedOn: isoDate.optional(),
   })
   .refine((body) => Object.keys(body).length > 0, { message: "Nothing to update" });
 export type UpdateDateBody = z.infer<typeof UpdateDateBody>;
@@ -65,6 +69,8 @@ export const DateSummary = z.object({
   dateOfDate: isoDate,
   metVia: z.enum(MET_VIA),
   outcome: z.enum(DATE_OUTCOMES).nullable(),
+  /** The stored outcome as shown: waiting becomes no_reply once the 7-day wait has passed. */
+  displayOutcome: z.enum(DISPLAY_OUTCOMES).nullable(),
   askedOn: isoDate.nullable(),
   outcomeAt: isoDateTime.nullable(),
   createdAt: isoDateTime,
@@ -154,10 +160,12 @@ export const ReportContent = z.object({
     other: z.array(ReportLine),
   }),
   interestChanged: z.array(z.object({ stage: z.enum(STAGES), label: z.string(), count: z.number().int() })),
-  notShown: z.object({
-    total: z.number().int(),
-    byKind: z.object({ fixable: z.number().int(), fit: z.number().int(), no_spark: z.number().int(), external: z.number().int() }),
-  }),
+  /**
+   * Comments raised by only one responder (or not yet categorized): only the total, split into
+   * fixable and fit. One-off no-spark and own-situation comments count in the total but aren't
+   * named, since each is a single code.
+   */
+  notShown: z.object({ total: z.number().int(), fixable: z.number().int(), fit: z.number().int() }),
 });
 export type ReportContent = z.infer<typeof ReportContent>;
 
@@ -196,13 +204,17 @@ export const MeResponse = z.object({
 });
 export type MeResponse = z.infer<typeof MeResponse>;
 
+/** IANA time zone from the browser (Intl.DateTimeFormat().resolvedOptions().timeZone); days are counted in it. */
+const timeZone = z.string().min(1).max(64).regex(/^[A-Za-z0-9_+\-/]+$/);
+
 export const OnboardingBody = z.object({
   ageConfirmed: z.literal(true),
   firstName,
   pronoun: z.enum(PRONOUNS),
+  timeZone: timeZone.optional(),
 });
 export const UpdateAccountBody = z
-  .object({ firstName: firstName.optional(), pronoun: z.enum(PRONOUNS).optional() })
+  .object({ firstName: firstName.optional(), pronoun: z.enum(PRONOUNS).optional(), timeZone: timeZone.optional() })
   .refine((body) => Object.keys(body).length > 0, { message: "Nothing to update" });
 export const DeleteAccountBody = z.object({ confirm: z.literal(true) });
 
@@ -231,7 +243,16 @@ export const ResponderState = z.discriminatedUnion("state", [
     context: z.enum(["single_date", "ended_after_dates"]),
     expiresAt: isoDateTime,
     consentVersion: z.string(),
-    /** Present only on the device that claimed the link (resume cookie). */
+    /**
+     * True when the link's owner opens it in a browser where they're signed in: the pages show a
+     * preview and nothing is saved. Same answer whatever has happened on the link.
+     */
+    preview: z.boolean(),
+    /**
+     * This device's own progress (resume cookie), or null for a device that hasn't confirmed 18+ yet.
+     * A device without the cookie always gets null, whatever has happened on other devices: the
+     * requester holds the link, and nothing here may show whether anyone answered.
+     */
     session: z
       .object({
         quickSubmitted: z.boolean(),
@@ -243,8 +264,6 @@ export const ResponderState = z.discriminatedUnion("state", [
   }),
   z.object({ state: z.literal("expired") }),
   z.object({ state: z.literal("closed") }),
-  /** Claimed by another device: this browser can't use it. */
-  z.object({ state: z.literal("unavailable") }),
 ]);
 export type ResponderState = z.infer<typeof ResponderState>;
 
@@ -254,15 +273,18 @@ export const ConsentResponse = z.union([
   z.object({ ended: z.literal("under_18") }),
 ]);
 
+/**
+ * The quick option (spec: Responder: quick option). worked: codes with a positive line; didntWork: codes
+ * with a negative line (other.no_spark and other.external included, counting toward the 3); when: optional,
+ * refused for a link made for an ending. At least one worked or didn't-work pick is required.
+ */
 export const QuickBody = z
   .object({
-    positives: z.array(z.string().max(64)).max(QUICK_MAX_POSITIVE),
-    negatives: z.array(z.string().max(64)).max(QUICK_MAX_NEGATIVE),
+    worked: z.array(z.string().max(64)).max(QUICK_MAX_POSITIVE),
+    didntWork: z.array(z.string().max(64)).max(QUICK_MAX_NEGATIVE),
     when: z.enum(QUICK_WHEN_OPTIONS.map((o) => o.value) as [string, ...string[]]).nullable(),
   })
-  .refine((b) => b.positives.length + b.negatives.length > 0 || b.when !== null, {
-    message: "Pick at least one option",
-  });
+  .refine((b) => b.worked.length + b.didntWork.length > 0, { message: "Pick at least one option" });
 export type QuickBody = z.infer<typeof QuickBody>;
 
 export const InterviewMessageBody = z.object({ text: z.string().trim().min(1).max(INTERVIEW_LIMITS.maxAnswerChars) });
@@ -302,7 +324,9 @@ export const SafetyQueueResponse = z.object({
       overdue: z.boolean(),
     }),
   ),
-  flags: z.array(z.object({ id: z.uuid(), userId: z.uuid(), reason: z.enum(["stops", "safety_report"]), createdAt: isoDateTime })),
+  flags: z.array(
+    z.object({ id: z.uuid(), userId: z.uuid(), reason: z.enum(["stops", "safety_report", "fast_answers"]), createdAt: isoDateTime }),
+  ),
 });
 
 export const StaffReasonBody = z.object({ reason: z.string().trim().min(3).max(500) });

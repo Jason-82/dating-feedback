@@ -1,6 +1,6 @@
 # Project guide
 
-Post-date feedback app, phase 1 (MVP). **The spec is `docs/spec.md` (revision 2, ask-first flow) and it is the source of truth.** Its "Core rules" are the product: a change that breaks one doesn't ship. Architecture and module map: `docs/ARCHITECTURE.md`.
+Post-date feedback app, phase 1 (MVP). **The spec is `docs/spec.md` (revision 2, ask-first flow, including the review decisions listed at its top) and it is the source of truth.** Its "Core rules" are the product: a change that breaks one doesn't ship. Architecture and module map: `docs/ARCHITECTURE.md`.
 
 ## Stack
 
@@ -32,8 +32,10 @@ Post-date feedback app, phase 1 (MVP). **The spec is `docs/spec.md` (revision 2,
 ## Privacy invariants (check every change against these)
 
 1. Nothing a responder sends is ever shown or returned to a requester except through a released report built from coded themes and fixed display lines (src/lib/taxonomy.ts). No quotes, paraphrases, `other.*` labels, or per-response data in any requester API, export, email or page.
-2. Requester APIs never reveal whether a link was opened, whether anyone answered, or how (quick vs interview). Link statuses shown: live ("Link sent"), expired, stopped, wrong_person only.
-3. Reports: at least 3 eligible responses from 3 different requests; a code shows only if 2+ distinct responders raised it with the same polarity; responses must be completed 7+ days before the release instant; safety-flagged, self-harm and minor responses are never included.
-4. Nothing identifying about responders is stored: no name, contact, IP address, device id or location. IPs are used only in memory for rate limiting.
-5. Transcripts are deleted 14 days after the interview (safety cases: at close, at most 90 days); paraphrases after 90 days.
-6. Safety disclosures go to moderation only, never to reports or requester-visible state.
+2. Requester APIs, pages and emails never reveal whether a link was opened, whether anyone answered, or how (quick vs interview). Link statuses shown: live ("Link sent"), expired, stopped, wrong_person only. No running count of responses anywhere between reports.
+3. The link looks the same on every device: a device without that link's resume cookie gets the normal landing page and flow whatever has happened on the link. The first device to send anything owns the pooled response; other devices get shadow responses (never pooled, deleted). Links never close because someone answered, finished, was under 18 or filed a safety report. The owner's own signed-in browser gets a preview where nothing is saved.
+4. Reports: at least 3 eligible responders (grouped responses count once) from 3 different links; a code shows only if 2+ distinct responders raised it with the same polarity; a line's stage and kind need 2+ responders behind them; responses must be completed 7+ days before the 15:00 UTC release instant on the 1st; a report waits if it would show that every link that could feed it was answered; safety-flagged, self-harm, minor and shadow responses are never included; released reports and the all-time view are never recomputed when a date is deleted.
+5. Nothing identifying about responders is stored: no name, contact, IP address, device id or location. IPs and browser cookies are used only in memory (rate limiting, the 24-hour self-answering check).
+6. Transcripts are deleted 14 days after the interview (safety cases keep their own encrypted copy until the case closes, at most 90 days); paraphrases after 90 days.
+7. Safety disclosures go to moderation only, never to reports or anything the requester can see; moderation notices never name a date or link, and warnings wait for the next 1st.
+8. Emails never include a date label or report content.

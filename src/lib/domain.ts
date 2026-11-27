@@ -18,16 +18,30 @@ export const MET_VIA_LABELS: Record<MetVia, string> = {
 };
 
 /**
- * The requester's own record of how the second-date ask went (spec: Requester: log a date).
+ * The requester's own record of how the second-date ask went (spec: Requester: log a date > Outcome rules).
+ * Stored values:
  * - null: date logged, no outcome yet
- * - waiting: asked, no reply yet (asked_on holds the day they asked)
+ * - waiting: "No reply yet" (asked_on holds the day they asked)
  * - yes / no: the answer they got
- * - no_reply: still no reply 7+ days after the ask, confirmed by the requester or by making a link
- * - ended: it went somewhere, then ended (counts as a yes for the yes rate)
- * - not_asked: they didn't ask; left out of the yes rate, never gets a link
+ * - ended: "It ended" (only offered while the outcome is yes; counts as a yes for the yes rate)
+ * - not_asked: "I didn't ask"; left out of the yes rate, never gets a link
+ * "No reply" is never stored: a waiting date counts as no reply once NO_REPLY_WAIT_DAYS have passed
+ * since asked_on, in the requester's time zone. The link offer, the reminder and the stats all use that one rule.
  */
-export const DATE_OUTCOMES = ["waiting", "yes", "no", "no_reply", "ended", "not_asked"] as const;
+export const DATE_OUTCOMES = ["waiting", "yes", "no", "ended", "not_asked"] as const;
 export type DateOutcome = (typeof DATE_OUTCOMES)[number];
+
+/** What the requester sees: the stored outcome, with waiting shown as no_reply once the wait has passed. */
+export const DISPLAY_OUTCOMES = ["waiting", "no_reply", "yes", "no", "ended", "not_asked"] as const;
+export type DisplayOutcome = (typeof DISPLAY_OUTCOMES)[number];
+export const DISPLAY_OUTCOME_LABELS: Record<DisplayOutcome, string> = {
+  waiting: "No reply yet",
+  no_reply: "No reply",
+  yes: "They said yes",
+  no: "They said no",
+  ended: "It ended",
+  not_asked: "I didn't ask",
+};
 
 /** Days after the ask before "no reply yet" can get a link (spec default; an open decision for Jason). */
 export const NO_REPLY_WAIT_DAYS = 7;
@@ -50,8 +64,8 @@ export const LINK_STATUS_LABELS: Record<LinkStatus, string> = {
   wrong_person: "Wrong person",
 };
 
-/** Message template IDs, one per situation (spec: Requester: send the feedback link). */
-export const TEMPLATE_IDS = ["after_no", "after_silence", "after_ended"] as const;
+/** Message template IDs: one suggested text per situation, plus "link only" for the requester's own words. */
+export const TEMPLATE_IDS = ["after_no", "after_silence", "after_ended", "link_only"] as const;
 export type TemplateId = (typeof TEMPLATE_IDS)[number];
 
 /** Whether the responder is answering about one date or a few dates that ended (drives copy and the interviewer). */
@@ -85,6 +99,9 @@ export const QUICK_WHEN_OPTIONS = [
   { value: "not_sure", label: "Not sure", stage: "unspecified" },
 ] as const satisfies readonly { value: string; label: string; stage: Stage }[];
 export type QuickWhen = (typeof QUICK_WHEN_OPTIONS)[number]["value"];
+
+/** Reports are released at this UTC hour on the 1st; the 7-day rule is measured from that instant. */
+export const REPORT_RELEASE_UTC_HOUR = 15;
 
 /** Quick option limits (spec: Responder: quick option). */
 export const QUICK_MAX_POSITIVE = 3;

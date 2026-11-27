@@ -24,14 +24,61 @@ import type { Stage } from "@/lib/domain";
 export type ResponseRow = typeof responses.$inferSelect;
 type Ctx = Pick<AppContext, "db" | "clock">;
 
-/** Returns the request's response, creating it on first use. Safe under concurrent calls. */
+/** Returns the request's pooled (non-shadow) response, creating it on first use. Safe under concurrent calls. */
 export async function ensureResponse(ctx: Ctx, request: { id: string; userId: string }): Promise<ResponseRow> {
   await ctx.db
     .insert(responses)
     .values({ id: randomUUID(), requestId: request.id, userId: request.userId, createdAt: ctx.clock.now() })
-    .onConflictDoNothing({ target: responses.requestId });
-  const [row] = await ctx.db.select().from(responses).where(eq(responses.requestId, request.id));
+    .onConflictDoNothing({ target: responses.requestId, where: sql`${responses.isShadow} = false` });
+  const [row] = await ctx.db
+    .select()
+    .from(responses)
+    .where(and(eq(responses.requestId, request.id), eq(responses.isShadow, false)));
   if (!row) throw new Error("response row missing after insert");
+  return row;
+}
+
+/**
+ * The response a responder device writes to (spec: Edge cases > Link opened on another device).
+ * The first device on a link to send anything owns the link's pooled response; any other device gets
+ * its own shadow response, which works exactly the same for that device but is never pooled and is
+ * deleted when it ends. So a requester who opens their own link can't tell whether anyone answered.
+ *
+ * `isNewPooled` is true only for the call that created the pooled response (the moment a link is
+ * first answered), which is when the self-answering defenses run.
+ */
+export async function claimResponseForSession(
+  ctx: Ctx,
+  request: { id: string; userId: string },
+  responderSessionId: string,
+): Promise<{ response: ResponseRow; isNewPooled: boolean }> {
+  const existing = await findSessionResponse(ctx, responderSessionId);
+  if (existing) return { response: existing, isNewPooled: false };
+
+  const now = ctx.clock.now();
+  const pooled = await ctx.db
+    .insert(responses)
+    .values({ id: randomUUID(), requestId: request.id, userId: request.userId, responderSessionId, createdAt: now })
+    .onConflictDoNothing({ target: responses.requestId, where: sql`${responses.isShadow} = false` })
+    .returning();
+  if (pooled[0]) return { response: pooled[0], isNewPooled: true };
+
+  const shadow = await ctx.db
+    .insert(responses)
+    .values({ id: randomUUID(), requestId: request.id, userId: request.userId, responderSessionId, isShadow: true, createdAt: now })
+    .onConflictDoNothing({ target: responses.responderSessionId })
+    .returning();
+  if (shadow[0]) return { response: shadow[0], isNewPooled: false };
+
+  // Lost a race with a concurrent request from the same device: use what it created.
+  const raced = await findSessionResponse(ctx, responderSessionId);
+  if (!raced) throw new Error("response row missing after insert");
+  return { response: raced, isNewPooled: false };
+}
+
+/** The response a responder device already wrote to, if any. */
+export async function findSessionResponse(ctx: Ctx, responderSessionId: string): Promise<ResponseRow | undefined> {
+  const [row] = await ctx.db.select().from(responses).where(eq(responses.responderSessionId, responderSessionId));
   return row;
 }
 
@@ -61,7 +108,7 @@ export async function refreshResponse(ctx: Ctx, responseId: string): Promise<Res
   if (interview?.endedAt) finishTimes.push(interview.endedAt);
 
   const completedAt =
-    response.excludedReason === null && hasContent && !interviewInProgress && finishTimes.length > 0
+    !response.isShadow && response.excludedReason === null && hasContent && !interviewInProgress && finishTimes.length > 0
       ? new Date(Math.max(...finishTimes.map((d) => d.getTime())))
       : null;
 

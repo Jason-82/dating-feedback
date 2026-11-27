@@ -18,7 +18,7 @@ export interface MessageTemplate {
   draft?: boolean;
 }
 
-export const MESSAGE_TEMPLATES: Record<TemplateId, MessageTemplate> = {
+export const MESSAGE_TEMPLATES: Record<Exclude<TemplateId, "link_only">, MessageTemplate> = {
   after_no: {
     id: "after_no",
     title: "After a no",
@@ -54,14 +54,32 @@ export function landingHeadline(firstName: string, dateLabel: string, context: R
     : `${firstName} asked for anonymous feedback on your date on ${dateLabel}.`;
 }
 
-/** DRAFT wording of the three "who can see what" bullets (the spec fixes their content, not their words). */
+/** The three "who can see what" bullets (spec: Responder: landing). */
 export function consentBullets(firstName: string): string[] {
   return [
-    `${firstName} never sees your answers: only themes combined with other people's, and only after several people have answered.`,
-    "No one reads your chat unless it raises a safety concern. Chats are deleted after 14 days; safety cases are kept until they're resolved.",
-    "We don't collect your name, number, email or location.",
+    `${firstName} never sees your words, only themes at least 2 people raised, pooled with other people's answers.`,
+    `${firstName} can't see whether you opened this or answered.`,
+    `If you tap "This wasn't me" or "Don't contact me about this", ${firstName} sees that on this date.`,
   ];
 }
+
+/** Shown under the bullets. DRAFT wording. */
+export const DATA_NOTE =
+  "We don't collect your name, number, email or location. No one reads your chat unless it raises a safety concern, and chats are deleted after 14 days.";
+
+/** Confirmation before Stop (spec: Responder: landing). */
+export function stopConfirmation(firstName: string): string {
+  return `${firstName} will see that you asked not to be contacted. Anything you already sent stays anonymous and pooled.`;
+}
+
+/** Confirmation before "This wasn't me". DRAFT wording. */
+export function wrongPersonConfirmation(firstName: string): string {
+  return `${firstName} will see that this link reached the wrong person, and anything you sent here is deleted.`;
+}
+
+/** Banner on the responder pages when the link's owner opens their own link (preview mode; nothing is saved). DRAFT wording. */
+export const OWNER_PREVIEW_BANNER =
+  "This is your own feedback link, so you're seeing a preview. Nothing you tap here is saved, and it doesn't use up the link.";
 
 export const AGE_CONFIRMATION = "I'm 18 or older";
 
@@ -75,6 +93,9 @@ export const QUICK_QUESTIONS = {
 } as const;
 
 export const QUICK_THANKS_INTERVIEW_OFFER = "Got 3 more minutes? An AI can ask a few questions.";
+
+/** Phase 3 offer on the thank-you screen (spec: Responder: interview). Not shown in the MVP. */
+export const THANK_YOU_REFERRAL_OFFER = "Want honest feedback on your own dates? Your first 3 feedback links are free.";
 export const THANK_YOU = "Thank you. That's really helpful.";
 
 export const CLOSE_WRONG_PERSON = "This wasn't me";

@@ -1,7 +1,9 @@
+import { REPORT_RELEASE_UTC_HOUR } from "@/lib/domain";
+
 /**
- * Report periods. A period is the release month, "YYYY-MM"; its release instant is 00:00 UTC on the
- * 1st of that month. The 7-day rule is measured against the release instant, so a job that runs late
- * releases exactly what it would have released on time.
+ * Report periods. A period is the release month, "YYYY-MM"; its release instant is 15:00 UTC on the
+ * 1st of that month (spec: Pooling and release). The 7-day rule is measured against the release
+ * instant, so a job that runs late releases exactly what it would have released on time.
  */
 const PERIOD_PATTERN = /^(\d{4})-(\d{2})$/;
 
@@ -15,12 +17,13 @@ export function releaseInstant(period: string): Date {
   const year = Number(match[1]);
   const month = Number(match[2]);
   if (month < 1 || month > 12) throw new Error(`Invalid period "${period}"`);
-  return new Date(Date.UTC(year, month - 1, 1));
+  return new Date(Date.UTC(year, month - 1, 1, REPORT_RELEASE_UTC_HOUR));
 }
 
-/** The first release day strictly after `at` (YYYY-MM-DD). */
+/** The next release day (YYYY-MM-DD): this month's 1st if its release instant hasn't passed yet, else next month's. */
 export function nextReleaseOn(at: Date): string {
-  const next = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1));
+  const thisMonth = releaseInstant(periodOf(at));
+  const next = at.getTime() < thisMonth.getTime() ? thisMonth : new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1));
   return next.toISOString().slice(0, 10);
 }
 

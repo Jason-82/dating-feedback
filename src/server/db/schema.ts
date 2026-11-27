@@ -45,6 +45,8 @@ export const users = pgTable(
     authProvider: text("auth_provider").notNull(),
     firstName: text("first_name"),
     pronoun: text("pronoun"),
+    /** IANA time zone from the browser; the requester's days (7-day wait, stats window) are counted in it. */
+    timeZone: text("time_zone").notNull().default("UTC"),
     plan: text("plan").notNull().default("beta"),
     status: text("status").notNull().default("active"),
     ageConfirmedAt: ts("age_confirmed_at"),
@@ -162,10 +164,7 @@ export const dates = pgTable(
   (t) => [
     index("dates_user_created_idx").on(t.userId, t.createdAt),
     check("dates_met_via_check", sql`${t.metVia} in ('dance_or_class','app','friends','event','work','other')`),
-    check(
-      "dates_outcome_check",
-      sql`${t.outcome} is null or ${t.outcome} in ('waiting','yes','no','no_reply','ended','not_asked')`,
-    ),
+    check("dates_outcome_check", sql`${t.outcome} is null or ${t.outcome} in ('waiting','yes','no','ended','not_asked')`),
     check("dates_waiting_needs_asked_on", sql`${t.outcome} is distinct from 'waiting' or ${t.askedOn} is not null`),
   ],
 );
@@ -198,7 +197,7 @@ export const requests = pgTable(
     uniqueIndex("requests_token_unique").on(t.tokenHash),
     index("requests_user_created_idx").on(t.userId, t.createdAt),
     check("requests_status_check", sql`${t.status} in ('live','expired','stopped','wrong_person','withdrawn')`),
-    check("requests_template_check", sql`${t.templateId} in ('after_no','after_silence','after_ended')`),
+    check("requests_template_check", sql`${t.templateId} in ('after_no','after_silence','after_ended','link_only')`),
     check("requests_context_check", sql`${t.context} in ('single_date','ended_after_dates')`),
   ],
 );
@@ -220,7 +219,7 @@ export const requesterEvents = pgTable(
   },
   (t) => [
     index("requester_events_user_kind_created_idx").on(t.userId, t.kind, t.createdAt),
-    check("requester_events_kind_check", sql`${t.kind} in ('link_created','link_stopped')`),
+    check("requester_events_kind_check", sql`${t.kind} in ('link_created','link_stopped','fast_answer')`),
   ],
 );
 
@@ -228,7 +227,12 @@ export const requesterEvents = pgTable(
 // Responders: session, response, interview, theme items
 // ---------------------------------------------------------------------------
 
-/** The one device that claimed a link (by confirming 18+ and consent). Nothing identifying is stored. */
+/**
+ * A device that confirmed 18+ on a link. A link can have several (the requester holds the link and can
+ * open it too, or it gets forwarded), and every device sees the same pages. The first device to send
+ * anything owns the link's pooled response; what other devices send goes to a shadow response that is
+ * never pooled and is deleted. Nothing identifying is stored.
+ */
 export const responderSessions = pgTable(
   "responder_sessions",
   {
@@ -242,7 +246,7 @@ export const responderSessions = pgTable(
     createdAt: ts("created_at").notNull(),
   },
   (t) => [
-    uniqueIndex("responder_sessions_request_unique").on(t.requestId),
+    index("responder_sessions_request_idx").on(t.requestId),
     uniqueIndex("responder_sessions_resume_unique").on(t.resumeTokenHash),
   ],
 );
@@ -262,6 +266,15 @@ export const responses = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    /** The device that sent it. Null for responses created outside a responder session (tests, legacy). */
+    responderSessionId: uuid("responder_session_id").references(() => responderSessions.id, { onDelete: "set null" }),
+    /** A second device's answers on a link that already has a pooled response: never pooled, deleted at the end. */
+    isShadow: boolean("is_shadow").notNull().default(false),
+    /**
+     * Set when the same browser or network answered another of this requester's links within 24 hours
+     * (self-answering defense): responses sharing a group count as one responder. A random id only.
+     */
+    responderGroupId: uuid("responder_group_id"),
     createdAt: ts("created_at").notNull(),
     quickSubmittedAt: ts("quick_submitted_at"),
     /** Stage from the quick option's "when" answer, if given. */
@@ -277,7 +290,9 @@ export const responses = pgTable(
     reportId: uuid("report_id").references(() => reports.id, { onDelete: "set null" }),
   },
   (t) => [
-    uniqueIndex("responses_request_unique").on(t.requestId),
+    uniqueIndex("responses_one_pooled_per_request").on(t.requestId).where(sql`${t.isShadow} = false`),
+    uniqueIndex("responses_session_unique").on(t.responderSessionId),
+    index("responses_request_idx").on(t.requestId),
     index("responses_user_idx").on(t.userId, t.completedAt),
     check(
       "responses_stage_check",
@@ -435,6 +450,8 @@ export const taxonomy = pgTable(
     group: text("group").notNull(),
     negativeLine: text("negative_line"),
     positiveLine: text("positive_line"),
+    /** The responder's wording in the quick option where the report line doesn't fit ("about me"). */
+    quickLine: text("quick_line"),
   },
   (t) => [primaryKey({ columns: [t.code, t.version] })],
 );
@@ -522,7 +539,7 @@ export const moderationFlags = pgTable(
     uniqueIndex("moderation_flags_one_open_per_reason")
       .on(t.userId, t.reason)
       .where(sql`${t.resolvedAt} is null`),
-    check("moderation_flags_reason_check", sql`${t.reason} in ('stops','safety_report')`),
+    check("moderation_flags_reason_check", sql`${t.reason} in ('stops','safety_report','fast_answers')`),
   ],
 );
 

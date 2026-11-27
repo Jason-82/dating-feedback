@@ -1,5 +1,5 @@
 {
-  "id": "f21c10a2-e5b5-48d2-89e5-f199da3f29a8",
+  "id": "c6463186-b553-4b48-a0f7-7e1c13f17bb1",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -392,7 +392,7 @@
         },
         "dates_outcome_check": {
           "name": "dates_outcome_check",
-          "value": "\"dates\".\"outcome\" is null or \"dates\".\"outcome\" in ('waiting','yes','no','no_reply','ended','not_asked')"
+          "value": "\"dates\".\"outcome\" is null or \"dates\".\"outcome\" in ('waiting','yes','no','ended','not_asked')"
         },
         "dates_waiting_needs_asked_on": {
           "name": "dates_waiting_needs_asked_on",
@@ -1003,7 +1003,7 @@
       "checkConstraints": {
         "moderation_flags_reason_check": {
           "name": "moderation_flags_reason_check",
-          "value": "\"moderation_flags\".\"reason\" in ('stops','safety_report')"
+          "value": "\"moderation_flags\".\"reason\" in ('stops','safety_report','fast_answers')"
         }
       },
       "isRLSEnabled": false
@@ -1203,7 +1203,7 @@
       "checkConstraints": {
         "requester_events_kind_check": {
           "name": "requester_events_kind_check",
-          "value": "\"requester_events\".\"kind\" in ('link_created','link_stopped')"
+          "value": "\"requester_events\".\"kind\" in ('link_created','link_stopped','fast_answer')"
         }
       },
       "isRLSEnabled": false
@@ -1365,7 +1365,7 @@
         },
         "requests_template_check": {
           "name": "requests_template_check",
-          "value": "\"requests\".\"template_id\" in ('after_no','after_silence','after_ended')"
+          "value": "\"requests\".\"template_id\" in ('after_no','after_silence','after_ended','link_only')"
         },
         "requests_context_check": {
           "name": "requests_context_check",
@@ -1416,8 +1416,8 @@
         }
       },
       "indexes": {
-        "responder_sessions_request_unique": {
-          "name": "responder_sessions_request_unique",
+        "responder_sessions_request_idx": {
+          "name": "responder_sessions_request_idx",
           "columns": [
             {
               "expression": "request_id",
@@ -1426,7 +1426,7 @@
               "nulls": "last"
             }
           ],
-          "isUnique": true,
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -1489,6 +1489,25 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
+        },
+        "responder_session_id": {
+          "name": "responder_session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_shadow": {
+          "name": "is_shadow",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "responder_group_id": {
+          "name": "responder_group_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -1555,8 +1574,8 @@
         }
       },
       "indexes": {
-        "responses_request_unique": {
-          "name": "responses_request_unique",
+        "responses_one_pooled_per_request": {
+          "name": "responses_one_pooled_per_request",
           "columns": [
             {
               "expression": "request_id",
@@ -1566,6 +1585,37 @@
             }
           ],
           "isUnique": true,
+          "where": "\"responses\".\"is_shadow\" = false",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "responses_session_unique": {
+          "name": "responses_session_unique",
+          "columns": [
+            {
+              "expression": "responder_session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "responses_request_idx": {
+          "name": "responses_request_idx",
+          "columns": [
+            {
+              "expression": "request_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -1617,6 +1667,19 @@
             "id"
           ],
           "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "responses_responder_session_id_responder_sessions_id_fk": {
+          "name": "responses_responder_session_id_responder_sessions_id_fk",
+          "tableFrom": "responses",
+          "tableTo": "responder_sessions",
+          "columnsFrom": [
+            "responder_session_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "responses_report_id_reports_id_fk": {
@@ -2034,6 +2097,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "quick_line": {
+          "name": "quick_line",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -2377,6 +2446,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "time_zone": {
+          "name": "time_zone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'UTC'"
         },
         "plan": {
           "name": "plan",

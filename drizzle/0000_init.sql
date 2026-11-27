@@ -39,7 +39,7 @@ CREATE TABLE "dates" (
 	"reminder_sent_at" timestamp with time zone,
 	"created_at" timestamp with time zone NOT NULL,
 	CONSTRAINT "dates_met_via_check" CHECK ("dates"."met_via" in ('dance_or_class','app','friends','event','work','other')),
-	CONSTRAINT "dates_outcome_check" CHECK ("dates"."outcome" is null or "dates"."outcome" in ('waiting','yes','no','no_reply','ended','not_asked')),
+	CONSTRAINT "dates_outcome_check" CHECK ("dates"."outcome" is null or "dates"."outcome" in ('waiting','yes','no','ended','not_asked')),
 	CONSTRAINT "dates_waiting_needs_asked_on" CHECK ("dates"."outcome" is distinct from 'waiting' or "dates"."asked_on" is not null)
 );
 --> statement-breakpoint
@@ -103,7 +103,7 @@ CREATE TABLE "moderation_flags" (
 	"created_at" timestamp with time zone NOT NULL,
 	"resolved_at" timestamp with time zone,
 	"resolved_by_staff_id" uuid,
-	CONSTRAINT "moderation_flags_reason_check" CHECK ("moderation_flags"."reason" in ('stops','safety_report'))
+	CONSTRAINT "moderation_flags_reason_check" CHECK ("moderation_flags"."reason" in ('stops','safety_report','fast_answers'))
 );
 --> statement-breakpoint
 CREATE TABLE "reports" (
@@ -126,7 +126,7 @@ CREATE TABLE "requester_events" (
 	"user_id" uuid NOT NULL,
 	"kind" text NOT NULL,
 	"created_at" timestamp with time zone NOT NULL,
-	CONSTRAINT "requester_events_kind_check" CHECK ("requester_events"."kind" in ('link_created','link_stopped'))
+	CONSTRAINT "requester_events_kind_check" CHECK ("requester_events"."kind" in ('link_created','link_stopped','fast_answer'))
 );
 --> statement-breakpoint
 CREATE TABLE "requests" (
@@ -141,7 +141,7 @@ CREATE TABLE "requests" (
 	"status" text DEFAULT 'live' NOT NULL,
 	"closed_at" timestamp with time zone,
 	CONSTRAINT "requests_status_check" CHECK ("requests"."status" in ('live','expired','stopped','wrong_person','withdrawn')),
-	CONSTRAINT "requests_template_check" CHECK ("requests"."template_id" in ('after_no','after_silence','after_ended')),
+	CONSTRAINT "requests_template_check" CHECK ("requests"."template_id" in ('after_no','after_silence','after_ended','link_only')),
 	CONSTRAINT "requests_context_check" CHECK ("requests"."context" in ('single_date','ended_after_dates'))
 );
 --> statement-breakpoint
@@ -158,6 +158,9 @@ CREATE TABLE "responses" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"request_id" uuid NOT NULL,
 	"user_id" uuid NOT NULL,
+	"responder_session_id" uuid,
+	"is_shadow" boolean DEFAULT false NOT NULL,
+	"responder_group_id" uuid,
 	"created_at" timestamp with time zone NOT NULL,
 	"quick_submitted_at" timestamp with time zone,
 	"quick_stage" text,
@@ -218,6 +221,7 @@ CREATE TABLE "taxonomy" (
 	"group" text NOT NULL,
 	"negative_line" text,
 	"positive_line" text,
+	"quick_line" text,
 	CONSTRAINT "taxonomy_code_version_pk" PRIMARY KEY("code","version")
 );
 --> statement-breakpoint
@@ -259,6 +263,7 @@ CREATE TABLE "users" (
 	"auth_provider" text NOT NULL,
 	"first_name" text,
 	"pronoun" text,
+	"time_zone" text DEFAULT 'UTC' NOT NULL,
 	"plan" text DEFAULT 'beta' NOT NULL,
 	"status" text DEFAULT 'active' NOT NULL,
 	"age_confirmed_at" timestamp with time zone,
@@ -287,6 +292,7 @@ ALTER TABLE "requests" ADD CONSTRAINT "requests_user_id_users_id_fk" FOREIGN KEY
 ALTER TABLE "responder_sessions" ADD CONSTRAINT "responder_sessions_request_id_requests_id_fk" FOREIGN KEY ("request_id") REFERENCES "public"."requests"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "responses" ADD CONSTRAINT "responses_request_id_requests_id_fk" FOREIGN KEY ("request_id") REFERENCES "public"."requests"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "responses" ADD CONSTRAINT "responses_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "responses" ADD CONSTRAINT "responses_responder_session_id_responder_sessions_id_fk" FOREIGN KEY ("responder_session_id") REFERENCES "public"."responder_sessions"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "responses" ADD CONSTRAINT "responses_report_id_reports_id_fk" FOREIGN KEY ("report_id") REFERENCES "public"."reports"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "safety_reports" ADD CONSTRAINT "safety_reports_request_id_requests_id_fk" FOREIGN KEY ("request_id") REFERENCES "public"."requests"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "safety_reports" ADD CONSTRAINT "safety_reports_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
@@ -315,9 +321,11 @@ CREATE INDEX "requester_events_user_kind_created_idx" ON "requester_events" USIN
 CREATE UNIQUE INDEX "requests_date_unique" ON "requests" USING btree ("date_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "requests_token_unique" ON "requests" USING btree ("token_hash");--> statement-breakpoint
 CREATE INDEX "requests_user_created_idx" ON "requests" USING btree ("user_id","created_at");--> statement-breakpoint
-CREATE UNIQUE INDEX "responder_sessions_request_unique" ON "responder_sessions" USING btree ("request_id");--> statement-breakpoint
+CREATE INDEX "responder_sessions_request_idx" ON "responder_sessions" USING btree ("request_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "responder_sessions_resume_unique" ON "responder_sessions" USING btree ("resume_token_hash");--> statement-breakpoint
-CREATE UNIQUE INDEX "responses_request_unique" ON "responses" USING btree ("request_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "responses_one_pooled_per_request" ON "responses" USING btree ("request_id") WHERE "responses"."is_shadow" = false;--> statement-breakpoint
+CREATE UNIQUE INDEX "responses_session_unique" ON "responses" USING btree ("responder_session_id");--> statement-breakpoint
+CREATE INDEX "responses_request_idx" ON "responses" USING btree ("request_id");--> statement-breakpoint
 CREATE INDEX "responses_user_idx" ON "responses" USING btree ("user_id","completed_at");--> statement-breakpoint
 CREATE INDEX "safety_reports_status_idx" ON "safety_reports" USING btree ("status","created_at");--> statement-breakpoint
 CREATE INDEX "safety_reports_user_idx" ON "safety_reports" USING btree ("user_id","created_at");--> statement-breakpoint

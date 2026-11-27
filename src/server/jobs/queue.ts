@@ -20,10 +20,15 @@ export const JOB_KINDS = [
   "send_report_ready",
   /** End interviews past the 10-minute cap that the responder abandoned. Payload: {}. */
   "sweep_stale_interviews",
-  /** Daily: move 7-day "no reply yet" dates to no_reply and queue their reminder, expire links, purge transcripts/paraphrases/safety content, clean auth rows. Payload: { day }. */
+  /** Daily: queue no-reply reminders, expire links, purge transcripts/paraphrases/safety content and shadow responses, clean auth rows. Payload: { day }. */
   "daily_maintenance",
   /** Monthly: build and release reports for the period. Payload: { period }. */
   "monthly_reports",
+  /**
+   * A moderation notice to a requester. Warnings are scheduled for the next 1st rather than sent right
+   * after a review, so their timing can't point at whoever filed a report. Payload: { userId, action }.
+   */
+  "send_moderation_notice",
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
