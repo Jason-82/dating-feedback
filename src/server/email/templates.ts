@@ -46,7 +46,7 @@ export function noReplyReminderEmail(input: { to: string; dateLabel: string; dat
     tag: "no_reply_reminder",
     subject: "Still no reply?",
     text: [
-      `It's been a week since you asked about your date on ${input.dateLabel}. Still no reply? You can send a feedback link from the app.`,
+      `It's been a week since you asked about a second date (your date on ${input.dateLabel}). If you'd like, you can send one closing message with a feedback link from the app. Send it once; no reply is an answer too.`,
       "",
       input.dateUrl,
       "",

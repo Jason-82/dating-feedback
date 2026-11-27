@@ -98,6 +98,34 @@ export const QUICK_THANKS_INTERVIEW_OFFER = "Got 3 more minutes? An AI can ask a
 export const THANK_YOU_REFERRAL_OFFER = "Want honest feedback on your own dates? Your first 3 feedback links are free.";
 export const THANK_YOU = "Thank you. That's really helpful.";
 
+/** Spec: shown next to pace and pressure taps in the quick option; links to the safety form. */
+export const QUICK_SAFETY_NUDGE = "Did anything make you feel unsafe or pressured? You can tell our safety team privately.";
+/** The quick-option codes that show QUICK_SAFETY_NUDGE when tapped. */
+export const QUICK_SAFETY_NUDGE_CODES = ["pace.too_fast", "interest.too_intense", "followup.too_much"] as const;
+
+/** Plain group names for the quick option's "What didn't work for you?" tiles (spec: Responder: quick option). */
+export const QUICK_GROUP_LABELS = {
+  conversation: "Conversation",
+  energy: "Energy and confidence",
+  presentation: "Looks and style",
+  planning: "Planning",
+  pace: "Romantic pace",
+  interest: "Interest in me",
+  followup: "Texting after",
+  fit: "Fit",
+} as const;
+
+export const EXPIRED_PAGE_TEXT = "This link has expired. Thanks anyway, there's nothing you need to do.";
+export const CLOSED_PAGE_TEXT = "This link is closed. Thanks anyway, there's nothing you need to do.";
+
+/** Spec: Edge cases > Under 18 (resource for Jason to confirm). */
+export const UNDER_18_MESSAGE =
+  "This is for adults only, so we've deleted your answers. If something about this date worried you, you can tell our safety team, or call Childhelp at 1-800-422-4453.";
+
+export function safetyLinkSubtext(firstName: string): string {
+  return `Goes to our safety team, not to ${firstName}.`;
+}
+
 export const CLOSE_WRONG_PERSON = "This wasn't me";
 export const CLOSE_STOP = "Don't contact me about this";
 export const REPORT_SAFETY = "Report a safety concern";
@@ -132,12 +160,37 @@ export function pronounSubject(pronoun: Pronoun): string {
 }
 
 // ---------------------------------------------------------------------------
-// Requester-facing explainer (spec: Requester: setup, step 3). DRAFT wording.
+// Requester-facing copy (spec: Requester: setup, send the feedback link, results). DRAFT wording
+// except where quoted from the spec.
 // ---------------------------------------------------------------------------
 
 export const EXPLAINER_POINTS = [
   "Ask for second dates yourself, the normal way. The app never asks for you.",
-  "Log each date and how it went. After a no, or a week with no reply, we'll give you an anonymous feedback link to send.",
+  "Log each date and how it went. After a no, a week with no reply, or when they end it, we'll give you an anonymous feedback link to send.",
+  "Send it once. If they don't answer, that's an answer too.",
   "They can tap a few options or chat with an AI for 3 minutes. You never see their words or whether they answered.",
   "Once 3 or more people have answered, you get a monthly report of themes that at least 2 people raised.",
 ];
+
+/** Spec: on the link-ready screen. */
+export const SEND_ONCE_GUIDANCE =
+  "This is for after a no, or after a week with no reply. Send it once. If they don't answer, that's an answer too. Please don't follow up about it.";
+
+/** Spec: a stopped link on the dashboard. */
+export const STOPPED_STATUS_NOTE = "Stopped: they'd rather not be contacted about this. Please don't message them about it.";
+
+/** Spec: next-report line on the dashboard (no running count). */
+export function nextReportLine(nextReleaseLabel: string): string {
+  return `Your next report comes on ${nextReleaseLabel} if enough people have answered by then.`;
+}
+
+/** Spec: under every report's title. */
+export function reportContextLine(yesRatePercent: number | null): string {
+  const base = "These come from dates that didn't go further, so they lean toward what didn't work.";
+  return yesRatePercent === null
+    ? base
+    : `${base} Across all your logged dates, your yes rate is ${yesRatePercent}% (last 90 days).`;
+}
+
+/** Spec: under a report's Fit section. */
+export const FIT_NOTE = "Fit is about the match, not something to fix.";
