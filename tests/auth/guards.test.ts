@@ -119,12 +119,13 @@ describe("request guards", () => {
       const staff = await makeStaff(t.ctx);
       const staffSession = await createSession(t.ctx, { staffId: staff.id });
 
-      for (const cookies of [
+      const cases: Record<string, string>[] = [
         {},
         { [STAFF_SESSION_COOKIE]: session.token },
         { [SESSION_COOKIE]: session.token },
         { [SESSION_COOKIE]: staffSession.token },
-      ]) {
+      ];
+      for (const cookies of cases) {
         await expect(requireStaff(t.ctx, requestWithCookies(cookies))).rejects.toMatchObject({ code: "unauthorized" });
       }
     });

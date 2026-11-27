@@ -359,9 +359,13 @@ describe("magic links", () => {
     await verifyMagicLink(t.ctx, token, "requester").catch(() => undefined);
 
     const logged = JSON.stringify(t.logger.entries);
-    expect(t.logger.entries.length).toBeGreaterThan(0);
     for (const secret of ["logged@example.com", "mod@example.com", token, staffToken, result.sessionToken, IP]) {
       expect(logged).not.toContain(secret);
     }
+    // The ids and codes that make the logs useful survive the scrubber.
+    expect(t.logger.entries).toContainEqual(
+      expect.objectContaining({ event: "sign_in", fields: { method: "magic_link", user_id: result.userId, new_account: true } }),
+    );
+    expect(t.logger.entries).toContainEqual(expect.objectContaining({ event: "magic_link_sent", fields: { purpose: "staff" } }));
   });
 });
