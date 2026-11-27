@@ -1,0 +1,122 @@
+import type { Pronoun, ResponderContext, TemplateId } from "./domain";
+
+/**
+ * Fixed product copy from the spec, in one place so the UI, the server and the tests agree.
+ * Text marked DRAFT is not from Jason's spec text and needs his sign-off before the beta.
+ * Keep this file free of server-only imports.
+ */
+
+// ---------------------------------------------------------------------------
+// Message templates (spec: Requester: send the feedback link)
+// ---------------------------------------------------------------------------
+
+export interface MessageTemplate {
+  id: TemplateId;
+  title: string;
+  /** "[link]" is replaced with the feedback link. */
+  text: string;
+  draft?: boolean;
+}
+
+export const MESSAGE_TEMPLATES: Record<TemplateId, MessageTemplate> = {
+  after_no: {
+    id: "after_no",
+    title: "After a no",
+    text: "Totally fair, thanks for telling me. If you're ever up for it, here's an anonymous 3-minute feedback link. No reply needed: [link]",
+  },
+  after_silence: {
+    id: "after_silence",
+    title: "After a week of silence",
+    text: "Guessing it's not a match, no hard feelings. If you'd be up for it, this is anonymous and takes 3 minutes: [link]. Either way, take care.",
+  },
+  after_ended: {
+    id: "after_ended",
+    title: "After it ended",
+    text: "Thanks for the time we spent together. If you're up for it, here's an anonymous 3-minute feedback link. No reply needed: [link]",
+    draft: true,
+  },
+};
+
+export function fillTemplate(template: MessageTemplate, link: string): string {
+  return template.text.replace("[link]", link);
+}
+
+// ---------------------------------------------------------------------------
+// Responder pages (spec: Responder: landing, quick option, interview)
+// ---------------------------------------------------------------------------
+
+/** Bump when the consent text below changes; the version is stored with each responder session. */
+export const CONSENT_VERSION = "responder-consent-v1";
+
+export function landingHeadline(firstName: string, dateLabel: string, context: ResponderContext): string {
+  return context === "ended_after_dates"
+    ? `${firstName} asked for anonymous feedback on your dates.`
+    : `${firstName} asked for anonymous feedback on your date on ${dateLabel}.`;
+}
+
+/** DRAFT wording of the three "who can see what" bullets (the spec fixes their content, not their words). */
+export function consentBullets(firstName: string): string[] {
+  return [
+    `${firstName} never sees your answers: only themes combined with other people's, and only after several people have answered.`,
+    "No one reads your chat unless it raises a safety concern. Chats are deleted after 14 days; safety cases are kept until they're resolved.",
+    "We don't collect your name, number, email or location.",
+  ];
+}
+
+export const AGE_CONFIRMATION = "I'm 18 or older";
+
+export const CHOICE_QUICK = { title: "Quick", subtitle: "Tap a few options (about 30 seconds)" };
+export const CHOICE_CHAT = { title: "Chat", subtitle: "An AI asks a few questions (about 3 minutes)" };
+
+export const QUICK_QUESTIONS = {
+  worked: "What worked?",
+  didntWork: "What didn't work for you?",
+  when: "When did it stop feeling like a match?",
+} as const;
+
+export const QUICK_THANKS_INTERVIEW_OFFER = "Got 3 more minutes? An AI can ask a few questions.";
+export const THANK_YOU = "Thank you. That's really helpful.";
+
+export const CLOSE_WRONG_PERSON = "This wasn't me";
+export const CLOSE_STOP = "Don't contact me about this";
+export const REPORT_SAFETY = "Report a safety concern";
+
+// ---------------------------------------------------------------------------
+// AI interviewer fixed copy (spec: AI interviewer > Fixed copy)
+// ---------------------------------------------------------------------------
+
+/** Spec fixed copy; "your date" becomes "your dates" for a date marked "It ended". */
+export function interviewOpening(firstName: string, context: ResponderContext = "single_date"): string {
+  const what = context === "ended_after_dates" ? "your dates" : "your date";
+  return `Hi, I'm an AI. I'll ask a few short questions about ${what} with ${firstName}. ${firstName} will never see your words, only themes pooled with other people's answers. No one reads this chat unless it raises a safety concern. Type 'done' anytime to stop.`;
+}
+
+export function interviewClosing(firstName: string): string {
+  return `Thanks, that's really helpful. ${firstName} will only ever see themes pooled with other people's answers.`;
+}
+
+/** DRAFT: shown when a safety disclosure ends the interview (spec: stop, thank them, show the safety form). */
+export const INTERVIEW_SAFETY_MESSAGE =
+  "Thank you for telling us. We'll stop the questions here. If you'd like, you can tell our safety team more below. What you write goes only to them, never to the person you went out with.";
+
+/** Spec: "Call or text 988 (Suicide & Crisis Lifeline)". The rest of the wording is DRAFT. */
+export const INTERVIEW_SELF_HARM_MESSAGE =
+  "Thank you for sharing that. If you're thinking about harming yourself, please call or text 988 (Suicide & Crisis Lifeline). It's free, confidential and available 24/7. We'll end the chat here.";
+
+/** DRAFT: shown when the responder appears to be under 18 (the interview ends and is deleted). */
+export const INTERVIEW_MINOR_MESSAGE = "Thanks for your time. This chat has ended.";
+
+export function pronounSubject(pronoun: Pronoun): string {
+  return pronoun;
+}
+
+// ---------------------------------------------------------------------------
+// Requester-facing explainer (spec: Requester: setup, step 3). DRAFT wording.
+// ---------------------------------------------------------------------------
+
+export const EXPLAINER_POINTS = [
+  "Ask for second dates yourself, the normal way. The app never asks for you.",
+  "Log each date and how it went. After a no, or a week with no reply, we'll give you an anonymous feedback link to send.",
+  "They can tap a few options or chat with an AI for 3 minutes. You never see their words or whether they answered.",
+  "Once 3 or more people have answered, you get a monthly report of themes that at least 2 people raised.",
+];

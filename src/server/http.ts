@@ -1,0 +1,144 @@
+import { z } from "zod";
+import { getAppContext, type AppContext } from "./context";
+import { AppError, isAppError } from "./errors";
+import { errorFields } from "./logger";
+
+/**
+ * Helpers for Next.js route handlers (src/app/api/**). Handlers stay thin: parse and validate input,
+ * check auth, call a service with the AppContext, and return JSON. Uses only the Web Request/Response
+ * types so handlers can be exercised in tests without a Next.js server.
+ */
+
+const NO_STORE = { "Cache-Control": "no-store" };
+
+export function json(data: unknown, init: { status?: number; headers?: Record<string, string> } = {}): Response {
+  return new Response(JSON.stringify(data), {
+    status: init.status ?? 200,
+    headers: { "Content-Type": "application/json; charset=utf-8", ...NO_STORE, ...init.headers },
+  });
+}
+
+export function noContent(headers: Record<string, string> = {}): Response {
+  return new Response(null, { status: 204, headers: { ...NO_STORE, ...headers } });
+}
+
+/** Error body shape for every API error: { error: { code, message, ...details } }. */
+export function errorResponse(error: unknown, ctx?: Pick<AppContext, "logger">, routeName?: string): Response {
+  if (isAppError(error)) {
+    const headers: Record<string, string> = {};
+    const retryAfter = error.details?.retryAfterSeconds;
+    if (typeof retryAfter === "number") headers["Retry-After"] = String(Math.ceil(retryAfter));
+    return json({ error: { code: error.code, message: error.message, ...error.details } }, { status: error.status, headers });
+  }
+  ctx?.logger.error("unhandled_route_error", { route: routeName, ...errorFields(error) });
+  return json({ error: { code: "internal", message: "Something went wrong. Please try again." } }, { status: 500 });
+}
+
+/** Reads and validates a JSON body. Bodies over `maxBytes` are rejected without being parsed. */
+export async function readJson<T>(request: Request, schema: z.ZodType<T>, maxBytes = 16_384): Promise<T> {
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (declared > maxBytes) throw new AppError("payload_too_large", "Request is too large.");
+  const raw = await request.text();
+  if (Buffer.byteLength(raw, "utf8") > maxBytes) throw new AppError("payload_too_large", "Request is too large.");
+  let parsed: unknown;
+  try {
+    parsed = raw.length === 0 ? {} : JSON.parse(raw);
+  } catch {
+    throw new AppError("bad_request", "Request body must be JSON.");
+  }
+  const result = schema.safeParse(parsed);
+  if (!result.success) {
+    // Report which fields failed, never the submitted values.
+    const fields = [...new Set(result.error.issues.map((issue) => issue.path.join(".") || "(body)"))].join(", ");
+    throw new AppError("bad_request", `Invalid request: ${fields}.`);
+  }
+  return result.data;
+}
+
+/**
+ * CSRF defense for cookie-authenticated, state-changing requests: the Origin header (or, failing
+ * that, Referer) must match APP_URL. Combined with SameSite=Lax cookies.
+ */
+export function assertSameOrigin(request: Request, appUrl: string): void {
+  const origin = request.headers.get("origin");
+  if (origin) {
+    if (origin !== appUrl) throw new AppError("forbidden", "Cross-site request blocked.");
+    return;
+  }
+  const referer = request.headers.get("referer");
+  if (referer) {
+    try {
+      if (new URL(referer).origin === appUrl) return;
+    } catch {
+      // fall through
+    }
+  }
+  throw new AppError("forbidden", "Cross-site request blocked.");
+}
+
+export function getCookie(request: Request, name: string): string | undefined {
+  const header = request.headers.get("cookie");
+  if (!header) return undefined;
+  for (const part of header.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    if (part.slice(0, idx).trim() === name) return decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return undefined;
+}
+
+export interface CookieOptions {
+  maxAgeSeconds?: number;
+  path?: string;
+  /**
+   * Defaults to Lax: sent on top-level navigations (a link tapped in a text message), not on cross-site POSTs.
+   * "None" (always with Secure) is only for cookies a provider's cross-site POST must carry back, such as
+   * Sign in with Apple's form_post callback.
+   */
+  sameSite?: "Lax" | "Strict" | "None";
+  secure: boolean;
+}
+
+export function serializeCookie(name: string, value: string, options: CookieOptions): string {
+  const sameSite = options.sameSite ?? "Lax";
+  const parts = [`${name}=${encodeURIComponent(value)}`, `Path=${options.path ?? "/"}`, "HttpOnly", `SameSite=${sameSite}`];
+  // Browsers reject SameSite=None without Secure (http://localhost is treated as secure by modern browsers).
+  if (options.secure || sameSite === "None") parts.push("Secure");
+  if (options.maxAgeSeconds !== undefined) parts.push(`Max-Age=${Math.max(0, Math.floor(options.maxAgeSeconds))}`);
+  return parts.join("; ");
+}
+
+export function clearCookie(name: string, options: Omit<CookieOptions, "maxAgeSeconds">): string {
+  return serializeCookie(name, "", { ...options, maxAgeSeconds: 0 });
+}
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/**
+ * Wraps a route handler: resolves the AppContext, enforces the same-origin check on state-changing
+ * methods (unless `skipOriginCheck`, e.g. for OAuth callbacks and cron), and maps errors to JSON.
+ */
+export function route<P = Record<string, never>>(
+  name: string,
+  handler: (request: Request, ctx: AppContext, params: P) => Promise<Response>,
+  options: { skipOriginCheck?: boolean } = {},
+): (request: Request, routeContext: { params: Promise<P> }) => Promise<Response> {
+  return async (request, routeContext) => {
+    let ctx: AppContext | undefined;
+    try {
+      ctx = await getAppContext();
+      if (!options.skipOriginCheck && !SAFE_METHODS.has(request.method)) assertSameOrigin(request, ctx.config.appUrl);
+      const params = (await routeContext?.params) ?? ({} as P);
+      return await handler(request, ctx, params);
+    } catch (error) {
+      return errorResponse(error, ctx, name);
+    }
+  };
+}
+
+/** The client IP for in-memory rate limiting only. Never store or log it. */
+export function clientIp(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for");
+  if (forwarded) return forwarded.split(",")[0]!.trim();
+  return request.headers.get("x-real-ip") ?? "unknown";
+}

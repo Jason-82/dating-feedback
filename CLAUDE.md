@@ -1,0 +1,39 @@
+# Project guide
+
+Post-date feedback app, phase 1 (MVP). **The spec is `docs/spec.md` (revision 2, ask-first flow) and it is the source of truth.** Its "Core rules" are the product: a change that breaks one doesn't ship. Architecture and module map: `docs/ARCHITECTURE.md`.
+
+## Stack
+
+- Next.js 16 (App Router, Turbopack) + React 19 + TypeScript 5.9, Tailwind CSS 4. Next.js 16 differs from older versions: read the relevant guide in `node_modules/next/dist/docs/` before writing Next-specific code (route handlers, `proxy.ts`, cookies/headers, params are Promises). Cache Components are **off**; every page is dynamic.
+- Postgres via Drizzle ORM. Locally and in tests the database is embedded PGlite (no setup); production uses `DATABASE_URL`.
+- Vitest for tests (`npm test`), PGlite in memory per test file.
+- Claude via the official `@anthropic-ai/sdk` (only the interview service and the extraction worker call it).
+
+## Commands
+
+- `npm run dev` – app at http://localhost:3000 with embedded DB, fake LLM, emails printed to the terminal
+- `npm test` – all tests; `npx vitest run tests/<area>` for one area
+- `npm run typecheck`, `npm run lint`, `npm run build`
+- `npm run db:generate` – regenerate SQL migrations after editing `src/server/db/schema.ts`
+
+## Conventions (follow these exactly)
+
+- **Services take `ctx: AppContext` first** (`src/server/context.ts`): `ctx.db`, `ctx.clock`, `ctx.crypto`, `ctx.llm`, `ctx.email`, `ctx.logger`, `ctx.rateLimiter`, `ctx.config`. Never read `process.env`, call `new Date()`/`Date.now()`, or import a DB singleton inside services. Use `ctx.clock.now()`.
+- **Route handlers are thin** (`src/app/api/**/route.ts`): wrap with `route()` from `src/server/http.ts`, validate input with the zod schemas in `src/lib/contracts.ts`, call a service, return `json(...)`. No business logic in routes or pages.
+- **Shared client/server code lives in `src/lib/`** (domain vocabulary, taxonomy, copy, API contracts) and must not import from `src/server/`.
+- **Encrypted columns** end in `_enc`; encrypt with `ctx.crypto.encrypt(value, { table, column, id })` where `column` is the name without `_enc` (e.g. `{ table: "dates", column: "label", id }`). Generate row ids with `randomUUID()` before inserting.
+- **Errors**: throw `AppError` (`src/server/errors.ts`) with a safe message for expected failures. Never put responder content, labels, emails or tokens in error messages.
+- **Logging**: `ctx.logger.info/warn/error(event, fields)` with ids and counts only. Never log request bodies, transcripts, paraphrases, theme text, labels, emails or tokens (spec: Security).
+- **Time and thresholds** come from `src/lib/domain.ts` constants (`POOLING`, `INTERVIEW_LIMITS`, `RETENTION`, `LINK_TTL_DAYS`, ...). Don't hard-code them elsewhere.
+- **Jobs**: enqueue with `enqueueJob` (`src/server/jobs/queue.ts`); payloads hold ids only.
+- **Tests**: `tests/<area>/*.test.ts`, using `createTestContext()` from `tests/helpers/context.ts` and fixtures from `tests/helpers/fixtures.ts`. Control time with `t.clock`. Never call real providers or the network.
+- Keep functions small and named for what they do. Comments explain why, not what.
+
+## Privacy invariants (check every change against these)
+
+1. Nothing a responder sends is ever shown or returned to a requester except through a released report built from coded themes and fixed display lines (src/lib/taxonomy.ts). No quotes, paraphrases, `other.*` labels, or per-response data in any requester API, export, email or page.
+2. Requester APIs never reveal whether a link was opened, whether anyone answered, or how (quick vs interview). Link statuses shown: live ("Link sent"), expired, stopped, wrong_person only.
+3. Reports: at least 3 eligible responses from 3 different requests; a code shows only if 2+ distinct responders raised it with the same polarity; responses must be completed 7+ days before the release instant; safety-flagged, self-harm and minor responses are never included.
+4. Nothing identifying about responders is stored: no name, contact, IP address, device id or location. IPs are used only in memory for rate limiting.
+5. Transcripts are deleted 14 days after the interview (safety cases: at close, at most 90 days); paraphrases after 90 days.
+6. Safety disclosures go to moderation only, never to reports or requester-visible state.

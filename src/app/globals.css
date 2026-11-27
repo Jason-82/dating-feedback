@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens. Calm, plain, mobile-first. Light and dark follow the device setting.
+ * Components use the Tailwind theme names below (bg-surface, text-muted, border-line, bg-accent...).
+ */
+:root {
+  --background: #fbfaf8;
+  --surface: #ffffff;
+  --surface-2: #f3f1ed;
+  --foreground: #1d1b19;
+  --muted: #6b665f;
+  --line: #e4e0d9;
+  --accent: #3b5bdb;
+  --accent-foreground: #ffffff;
+  --accent-soft: #e8edfc;
+  --positive: #2f7a4f;
+  --positive-soft: #e6f3ea;
+  --negative: #a4452f;
+  --negative-soft: #f8e9e4;
+  --warning: #8a6200;
+  --warning-soft: #fbf1d6;
+  --focus: #3b5bdb;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #141312;
+    --surface: #1c1b19;
+    --surface-2: #252320;
+    --foreground: #eeebe6;
+    --muted: #a39d94;
+    --line: #34312c;
+    --accent: #8ea6ff;
+    --accent-foreground: #10131f;
+    --accent-soft: #1f2640;
+    --positive: #7cc79a;
+    --positive-soft: #18291f;
+    --negative: #f0a08c;
+    --negative-soft: #331d17;
+    --warning: #e4c15e;
+    --warning-soft: #2e2611;
+    --focus: #8ea6ff;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent-soft: var(--accent-soft);
+  --color-positive: var(--positive);
+  --color-positive-soft: var(--positive-soft);
+  --color-negative: var(--negative);
+  --color-negative-soft: var(--negative-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

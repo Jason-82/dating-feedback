@@ -1,0 +1,313 @@
+import { z } from "zod";
+import {
+  DATE_OUTCOMES,
+  KINDS,
+  LINK_STATUSES,
+  MET_VIA,
+  MODERATION_ACTIONS,
+  POLARITIES,
+  PRONOUNS,
+  QUICK_MAX_NEGATIVE,
+  QUICK_MAX_POSITIVE,
+  QUICK_WHEN_OPTIONS,
+  SAFETY_CATEGORIES,
+  STAGES,
+  TEMPLATE_IDS,
+  USER_STATUSES,
+  INTERVIEW_LIMITS,
+} from "./domain";
+
+/**
+ * API contracts: zod schemas for every request body and response shape. Route handlers validate
+ * input with these; the UI imports the inferred types. One file so both sides change together.
+ *
+ * Privacy (CLAUDE.md invariants 1 and 2): no requester-facing shape below may carry responder
+ * content, per-response data, or whether a link was opened or answered.
+ */
+
+const isoDate = z.iso.date(); // YYYY-MM-DD
+const isoDateTime = z.iso.datetime({ offset: true });
+const label = z.string().trim().min(1).max(60);
+const firstName = z.string().trim().min(1).max(40);
+
+// ---------------------------------------------------------------------------
+// Requester: dates and feedback links
+// ---------------------------------------------------------------------------
+
+export const CreateDateBody = z.object({
+  label,
+  dateOfDate: isoDate,
+  metVia: z.enum(MET_VIA),
+  /** Optional: the outcome can be logged with the date or later. */
+  outcome: z.enum(DATE_OUTCOMES).nullable().optional(),
+  /** The day they asked; required with outcome "waiting" (defaults to today on the client). */
+  askedOn: isoDate.nullable().optional(),
+});
+export type CreateDateBody = z.infer<typeof CreateDateBody>;
+
+export const UpdateDateBody = z
+  .object({
+    label: label.optional(),
+    outcome: z.enum(DATE_OUTCOMES).nullable().optional(),
+    askedOn: isoDate.nullable().optional(),
+  })
+  .refine((body) => Object.keys(body).length > 0, { message: "Nothing to update" });
+export type UpdateDateBody = z.infer<typeof UpdateDateBody>;
+
+export const CreateLinkBody = z.object({ templateId: z.enum(TEMPLATE_IDS) });
+export type CreateLinkBody = z.infer<typeof CreateLinkBody>;
+
+export const LinkOfferReason = z.enum(["outcome_no", "outcome_ended", "no_reply"]);
+
+export const DateSummary = z.object({
+  id: z.uuid(),
+  label: z.string(),
+  dateOfDate: isoDate,
+  metVia: z.enum(MET_VIA),
+  outcome: z.enum(DATE_OUTCOMES).nullable(),
+  askedOn: isoDate.nullable(),
+  outcomeAt: isoDateTime.nullable(),
+  createdAt: isoDateTime,
+  /** Whether the app offers a feedback link now, and if not yet, from which day. */
+  linkOffer: z.object({
+    available: z.boolean(),
+    reason: LinkOfferReason.nullable(),
+    /** For "No reply yet": the day the link becomes available (asked_on + 7 days). */
+    availableOn: isoDate.nullable(),
+    suggestedTemplateId: z.enum(TEMPLATE_IDS).nullable(),
+  }),
+  /** The link, if one was made. Status only: never whether it was opened or answered. */
+  link: z
+    .object({
+      status: z.enum(LINK_STATUSES),
+      createdAt: isoDateTime,
+      expiresAt: isoDateTime,
+      templateId: z.enum(TEMPLATE_IDS),
+    })
+    .nullable(),
+});
+export type DateSummary = z.infer<typeof DateSummary>;
+
+export const DateResponse = z.object({ date: DateSummary });
+export const DateListResponse = z.object({ dates: z.array(DateSummary) });
+
+/** Returned once, when the link is made. The URL contains the raw token, which is never stored or shown again. */
+export const CreateLinkResponse = z.object({
+  date: DateSummary,
+  link: z.object({ url: z.url(), expiresAt: isoDateTime }),
+});
+export type CreateLinkResponse = z.infer<typeof CreateLinkResponse>;
+
+// ---------------------------------------------------------------------------
+// Requester: stats
+// ---------------------------------------------------------------------------
+
+const RateCell = z.object({
+  yes: z.number().int(),
+  /** Dates where they asked and know the outcome: yes, ended, no, and no reply (7+ days). */
+  asked: z.number().int(),
+  rate: z.number().min(0).max(1).nullable(),
+});
+
+export const StatsResponse = z.object({
+  yesRate: z.object({
+    windowDays: z.number().int(),
+    overall: RateCell,
+    byMetVia: z.record(z.enum(MET_VIA), RateCell),
+  }),
+  /**
+   * When the next report could come out. Deliberately no running count of responses: with links going
+   * out one at a time, any count could show whether one particular person answered.
+   */
+  reports: z.object({ nextReleaseOn: isoDate, minResponses: z.number().int() }),
+  links: z.object({ used: z.number().int(), limit: z.number().int(), windowDays: z.number().int() }),
+});
+export type StatsResponse = z.infer<typeof StatsResponse>;
+
+// ---------------------------------------------------------------------------
+// Reports (content is frozen at release; built only from codes and fixed display lines)
+// ---------------------------------------------------------------------------
+
+export const ReportLine = z.object({
+  code: z.string(),
+  polarity: z.enum(POLARITIES),
+  kind: z.enum(KINDS),
+  /** The fixed display line from the taxonomy. */
+  line: z.string(),
+  /** Shown only when 2+ of the responders behind this line gave the same stage. */
+  stage: z.enum(STAGES).nullable(),
+  stageLabel: z.string().nullable(),
+  count: z.number().int(),
+  of: z.number().int(),
+});
+export type ReportLine = z.infer<typeof ReportLine>;
+
+export const ReportContent = z.object({
+  version: z.literal(1),
+  /** "YYYY-MM" for a monthly report, "all-time" for the all-time view. */
+  period: z.string(),
+  nResponses: z.number().int(),
+  sections: z.object({
+    works: z.array(ReportLine),
+    workOn: z.array(ReportLine),
+    fit: z.array(ReportLine),
+    other: z.array(ReportLine),
+  }),
+  interestChanged: z.array(z.object({ stage: z.enum(STAGES), label: z.string(), count: z.number().int() })),
+  notShown: z.object({
+    total: z.number().int(),
+    byKind: z.object({ fixable: z.number().int(), fit: z.number().int(), no_spark: z.number().int(), external: z.number().int() }),
+  }),
+});
+export type ReportContent = z.infer<typeof ReportContent>;
+
+export const ReportListResponse = z.object({
+  reports: z.array(
+    z.object({ id: z.uuid(), period: z.string(), nResponses: z.number().int(), releasedAt: isoDateTime, feedbackGiven: z.boolean() }),
+  ),
+});
+export const ReportResponse = z.object({
+  report: z.object({
+    id: z.uuid(),
+    period: z.string(),
+    releasedAt: isoDateTime,
+    content: ReportContent,
+    feedback: z.object({ rating: z.number().int().min(1).max(5), newInfo: z.boolean() }).nullable(),
+  }),
+});
+export const AllTimeResponse = z.object({
+  allTime: z.object({ nResponses: z.number().int(), updatedAt: isoDateTime, content: ReportContent }).nullable(),
+});
+export const ReportFeedbackBody = z.object({ rating: z.number().int().min(1).max(5), newInfo: z.boolean() });
+
+// ---------------------------------------------------------------------------
+// Account
+// ---------------------------------------------------------------------------
+
+export const MeResponse = z.object({
+  user: z.object({
+    email: z.string(),
+    firstName: z.string().nullable(),
+    pronoun: z.enum(PRONOUNS).nullable(),
+    onboarded: z.boolean(),
+    plan: z.string(),
+    status: z.enum(USER_STATUSES),
+  }),
+});
+export type MeResponse = z.infer<typeof MeResponse>;
+
+export const OnboardingBody = z.object({
+  ageConfirmed: z.literal(true),
+  firstName,
+  pronoun: z.enum(PRONOUNS),
+});
+export const UpdateAccountBody = z
+  .object({ firstName: firstName.optional(), pronoun: z.enum(PRONOUNS).optional() })
+  .refine((body) => Object.keys(body).length > 0, { message: "Nothing to update" });
+export const DeleteAccountBody = z.object({ confirm: z.literal(true) });
+
+// ---------------------------------------------------------------------------
+// Auth
+// ---------------------------------------------------------------------------
+
+export const MagicLinkBody = z.object({ email: z.email().max(254) });
+export const VerifyMagicLinkBody = z.object({ token: z.string().min(10).max(200) });
+export const VerifyMagicLinkResponse = z.object({ ok: z.literal(true), next: z.string() });
+
+// ---------------------------------------------------------------------------
+// Responder (public, /api/r/{token}); never includes requester data beyond first name, pronoun and date
+// ---------------------------------------------------------------------------
+
+export const ChatMessage = z.object({ role: z.enum(["interviewer", "responder"]), text: z.string() });
+export type ChatMessage = z.infer<typeof ChatMessage>;
+
+export const ResponderState = z.discriminatedUnion("state", [
+  z.object({
+    state: z.literal("live"),
+    firstName: z.string(),
+    pronoun: z.enum(PRONOUNS),
+    /** Display form of the date of the date, e.g. "Nov 21". */
+    dateLabel: z.string(),
+    context: z.enum(["single_date", "ended_after_dates"]),
+    expiresAt: isoDateTime,
+    consentVersion: z.string(),
+    /** Present only on the device that claimed the link (resume cookie). */
+    session: z
+      .object({
+        quickSubmitted: z.boolean(),
+        interview: z.enum(["none", "active", "ended"]),
+        /** The chat so far, only while the interview is active (to resume after a reload). */
+        messages: z.array(ChatMessage).optional(),
+      })
+      .nullable(),
+  }),
+  z.object({ state: z.literal("expired") }),
+  z.object({ state: z.literal("closed") }),
+  /** Claimed by another device: this browser can't use it. */
+  z.object({ state: z.literal("unavailable") }),
+]);
+export type ResponderState = z.infer<typeof ResponderState>;
+
+export const ConsentBody = z.object({ ageConfirmed: z.boolean(), consentVersion: z.string().max(64) });
+export const ConsentResponse = z.union([
+  z.object({ ok: z.literal(true) }),
+  z.object({ ended: z.literal("under_18") }),
+]);
+
+export const QuickBody = z
+  .object({
+    positives: z.array(z.string().max(64)).max(QUICK_MAX_POSITIVE),
+    negatives: z.array(z.string().max(64)).max(QUICK_MAX_NEGATIVE),
+    when: z.enum(QUICK_WHEN_OPTIONS.map((o) => o.value) as [string, ...string[]]).nullable(),
+  })
+  .refine((b) => b.positives.length + b.negatives.length > 0 || b.when !== null, {
+    message: "Pick at least one option",
+  });
+export type QuickBody = z.infer<typeof QuickBody>;
+
+export const InterviewMessageBody = z.object({ text: z.string().trim().min(1).max(INTERVIEW_LIMITS.maxAnswerChars) });
+
+export const InterviewTurnResponse = z.object({
+  /** New interviewer messages to append (the opening and first question on start). */
+  messages: z.array(ChatMessage),
+  ended: z.boolean(),
+  /** How it ended, which decides what the page shows next (safety form, 988 resources, thanks). */
+  endKind: z.enum(["closing", "safety", "self_harm", "minor"]).nullable(),
+});
+export type InterviewTurnResponse = z.infer<typeof InterviewTurnResponse>;
+
+export const CloseBody = z.object({ reason: z.enum(["wrong_person", "stop"]) });
+export const SafetyBody = z.object({
+  category: z.enum(SAFETY_CATEGORIES),
+  details: z.string().trim().max(2000).optional(),
+});
+
+export const OkResponse = z.object({ ok: z.literal(true) });
+
+// ---------------------------------------------------------------------------
+// Staff (moderation console)
+// ---------------------------------------------------------------------------
+
+export const SafetyQueueResponse = z.object({
+  reports: z.array(
+    z.object({
+      id: z.uuid(),
+      createdAt: isoDateTime,
+      source: z.string(),
+      category: z.string(),
+      status: z.enum(["open", "closed"]),
+      userId: z.uuid().nullable(),
+      hoursOpen: z.number(),
+      /** Past the 48-hour review target. */
+      overdue: z.boolean(),
+    }),
+  ),
+  flags: z.array(z.object({ id: z.uuid(), userId: z.uuid(), reason: z.enum(["stops", "safety_report"]), createdAt: isoDateTime })),
+});
+
+export const StaffReasonBody = z.object({ reason: z.string().trim().min(3).max(500) });
+export const ResolveSafetyBody = z.object({
+  resolution: z.enum(["no_action", "warned", "suspended", "banned", "other"]),
+  note: z.string().trim().max(1000).optional(),
+});
+export const ModerationActionBody = z.object({ action: z.enum(MODERATION_ACTIONS), reason: z.string().trim().min(3).max(500) });

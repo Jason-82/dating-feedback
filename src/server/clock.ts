@@ -1,0 +1,45 @@
+/** All business logic reads time through a Clock so tests can control it. Never call `new Date()` in services. */
+export interface Clock {
+  now(): Date;
+}
+
+export const systemClock: Clock = {
+  now: () => new Date(),
+};
+
+/** A clock tests can set and advance. */
+export class FakeClock implements Clock {
+  private current: Date;
+
+  constructor(start: Date | string = "2026-11-02T15:00:00.000Z") {
+    this.current = new Date(start);
+  }
+
+  now(): Date {
+    return new Date(this.current.getTime());
+  }
+
+  set(at: Date | string): void {
+    this.current = new Date(at);
+  }
+
+  advance(ms: number): void {
+    this.current = new Date(this.current.getTime() + ms);
+  }
+
+  advanceDays(days: number): void {
+    this.advance(days * DAY_MS);
+  }
+}
+
+export const MINUTE_MS = 60_000;
+export const HOUR_MS = 60 * MINUTE_MS;
+export const DAY_MS = 24 * HOUR_MS;
+
+export function addDays(date: Date, days: number): Date {
+  return new Date(date.getTime() + days * DAY_MS);
+}
+
+export function addMs(date: Date, ms: number): Date {
+  return new Date(date.getTime() + ms);
+}
