@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { and, eq } from "drizzle-orm";
 import { DAY_MS } from "@/server/clock";
 import { randomToken, LINK_TOKEN_BYTES } from "@/server/crypto/tokens";
-import { dates, moderationFlags, responses, safetyReports, themeItems } from "@/server/db/schema";
+import { dates, moderationFlags, responses, safetyReports } from "@/server/db/schema";
 import { fileSafetyReport } from "@/server/responder/safety-form";
 import { submitQuick } from "@/server/responder/quick";
 import { getResponderState } from "@/server/responder/state";
@@ -11,8 +11,8 @@ import type { z } from "zod";
 import { createTestContext, type TestContext } from "../helpers/context";
 import { consent, errorOf, linkStatus, makeLink, QUICK, resetTestState, type TestLink } from "./support";
 
-// The auth module is built in parallel; nothing here signs in, so its session lookup is stubbed out.
-vi.mock("@/server/auth/sessions", () => ({ SESSION_COOKIE: "sid", getUserForSession: async () => null }));
+// Nothing here signs in, so the owner check's session lookup is stubbed out.
+vi.mock("@/server/auth/sessions", () => ({ SESSION_COOKIE: "sid", peekRequesterSession: async () => null }));
 
 describe("the safety form", () => {
   let t: TestContext;
@@ -66,8 +66,7 @@ describe("the safety form", () => {
 
     await fileSafetyReport(t.ctx, link.token, { resumeToken }, { category: "felt_unsafe" });
 
-    expect(await pooled(link)).toMatchObject({ excludedReason: "safety", safetyFlag: true, completedAt: null });
-    expect(await t.ctx.db.select().from(themeItems)).toHaveLength(0);
+    expect(await pooled(link)).toMatchObject({ excludedReason: "safety", safetyFlag: true, completedAt: null, hasContent: false });
     expect(await linkStatus(t.ctx, link.requestId)).toEqual({ status: "live", closedAt: null });
     expect(await getResponderState(t.ctx, link.token)).toEqual(stateBefore);
     expect(await getResponderState(t.ctx, link.token, { resumeToken })).toEqual(deviceBefore);

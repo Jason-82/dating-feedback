@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { MINUTE_MS } from "@/server/clock";
-import { LINK_TOKEN_BYTES, randomToken } from "@/server/crypto/tokens";
-import { interviews, requests, responderSessions, responses, safetyReports, themeItems } from "@/server/db/schema";
+import { SESSION_COOKIE, validateRequesterSession } from "@/server/auth";
+import { DAY_MS, MINUTE_MS } from "@/server/clock";
+import { hashToken, LINK_TOKEN_BYTES, randomToken } from "@/server/crypto/tokens";
+import { authSessions, interviews, requests, responderSessions, responses, safetyReports, themeItems } from "@/server/db/schema";
 import { OWNER_PREVIEW_MESSAGE, RESPONDER_LIMITS, resumeCookieName } from "@/server/responder";
 import { createTestContext, type TestContext } from "../../helpers/context";
 import { useContextForRoutes } from "../../helpers/http";
@@ -37,6 +38,11 @@ describe("close, safety and the guards every responder write shares", () => {
   async function linkStatus(requestId: string) {
     const [row] = await t.ctx.db.select({ status: requests.status }).from(requests).where(eq(requests.id, requestId));
     return row?.status;
+  }
+
+  async function sessionExpiry(sessionToken: string): Promise<Date | undefined> {
+    const [row] = await t.ctx.db.select().from(authSessions).where(eq(authSessions.tokenHash, hashToken(sessionToken)));
+    return row?.expiresAt;
   }
 
   async function responderRows() {
@@ -135,15 +141,18 @@ describe("close, safety and the guards every responder write shares", () => {
       expect(await t.ctx.db.select().from(safetyReports)).toHaveLength(1);
     });
 
-    it("takes at most 5 reports per link per day", async () => {
+    it("takes at most 5 reports per link and network a day", async () => {
       const link = await makeLink(t);
-      for (let i = 0; i < RESPONDER_LIMITS.safetyReportsPerLinkPerDay; i += 1) {
-        expect((await callResponder("safety", link.token, { body: { category: "other" } })).status).toBe(200);
+      const ip = "198.51.100.20";
+      for (let i = 0; i < RESPONDER_LIMITS.safetyReportsPerLinkAndNetworkPerDay; i += 1) {
+        expect((await callResponder("safety", link.token, { body: { category: "other" }, ip })).status).toBe(200);
         t.clock.advance(MINUTE_MS);
       }
-      const limited = await callResponder("safety", link.token, { body: { category: "other" } });
+      const limited = await callResponder("safety", link.token, { body: { category: "other" }, ip });
       expect(limited.status).toBe(429);
-      expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(60);
+      // The window this network started with its first report, 5 minutes ago.
+      expect(limited.headers.get("retry-after")).toBe(String(DAY_MS / 1000 - 5 * 60));
+      expect((await callResponder("safety", link.token, { body: { category: "other" }, ip: "203.0.113.7" })).status).toBe(200);
     });
   });
 
@@ -169,6 +178,23 @@ describe("close, safety and the guards every responder write shares", () => {
       const cookies = await ownerCookies(t, someoneElse);
       expect((await callResponder("state", link.token, { cookies })).json).toMatchObject({ preview: false });
       expect((await callResponder("consent", link.token, { body: VALID_BODIES.consent, cookies })).status).toBe(200);
+    });
+
+    it("checks the owner's session without renewing it, since no responder route sends a fresh cookie", async () => {
+      const first = await makeLink(t);
+      const owner = await ownerCookies(t, first);
+      const signedInUntil = await sessionExpiry(owner[SESSION_COOKIE]!);
+      // Day 16: the session is due for renewal, and the owner opens a link they made today.
+      t.clock.advanceDays(16);
+      const link = await makeLink(t, { requesterId: first.requesterId });
+      const preview = await callResponder("state", link.token, { cookies: owner });
+      expect(preview.json).toMatchObject({ preview: true });
+      expect(preview.headers.getSetCookie()).toEqual([]);
+      for (const name of WRITES) expect((await callResponder(name, link.token, { body: VALID_BODIES[name], cookies: owner })).status, name).toBe(403);
+
+      expect(await sessionExpiry(owner[SESSION_COOKIE]!)).toEqual(signedInUntil);
+      // A renewing read at this moment would have moved it, so the check above isn't vacuous.
+      expect((await validateRequesterSession(t.ctx, owner[SESSION_COOKIE]!))?.renewed).toBe(true);
     });
   });
 

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 import { addDays, DAY_MS, HOUR_MS, MINUTE_MS } from "@/server/clock";
-import { authMagicLinks, authSessions, dates, interviews, jobs, requests, responses, safetyReports, themeItems } from "@/server/db/schema";
+import { authMagicLinks, authSessions, dates, interviews, jobs, reports, requests, responses, safetyReports, themeItems } from "@/server/db/schema";
 import { hashToken, randomToken } from "@/server/crypto/tokens";
 import { queueNoReplyReminders } from "@/server/dates/reminders";
 import { MaintenanceIncompleteError, purgeDueTranscripts, runDailyMaintenance, type MaintenanceCounts } from "@/server/retention/maintenance";
@@ -161,16 +161,34 @@ describe("daily maintenance", () => {
       expect(pooledItems).toHaveLength(5);
     });
 
-    it("keeps a shadow response on a live link, since that device's screens come from it, but removes any leftovers", async () => {
+    it("keeps a live link's shadow response and its quick taps while that device can still chat", async () => {
+      // Device 2 sent the quick option after device 1, whose answers are pooled; it may start the chat later.
+      const { request, response: pooled } = await answeredLink();
+      const tapped = await makeShadow(t.ctx, request);
+      const tap = await makeItem(t.ctx, tapped.id);
+      // Device 2 on another live link is mid-chat: its interviewer reads its taps on every turn, and
+      // its transcript is what it resumes from.
+      const other = await answeredLink();
+      const chatting = await makeShadow(t.ctx, other.request);
+      const chattingTap = await makeItem(t.ctx, chatting.id);
+      const openChat = await makeInterview(t.ctx, chatting, { startedAt: ago(2 * MINUTE_MS), endedAt: null });
+
+      const counts = await run();
+      expect([counts.shadowResponsesDeleted, counts.shadowLeftoversPurged]).toEqual([0, 0]);
+      for (const shadow of [tapped, chatting]) expect(await responseExists(t.ctx, shadow.id)).toBe(true);
+      const items = (await t.ctx.db.select({ id: themeItems.id }).from(themeItems)).map((row) => row.id);
+      expect(items).toEqual(expect.arrayContaining([tap.id, chattingTap.id]));
+      expect(items).toHaveLength(4);
+      expect((await interviewRow(t.ctx, openChat.id))?.transcriptEnc).not.toBeNull();
+      expect(await t.ctx.db.select().from(themeItems).where(eq(themeItems.responseId, pooled.id))).toHaveLength(1);
+    });
+
+    it("removes a live shadow's theme items and transcript once its own chat has ended, keeping its progress", async () => {
       // Device 2 did the quick option and a chat that ended two days ago, while device 1's answers are pooled.
       const { request, response: pooled } = await answeredLink();
       const finished = await makeShadow(t.ctx, request);
       const endedChat = await makeInterview(t.ctx, finished, { startedAt: ago(2 * DAY_MS + 5 * MINUTE_MS), endedAt: ago(2 * DAY_MS) });
       const leftoverItem = await makeItem(t.ctx, finished.id);
-      // Device 2 on another live link is mid-chat: its transcript is what it resumes from.
-      const other = await link();
-      const chatting = await makeShadow(t.ctx, other);
-      const openChat = await makeInterview(t.ctx, chatting, { startedAt: ago(2 * MINUTE_MS), endedAt: null });
 
       const counts = await run();
       expect(counts.shadowResponsesDeleted).toBe(0);
@@ -180,8 +198,6 @@ describe("daily maintenance", () => {
       expect(kept).toMatchObject({ isShadow: true, responderSessionId: finished.sessionId, quickSubmittedAt: expect.any(Date) });
       expect(await interviewRow(t.ctx, endedChat.id)).toMatchObject({ endedAt: ago(2 * DAY_MS), transcriptEnc: null });
       expect(await t.ctx.db.select().from(themeItems).where(eq(themeItems.id, leftoverItem.id))).toEqual([]);
-      expect((await interviewRow(t.ctx, openChat.id))?.transcriptEnc).not.toBeNull();
-      expect(await responseExists(t.ctx, chatting.id)).toBe(true);
       expect(await t.ctx.db.select().from(themeItems).where(eq(themeItems.responseId, pooled.id))).toHaveLength(1);
     });
 
@@ -202,6 +218,72 @@ describe("daily maintenance", () => {
       t.clock.advanceDays(7);
       await run();
       expect(await responseExists(t.ctx, shadow.id)).toBe(false);
+    });
+  });
+
+  describe("responses kept out of reports (safety, self-harm)", () => {
+    /** A link whose pooled response was excluded with its device's quick tap still on it. */
+    async function excludedLink(
+      overrides: Parameters<typeof makeRequest>[2] = {},
+      createdAgoMs = HOUR_MS,
+      reason: "safety" | "self_harm" = "safety",
+    ) {
+      const request = await link(overrides, createdAgoMs);
+      const response = await makeResponse(t.ctx, request, {
+        items: [{ code: "positive.easy_to_talk_to", polarity: "positive" }],
+        excludedReason: reason,
+        safetyFlag: reason === "safety",
+        completedAt: null,
+        hasContent: false,
+      });
+      return { request, response: { id: response.id, requestId: request.id }, reason };
+    }
+
+    async function itemsOf(responseId: string) {
+      return t.ctx.db.select({ id: themeItems.id }).from(themeItems).where(eq(themeItems.responseId, responseId));
+    }
+
+    it("keeps their theme items while the link is live and their own chat hasn't ended", async () => {
+      // A safety report from another device excluded these: one device has only tapped, one is mid-chat.
+      const tapped = await excludedLink();
+      const chatting = await excludedLink();
+      await makeInterview(t.ctx, chatting.response, { startedAt: ago(2 * MINUTE_MS), endedAt: null });
+
+      expect((await run()).excludedItemsPurged).toBe(0);
+      for (const { response } of [tapped, chatting]) expect(await itemsOf(response.id)).toHaveLength(1);
+    });
+
+    it("deletes them once the link is no longer live or their own chat has ended, keeping the response", async () => {
+      const cases = [
+        await excludedLink({}, 8 * DAY_MS), // past its 7 days, status not yet updated
+        await excludedLink({ status: "stopped" }),
+        await excludedLink({ status: "withdrawn" }),
+      ];
+      const endedOnSelfHarm = await excludedLink({}, HOUR_MS, "self_harm");
+      await makeInterview(t.ctx, endedOnSelfHarm.response, { startedAt: ago(2 * HOUR_MS), endedAt: ago(HOUR_MS) });
+      cases.push(endedOnSelfHarm);
+
+      expect((await run()).excludedItemsPurged).toBe(4);
+      for (const { response, reason } of cases) {
+        expect(await itemsOf(response.id)).toEqual([]);
+        const [row] = await t.ctx.db.select().from(responses).where(eq(responses.id, response.id));
+        expect(row).toMatchObject({ excludedReason: reason, quickSubmittedAt: expect.any(Date) });
+      }
+      expect((await run()).excludedItemsPurged).toBe(0);
+    });
+
+    it("never touches a response that isn't excluded, or one already in a released report", async () => {
+      const closed = await answeredLink({ status: "stopped" });
+      const released = await excludedLink({ status: "expired" }, 40 * DAY_MS);
+      const reportId = randomUUID();
+      await t.ctx.db
+        .insert(reports)
+        .values({ id: reportId, userId: released.request.userId, period: "2026-10", nResponses: 3, content: {}, releasedAt: ago(30 * DAY_MS) });
+      await t.ctx.db.update(responses).set({ reportId }).where(eq(responses.id, released.response.id));
+
+      expect((await run()).excludedItemsPurged).toBe(0);
+      expect(await itemsOf(closed.response.id)).toHaveLength(1);
+      expect(await itemsOf(released.response.id)).toHaveLength(1);
     });
   });
 
@@ -381,8 +463,8 @@ describe("daily maintenance", () => {
       await run();
 
       const done = t.logger.entries.find((entry) => entry.event === "daily_maintenance_done");
-      expect(done?.fields).toMatchObject({ day: DAY, interviews_purged: 1, failed_steps: 0 });
-      expect(Object.keys(done!.fields)).toHaveLength(12);
+      expect(done?.fields).toMatchObject({ day: DAY, interviews_purged: 1, excluded_items_purged: 0, failed_steps: 0 });
+      expect(Object.keys(done!.fields)).toHaveLength(13);
       for (const [key, value] of Object.entries(done!.fields)) if (key !== "day") expect(typeof value).toBe("number");
       const logged = JSON.stringify(t.logger.entries);
       for (const text of [TRANSCRIPT_TEXT, PARAPHRASE_TEXT, "Sam, Nov 1"]) expect(logged).not.toContain(text);

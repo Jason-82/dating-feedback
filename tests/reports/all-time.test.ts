@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { ReportContent } from "@/lib/contracts";
-import { allTimeViews, requests, responses } from "@/server/db/schema";
+import { allTimeViews, requests, responses, safetyReports, themeItems } from "@/server/db/schema";
 import { rebuildAllTimeView } from "@/server/reports/all-time";
-import { getAllTimeView } from "@/server/reports/read";
+import { getAllTimeView, listReports } from "@/server/reports/read";
 import { releaseMonthlyReports } from "@/server/reports/release";
+import { lookupLink } from "@/server/responder/link";
+import { fileSafetyReport } from "@/server/responder/safety-form";
 import { createTestContext, type TestContext } from "../helpers/context";
 import { makeUser, type ItemSpec } from "../helpers/fixtures";
 import {
@@ -16,6 +18,7 @@ import {
   deleteDateLikeTheDatesModule,
   EASY,
   FUN,
+  groupResponses,
   JAN,
   JAN_RELEASE,
   makeUnansweredLink,
@@ -178,35 +181,76 @@ describe("all-time view", () => {
     expect(deleted).toEqual(kept);
   });
 
-  it("drops a response excluded after its release from the next view", async () => {
-    const user = await makeUser(t.ctx);
-    const flagged = await answer(t.ctx, user.id, [EASY, LATE]);
-    await answer(t.ctx, user.id, [EASY]);
-    await answer(t.ctx, user.id, [EASY]);
-    await makeUnansweredLink(t.ctx, user.id);
-    await releaseAt(DEC, DEC_RELEASE);
+  it("a safety report filed after a release leaves the next view exactly as it would have been without it", async () => {
+    // "form": the first December responder files a report through their (by then expired) link.
+    // "flags": the released response carries exclusion flags however they got there; the view still
+    // takes it as it stood at its release.
+    async function scenario(afterRelease: "nothing" | "form" | "flags") {
+      await resetDatabase(t);
+      const user = await makeUser(t.ctx);
+      const reporter = await answer(t.ctx, user.id, [EASY, LATE], { turningPointStage: "during" });
+      await answer(t.ctx, user.id, [EASY, LATE], { turningPointStage: "during" });
+      await answer(t.ctx, user.id, [EASY]);
+      await makeUnansweredLink(t.ctx, user.id);
+      expect(await releaseAt(DEC, DEC_RELEASE)).toEqual({ released: 1, skipped: 0 });
 
-    // Moderation excludes the response after release. Its theme items are left in place on purpose:
-    // the exclusion alone must keep it out.
-    await t.ctx.db.update(responses).set({ excludedReason: "safety", safetyFlag: true }).where(eq(responses.id, flagged.response.id));
-    await answer(t.ctx, user.id, [FUN, LATE], { linkCreatedAt: DEC_LINK, completedAt: DEC_DONE });
-    await answer(t.ctx, user.id, [FUN], { linkCreatedAt: DEC_LINK, completedAt: DEC_DONE });
-    await answer(t.ctx, user.id, [FUN], { linkCreatedAt: DEC_LINK, completedAt: DEC_DONE });
-    await releaseAt(JAN, JAN_RELEASE);
+      t.clock.set("2026-12-10T12:00:00.000Z");
+      if (afterRelease === "form") {
+        expect((await lookupLink(t.ctx, reporter.request.token)).status).toBe("expired");
+        expect(await fileSafetyReport(t.ctx, reporter.request.token, {}, { category: "felt_unsafe" })).toEqual({ ok: true });
+      } else if (afterRelease === "flags") {
+        await t.ctx.db
+          .update(responses)
+          .set({ excludedReason: "safety", safetyFlag: true, completedAt: null, hasContent: false })
+          .where(eq(responses.id, reporter.response.id));
+      }
 
-    const allTime = (await getAllTimeView(t.ctx, user.id)).allTime;
-    expect(allTime?.nResponses).toBe(5);
-    expect(allTime?.content.sections.workOn).toEqual([]);
-    expect(allTime?.content.sections.works).toEqual([
-      expect.objectContaining({ code: FUN.code, count: 3, of: 5 }),
-      expect.objectContaining({ code: EASY.code, count: 2, of: 5 }),
+      for (let i = 0; i < 3; i += 1) await answer(t.ctx, user.id, [FUN], { linkCreatedAt: DEC_LINK, completedAt: DEC_DONE });
+      await makeUnansweredLink(t.ctx, user.id, DEC_LINK);
+      expect(await releaseAt(JAN, JAN_RELEASE)).toEqual({ released: 1, skipped: 0 });
+
+      return {
+        allTime: await getAllTimeView(t.ctx, user.id),
+        reports: (await listReports(t.ctx, user.id)).reports.map((report) => [report.period, report.nResponses]),
+        reporter: await responseRow(t.ctx, reporter.response.id),
+        reporterItems: (await t.ctx.db.select().from(themeItems).where(eq(themeItems.responseId, reporter.response.id))).length,
+        safetyReports: (await t.ctx.db.select().from(safetyReports).where(eq(safetyReports.requestId, reporter.request.id))).length,
+      };
+    }
+
+    const control = await scenario("nothing");
+    expect(control.allTime.allTime).toMatchObject({ nResponses: 6 });
+    expect(control.allTime.allTime?.content.sections.works).toEqual([
+      expect.objectContaining({ code: EASY.code, count: 3, of: 6 }),
+      expect.objectContaining({ code: FUN.code, count: 3, of: 6 }),
     ]);
+    expect(control.allTime.allTime?.content.sections.workOn).toEqual([expect.objectContaining({ code: LATE.code, count: 2, of: 6 })]);
+
+    const reported = await scenario("form");
+    // Moderation has the report; the released response stays exactly as it was released.
+    expect(reported.safetyReports).toBe(1);
+    expect(reported.reporter).toMatchObject({
+      excludedReason: null,
+      safetyFlag: false,
+      hasContent: true,
+      completedAt: control.reporter!.completedAt,
+      turningPointStage: "during",
+      reportId: expect.any(String),
+    });
+    expect(reported.reporterItems).toBe(2);
+    expect(reported.allTime).toEqual(control.allTime);
+    expect(reported.reports).toEqual(control.reports);
+
+    expect((await scenario("flags")).allTime).toEqual(control.allTime);
   });
 
-  it("removes the view rather than keep one built on responses that no longer count", async () => {
+  it("removes the view rather than keep one below the thresholds", async () => {
     const user = await makeUser(t.ctx);
     await decemberReport(user.id);
-    await t.ctx.db.update(responses).set({ excludedReason: "safety" }).where(eq(responses.userId, user.id));
+    // Released responses are frozen; only the self-answering defense merging their groups since can
+    // leave the released pool short of 3 responders.
+    const released = await t.ctx.db.select({ id: responses.id }).from(responses).where(eq(responses.userId, user.id));
+    await groupResponses(t.ctx, released.map((row) => row.id));
 
     expect(await rebuildAllTimeView(t.ctx, user.id)).toBeNull();
     expect(await t.ctx.db.select().from(allTimeViews).where(eq(allTimeViews.userId, user.id))).toEqual([]);

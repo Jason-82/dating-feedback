@@ -11,11 +11,11 @@ import { makeUser } from "../helpers/fixtures";
 import { createTestContext, type TestContext } from "../helpers/context";
 import { CONSENT_UNDER_18, CONSENT_YES, consent, databaseText, errorOf, makeLink, QUICK, resetTestState } from "./support";
 
-// The auth module is built in parallel: stub its session lookup with a token -> requester map.
+// Stub the owner check's session lookup with a token -> requester map.
 const owners = vi.hoisted(() => new Map<string, string>());
 vi.mock("@/server/auth/sessions", () => ({
   SESSION_COOKIE: "sid",
-  getUserForSession: async (_ctx: unknown, token: string | undefined) => {
+  peekRequesterSession: async (_ctx: unknown, token: string | undefined) => {
     const id = token ? owners.get(token) : undefined;
     return id ? { id } : null;
   },

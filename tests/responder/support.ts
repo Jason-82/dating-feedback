@@ -6,7 +6,7 @@ import { interviews, requests } from "@/server/db/schema";
 import { isAppError } from "@/server/errors";
 import { EMPTY_TRANSCRIPT, encryptTranscript, type Transcript } from "@/server/interview/transcript";
 import { resetGrouping } from "@/server/responder/grouping";
-import { giveConsent, type DeviceCookies } from "@/server/responder/session";
+import { giveConsent, type ResponderDevice } from "@/server/responder/session";
 import type { QuickBody } from "@/lib/contracts";
 import { CONSENT_VERSION } from "@/lib/copy";
 import type { ResponderContext } from "@/lib/domain";
@@ -82,7 +82,7 @@ export async function makeLink(
 }
 
 /** Confirms 18+ on a fresh device and returns its resume token. */
-export async function consent(ctx: AppContext, token: string, device: DeviceCookies = {}): Promise<string> {
+export async function consent(ctx: AppContext, token: string, device: ResponderDevice = {}): Promise<string> {
   const outcome = await giveConsent(ctx, token, CONSENT_YES, device);
   if (!outcome.resume) throw new Error("expected a new responder session");
   return outcome.resume.token;

@@ -12,7 +12,16 @@ import { SESSION_COOKIE } from "../auth/sessions";
 import type { InterviewParticipants } from "../interview/service";
 import type { ConsentBody } from "@/lib/contracts";
 import { CONSENT_VERSION } from "@/lib/copy";
-import { countResponderCall, requireLiveLink, type LinkRecord, type LiveLink } from "./link";
+import {
+  BROWSER_COOKIE_BYTES,
+  countResponderCall,
+  isBrowserCookieValue,
+  requireLiveLink,
+  type LinkRecord,
+  type LiveLink,
+} from "./link";
+
+export { isBrowserCookieValue };
 
 /**
  * Responder devices on a link (spec: Edge cases > Link opened on another device).
@@ -22,8 +31,9 @@ import { countResponderCall, requireLiveLink, type LinkRecord, type LiveLink } f
  * random token; the database keeps only its hash, the consent version and the time. Nothing here
  * identifies the device or the person.
  *
- * The "rb" browser cookie is a separate random value that only the in-memory self-answering check
- * (grouping.ts) reads. It is never stored server-side.
+ * The "rb" browser cookie is a separate random value that only in-memory checks read: the
+ * self-answering check (grouping.ts), and the rate limits when a request has no usable IP address
+ * (link.ts). It is never stored server-side.
  */
 
 export type ResponderSessionRow = typeof responderSessions.$inferSelect;
@@ -39,7 +49,10 @@ export interface DeviceCookies {
   ownerSessionToken?: string;
 }
 
-/** Self-answering signals. Used only in memory by grouping.ts; never stored or logged. */
+/**
+ * What tells clients apart in memory: the rate limits' key (link.ts) and the self-answering check
+ * (grouping.ts). Never stored or logged.
+ */
 export interface DeviceSignals {
   rbCookie?: string;
   ip?: string;
@@ -65,7 +78,6 @@ export interface ResponderSessionContext {
 export const RESUME_COOKIE_PREFIX = "rs_";
 export const BROWSER_COOKIE = "rb";
 export const BROWSER_COOKIE_MAX_AGE_DAYS = 30;
-const BROWSER_COOKIE_BYTES = 16;
 
 export const CONSENT_REQUIRED_MESSAGE = "Please confirm you're 18 or older first.";
 
@@ -87,9 +99,9 @@ export async function giveConsent(
   ctx: AppContext,
   token: string,
   body: ConsentInput,
-  device: DeviceCookies = {},
+  device: ResponderDevice = {},
 ): Promise<ConsentOutcome> {
-  countResponderCall(ctx, hashToken(token));
+  countResponderCall(ctx, hashToken(token), device);
   const link = await requireLiveLink(ctx, token, device.ownerSessionToken);
   if (body.consentVersion !== CONSENT_VERSION) {
     throw new AppError("bad_request", "This page is out of date. Please reload it and try again.");
@@ -117,9 +129,9 @@ export async function giveConsent(
 export async function requireResponderSession(
   ctx: AppContext,
   token: string,
-  device: DeviceCookies = {},
+  device: ResponderDevice = {},
 ): Promise<ResponderSessionContext> {
-  countResponderCall(ctx, hashToken(token));
+  countResponderCall(ctx, hashToken(token), device);
   return loadResponderSession(ctx, token, device);
 }
 
@@ -219,11 +231,6 @@ export function browserCookie(ctx: Pick<AppContext, "config">, value: string = r
   });
 }
 
-/** True for a value this app could have issued as the rb cookie; anything else is ignored. */
-export function isBrowserCookieValue(value: string | undefined): value is string {
-  return typeof value === "string" && isWellFormedToken(value, BROWSER_COOKIE_BYTES);
-}
-
 /**
  * Every Set-Cookie the consent route sends: the new resume cookie, the removal of an ended one,
  * and the rb cookie when the browser doesn't have a valid one yet. Nothing is set for under 18.
@@ -244,8 +251,8 @@ export function consentCookies(
 /**
  * Reads what a responder route passes to these services: the link's resume cookie, the requester
  * session cookie (owner preview only), the rb cookie and the client IP. The IP stays in memory.
+ * `trustedIpHeader` is ctx.config.clientIpHeader (see clientIp in http.ts).
  */
-/** `trustedIpHeader` is ctx.config.clientIpHeader (see clientIp in http.ts). */
 export function readResponderDevice(request: Request, token: string, trustedIpHeader: string | null = null): ResponderDevice {
   return {
     resumeToken: readCookie(request, resumeCookieName(token)),
@@ -253,6 +260,15 @@ export function readResponderDevice(request: Request, token: string, trustedIpHe
     rbCookie: readCookie(request, BROWSER_COOKIE),
     ip: clientIp(request, trustedIpHeader),
   };
+}
+
+/**
+ * readResponderDevice for the /r/{token} page, which gets the request's headers from next/headers
+ * rather than a Request, so the page and the routes read a device the same way. Only the headers
+ * are read; the URL is a placeholder.
+ */
+export function readResponderDeviceFromHeaders(headers: Headers, token: string, trustedIpHeader: string | null = null): ResponderDevice {
+  return readResponderDevice(new Request("http://localhost/", { headers }), token, trustedIpHeader);
 }
 
 /** HttpOnly (set by serializeCookie), SameSite=Lax, Path=/, Secure whenever the app is served over https. */

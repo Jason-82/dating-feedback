@@ -441,7 +441,8 @@ async function flagEndedInterview(
       safetyFlag: row.safetyFlag || flags.safety,
       selfHarmFlag: row.selfHarmFlag || flags.selfHarm,
       minorFlag: row.minorFlag || flags.minor,
-      // An extraction still waiting in the queue must not run; one that already ran is undone by the exclusion below.
+      // An extraction still waiting in the queue must not run. What one already stored can't reach a
+      // report (the exclusion below keeps the response out); the daily run deletes it, as the chat has ended.
       extractionStatus: row.extractionStatus === "queued" || row.extractionStatus === "pending" ? "skipped" : row.extractionStatus,
       ...(keepTranscript ? { transcriptEnc: seal(tx, row.id, stored) } : {}),
       ...(flags.minor ? { transcriptEnc: null, transcriptDeletedAt: row.transcriptDeletedAt ?? now, transcriptPurgeAfter: null } : {}),
@@ -455,9 +456,11 @@ async function flagEndedInterview(
 
 /**
  * Safety goes to moderation with its own encrypted copy of the chat, which outlives the transcript.
- * Every flag keeps the response out of reports, quick taps included (excludeResponse drops its theme
- * items). A safety flag on a second device's chat also keeps the link's pooled response out: a
- * safety report keeps the link's response out of every report (spec: Edge cases > Safety report).
+ * Every flag keeps the response out of reports, quick taps included (excludeResponse; a minor's
+ * answers are deleted at once). A safety flag on a second device's chat also keeps the link's pooled
+ * response out, as any safety report does (spec: Edge cases > Safety report). That response keeps
+ * its theme items, so the first device's chat still knows what it tapped and shows nothing of the
+ * flag (CLAUDE.md invariants 3 and 7).
  */
 async function applyFlagConsequences(
   tx: AppContext,
@@ -573,7 +576,9 @@ async function lockInterviewWhere(tx: AppContext, where: SQL | undefined): Promi
 
 /**
  * What this device tapped in the quick option, for the interviewer (spec: {quick_summary}).
- * Read on every turn from the response itself, so it always matches what is stored.
+ * Read on every turn from the response itself, so it always matches what is stored. The taps stay
+ * stored while this chat can read them, whatever other devices did or reported (excludeResponse,
+ * retention/maintenance.ts), so what the interviewer knows depends only on what this device did.
  */
 async function loadQuickTaps(tx: AppContext, responseId: string): Promise<QuickTaps | null> {
   const [response] = await tx.db

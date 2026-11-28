@@ -1,15 +1,18 @@
+import { createHmac, randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import type { AppContext } from "../context";
 import { DAY_MS, MINUTE_MS } from "../clock";
 import { hashToken, isWellFormedToken, LINK_TOKEN_BYTES } from "../crypto/tokens";
 import { dates, requests, users } from "../db/schema";
 import { AppError } from "../errors";
-import { getUserForSession } from "../auth/sessions";
+import { peekRequesterSession } from "../auth/sessions";
+import { networkOf } from "../ip";
 import { PRONOUNS, type Pronoun, type ResponderContext } from "@/lib/domain";
+import type { DeviceSignals } from "./session";
 
 /**
  * Feedback-link resolution for the public responder side (/r/{token}), plus the guards every
- * responder entry point shares: the per-link rate limit, the live check and the owner preview.
+ * responder entry point shares: the rate limits, the live check and the owner preview.
  *
  * The requester holds the link and can open it on any device, so nothing resolved here may depend
  * on what any responder device has done. A link's status comes only from the link record, its date
@@ -18,12 +21,21 @@ import { PRONOUNS, type Pronoun, type ResponderContext } from "@/lib/domain";
 
 /**
  * Responder limits (spec: Limits). Kept here until src/lib/domain.ts has a home for them.
+ *
+ * Every budget belongs to one link AND one client network, never to the link alone: a budget all
+ * devices shared would show whoever holds the link (usually the requester), through how many calls
+ * they get and the Retry-After they're told, whether and when anyone else used it or filed a safety
+ * report, and would let them lock real responders out. Devices on one network still share a budget
+ * (a household's Wi-Fi, a carrier's shared IPv4 address): a documented residual (spec: Limits).
  * The safety limit is separate so a flood of page loads can't block a safety report.
  */
 export const RESPONDER_LIMITS = {
-  callsPerLinkPerMinute: 30,
-  safetyReportsPerLinkPerDay: 5,
+  callsPerLinkAndNetworkPerMinute: 30,
+  safetyReportsPerLinkAndNetworkPerDay: 5,
 } as const;
+
+/** The rb browser cookie's size (session.ts sets it). Checked here because a budget falls back to the cookie. */
+export const BROWSER_COOKIE_BYTES = 16;
 
 /** Shown when the link's owner tries to send anything from their signed-in browser. */
 export const OWNER_PREVIEW_MESSAGE = "This is your own link: answers aren't saved in preview.";
@@ -58,10 +70,10 @@ const CLOSED_STATUSES = new Set(["stopped", "wrong_person", "withdrawn"]);
 
 /**
  * Resolves a link token to its status (spec: GET /api/r/{token}). Counts one call against the
- * link's rate limit.
+ * caller's budget on the link.
  */
-export async function resolveLink(ctx: AppContext, token: string): Promise<ResolvedLink> {
-  countResponderCall(ctx, hashToken(token));
+export async function resolveLink(ctx: AppContext, token: string, caller: DeviceSignals = {}): Promise<ResolvedLink> {
+  countResponderCall(ctx, hashToken(token), caller);
   return lookupLink(ctx, token);
 }
 
@@ -71,17 +83,22 @@ export async function resolveLink(ctx: AppContext, token: string): Promise<Resol
 // ---------------------------------------------------------------------------
 
 /**
- * Counts one responder call against the link's limit (30 a minute). The key is the token's hash,
- * never the raw token. Malformed and unknown tokens are limited the same way, so probing for
- * tokens costs the same as using a real one.
+ * Counts one responder call against the caller's budget on the link (30 a minute per link and
+ * network), so it never uses up, or shows, another client's budget. Malformed and unknown tokens
+ * are limited the same way, so probing for tokens costs the same as using a real one.
  */
-export function countResponderCall(ctx: Pick<AppContext, "rateLimiter">, tokenHash: string): void {
-  hitLimit(ctx, `responder:${tokenHash}`, RESPONDER_LIMITS.callsPerLinkPerMinute, MINUTE_MS);
+export function countResponderCall(ctx: Pick<AppContext, "rateLimiter">, tokenHash: string, caller: DeviceSignals): void {
+  hitLimit(ctx, budgetKey("responder", tokenHash, caller), RESPONDER_LIMITS.callsPerLinkAndNetworkPerMinute, MINUTE_MS);
 }
 
-/** Counts one safety report against the link's daily limit (5 per 24 hours). */
-export function countSafetyReport(ctx: Pick<AppContext, "rateLimiter">, tokenHash: string): void {
-  hitLimit(ctx, `responder-safety:${tokenHash}`, RESPONDER_LIMITS.safetyReportsPerLinkPerDay, DAY_MS);
+/** Counts one safety report against the caller's daily budget on the link (5 per 24 hours per link and network). */
+export function countSafetyReport(ctx: Pick<AppContext, "rateLimiter">, tokenHash: string, caller: DeviceSignals): void {
+  hitLimit(ctx, budgetKey("responder-safety", tokenHash, caller), RESPONDER_LIMITS.safetyReportsPerLinkAndNetworkPerDay, DAY_MS);
+}
+
+/** True for a value this app could have issued as the rb cookie; anything else is ignored. */
+export function isBrowserCookieValue(value: string | undefined): value is string {
+  return typeof value === "string" && isWellFormedToken(value, BROWSER_COOKIE_BYTES);
 }
 
 /** Looks a token up without counting a call (callers already did). */
@@ -134,11 +151,12 @@ export async function lookupLink(ctx: Pick<AppContext, "db" | "clock">, token: s
 /**
  * True when the request carries the link owner's own requester session. Only the session cookie
  * is consulted, never anything about the link's activity, so the owner sees the same preview
- * whatever has happened on the link.
+ * whatever has happened on the link. The lookup doesn't renew the session: no responder page or
+ * route sends a refreshed cookie, and a session slid without one outlives the browser's cookie.
  */
 export async function isLinkOwner(ctx: AppContext, link: LinkRecord, ownerSessionToken: string | undefined): Promise<boolean> {
   if (!ownerSessionToken) return false;
-  const user = await getUserForSession(ctx, ownerSessionToken);
+  const user = await peekRequesterSession(ctx, ownerSessionToken);
   return user !== null && user.id === link.requesterId;
 }
 
@@ -161,6 +179,39 @@ export function ownerPreviewRefusal(): AppError {
 // ---------------------------------------------------------------------------
 // Internals
 // ---------------------------------------------------------------------------
+
+/**
+ * The bucket for one link and one caller: the caller's network, else (no usable IP: a deployment
+ * missing its proxy header, or tests) its rb cookie, else one bucket the link's other such callers
+ * share. The key holds the token's hash, never the raw token, and only a keyed hash of the network
+ * or cookie. That hash also covers the token's hash, so the same network's keys on two links can't
+ * be linked to each other.
+ */
+function budgetKey(namespace: string, tokenHash: string, caller: DeviceSignals): string {
+  return `${namespace}:${tokenHash}:${callerKey(tokenHash, caller)}`;
+}
+
+function callerKey(tokenHash: string, caller: DeviceSignals): string {
+  const network = networkOf(caller.ip);
+  if (network !== null) return keyedHash(`${tokenHash}:net:${network}`);
+  if (isBrowserCookieValue(caller.rbCookie)) return keyedHash(`${tokenHash}:browser:${caller.rbCookie}`);
+  return "no-network";
+}
+
+const BUDGET_KEY_SECRET = Symbol.for("dating-feedback.responder-budget-key-secret");
+type GlobalWithBudgetKeySecret = typeof globalThis & { [BUDGET_KEY_SECRET]?: Buffer };
+
+/**
+ * HMAC-SHA-256 under a random, process-only secret, so the limiter's memory never holds an IP
+ * address or cookie and its keys can't be reversed by hashing guesses (a bare hash of an IPv4
+ * address falls to a 2^32 search). The secret lives on globalThis so dev reloads and duplicated
+ * module copies share one keying.
+ */
+function keyedHash(value: string): string {
+  const g = globalThis as GlobalWithBudgetKeySecret;
+  g[BUDGET_KEY_SECRET] ??= randomBytes(32);
+  return createHmac("sha256", g[BUDGET_KEY_SECRET]).update(value, "utf8").digest("base64url");
+}
 
 function hitLimit(ctx: Pick<AppContext, "rateLimiter">, key: string, limit: number, windowMs: number): void {
   const result = ctx.rateLimiter.hit(key, limit, windowMs);

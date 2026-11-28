@@ -10,6 +10,7 @@ import {
   CONSENT_REQUIRED_MESSAGE,
   giveConsent,
   readResponderDevice,
+  readResponderDeviceFromHeaders,
   requireResponderSession,
   resumeCookie,
   resumeCookieName,
@@ -18,8 +19,8 @@ import { CONSENT_VERSION } from "@/lib/copy";
 import { createTestContext, type TestContext } from "../helpers/context";
 import { CONSENT_UNDER_18, CONSENT_YES, consent, databaseText, errorOf, linkStatus, makeLink, QUICK, resetTestState, tableCounts } from "./support";
 
-// The auth module is built in parallel; nothing here signs in, so its session lookup is stubbed out.
-vi.mock("@/server/auth/sessions", () => ({ SESSION_COOKIE: "sid", getUserForSession: async () => null }));
+// Nothing here signs in, so the owner check's session lookup is stubbed out.
+vi.mock("@/server/auth/sessions", () => ({ SESSION_COOKIE: "sid", peekRequesterSession: async () => null }));
 
 describe("consent and the device session", () => {
   let t: TestContext;
@@ -229,6 +230,24 @@ describe("consent and the device session", () => {
       expect(readResponderDevice(request, link.token, "x-real-ip").ip).toBe("203.0.113.9");
       const garbled = new Request("http://localhost:3000/api/r/x", { headers: { cookie: `${name}=%E0%A4%A; rb=%` } });
       expect(readResponderDevice(garbled, link.token)).toMatchObject({ resumeToken: undefined, rbCookie: undefined });
+    });
+
+    it("reads the same device from the headers the page gets, as the routes do", async () => {
+      const link = await makeLink(t.ctx);
+      const headers = new Headers({
+        cookie: `${resumeCookieName(link.token)}=resume-value; sid=owner-session; rb=browser-value`,
+        "x-forwarded-for": "198.51.100.4, 10.0.0.1",
+        "x-real-ip": "203.0.113.9",
+      });
+      const request = new Request("http://localhost:3000/api/r/x", { headers });
+      expect(readResponderDeviceFromHeaders(headers, link.token)).toEqual(readResponderDevice(request, link.token));
+      expect(readResponderDeviceFromHeaders(headers, link.token, "x-real-ip")).toEqual(readResponderDevice(request, link.token, "x-real-ip"));
+      expect(readResponderDeviceFromHeaders(new Headers(), link.token)).toEqual({
+        resumeToken: undefined,
+        ownerSessionToken: undefined,
+        rbCookie: undefined,
+        ip: "unknown",
+      });
     });
   });
 });

@@ -58,11 +58,21 @@ export const VALID_BODIES: Record<Exclude<RouteName, "state">, unknown> = {
   safety: { category: "other", details: "Something felt off." },
 };
 
-/** Calls one responder route for a token, with the given cookies and body. */
+/**
+ * Calls one responder route for a token, with the given cookies and body. `ip` is the client address,
+ * sent the way a proxy reports it (X-Forwarded-For); without one the routes read no usable network.
+ */
 export async function callResponder(
   name: RouteName,
   token: string,
-  options: { body?: unknown; cookies?: Record<string, string>; origin?: string | null; headers?: Record<string, string>; rawBody?: string } = {},
+  options: {
+    body?: unknown;
+    cookies?: Record<string, string>;
+    origin?: string | null;
+    headers?: Record<string, string>;
+    rawBody?: string;
+    ip?: string;
+  } = {},
 ) {
   const { handler, path, method } = ROUTES[name];
   const call: CallOptions<{ token: string }> = {
@@ -72,7 +82,7 @@ export async function callResponder(
     body: options.body,
     rawBody: options.rawBody,
     cookies: options.cookies,
-    headers: options.headers,
+    headers: options.ip === undefined ? options.headers : { "x-forwarded-for": options.ip, ...options.headers },
     origin: options.origin,
   };
   return callRoute(handler, call);
@@ -80,7 +90,8 @@ export async function callResponder(
 
 /**
  * One browser on one link. It sends the cookies it holds and keeps the ones each response sets
- * (Max-Age=0 removes a cookie), so a test reads like a responder tapping through the pages.
+ * (Max-Age=0 removes a cookie), so a test reads like a responder tapping through the pages. `ip`
+ * is the network it calls from (see callResponder).
  */
 export class Device {
   readonly cookies: Record<string, string>;
@@ -88,12 +99,13 @@ export class Device {
   constructor(
     readonly token: string,
     cookies: Record<string, string> = {},
+    readonly ip?: string,
   ) {
     this.cookies = { ...cookies };
   }
 
   async call(name: RouteName, body?: unknown) {
-    const response = await callResponder(name, this.token, { body, cookies: this.cookies });
+    const response = await callResponder(name, this.token, { body, cookies: this.cookies, ip: this.ip });
     this.absorb(response.headers);
     return response;
   }

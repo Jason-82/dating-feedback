@@ -1,7 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { renderToString } from "react-dom/server";
+import { eq } from "drizzle-orm";
+import { SESSION_COOKIE } from "@/server/auth";
+import { hashToken } from "@/server/crypto/tokens";
+import { authSessions } from "@/server/db/schema";
 import { RESPONDER_LIMITS, resumeCookieName } from "@/server/responder";
+import { safetyNote } from "@/app/r/_components/flow";
 import {
   AGE_CONFIRMATION,
   CHOICE_CHAT,
@@ -24,11 +29,18 @@ import { createTestContext, type TestContext } from "../../helpers/context";
 import { useContextForRoutes } from "../../helpers/http";
 import { callResponder, Device, makeLink, ownerCookies, QUICK, resetAll } from "./support";
 
-// The pages read cookies through next/headers and the flow refreshes through next/navigation;
-// outside a Next.js server both are stood in for. Everything else is the real code.
+// The pages read the request's headers (cookies, the client IP) through next/headers and the flow
+// refreshes through next/navigation; outside a Next.js server both are stood in for. Everything
+// else is the real code.
 const jar = vi.hoisted(() => new Map<string, string>());
+const client = vi.hoisted(() => ({ ip: undefined as string | undefined }));
 vi.mock("next/headers", () => ({
-  cookies: async () => ({ get: (name: string) => (jar.has(name) ? { name, value: jar.get(name)! } : undefined) }),
+  headers: async () => {
+    const headers = new Headers();
+    if (jar.size > 0) headers.set("cookie", [...jar].map(([name, value]) => `${name}=${encodeURIComponent(value)}`).join("; "));
+    if (client.ip) headers.set("x-forwarded-for", client.ip);
+    return headers;
+  },
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
 
@@ -52,6 +64,10 @@ function textOf(html: string): string {
 
 const pageFor = (token: string) => ResponderPage({ params: Promise.resolve({ token }) });
 
+/** Where the page's requests come from (sent as X-Forwarded-For). */
+const PHONE = "198.51.100.20"; // the responder's phone
+const REQUESTER = "203.0.113.7"; // the requester's own signed-in browser
+
 describe("the responder pages, rendered on the server", () => {
   let t: TestContext;
   beforeAll(async () => {
@@ -61,10 +77,16 @@ describe("the responder pages, rendered on the server", () => {
   beforeEach(async () => {
     await resetAll(t);
     jar.clear();
+    client.ip = undefined;
   });
   afterAll(async () => {
     await t.close();
   });
+
+  async function sessionExpiry(sessionToken: string): Promise<Date | undefined> {
+    const [row] = await t.ctx.db.select().from(authSessions).where(eq(authSessions.tokenHash, hashToken(sessionToken)));
+    return row?.expiresAt;
+  }
 
   it("shows a fresh device the landing: headline, who sees what, the deadline, 18+ and the choice", async () => {
     const link = await makeLink(t);
@@ -161,12 +183,49 @@ describe("the responder pages, rendered on the server", () => {
     expect(text).toContain(landingHeadline("Alex", "Oct 30", "single_date"));
   });
 
-  it("shows a plain retry page when the link is over its rate limit", async () => {
+  it("shows a device over its budget a retry page with the safety entry, and the safety form still posts", async () => {
     const link = await makeLink(t);
-    for (let i = 0; i < RESPONDER_LIMITS.callsPerLinkPerMinute; i += 1) await callResponder("state", link.token);
+    client.ip = PHONE;
+    for (let i = 0; i < RESPONDER_LIMITS.callsPerLinkAndNetworkPerMinute; i += 1) await callResponder("state", link.token, { ip: PHONE });
     const html = await render(pageFor(link.token));
-    expect(textOf(html)).toContain("Too many requests. Please wait a moment and try again.");
+    const text = textOf(html);
+    expect(text).toContain("Too many requests. Please wait a moment and try again.");
     expect(html).toContain(`href="/r/${link.token}"`);
+    // Spec: a Report a safety concern link sits on every responder screen. Its form has a budget of its own.
+    expect(text).toContain(REPORT_SAFETY);
+    expect(text).toContain(safetyNote(null));
+    expect(text).not.toContain("Alex");
+    expect(html).not.toMatch(/\sstyle=|<script/);
+    expect((await callResponder("safety", link.token, { body: { category: "felt_unsafe" }, ip: PHONE })).status).toBe(200);
+  });
+
+  it("keeps a responder's page from showing what the owner's page loads on another network did", async () => {
+    const link = await makeLink(t);
+    const before = await render(pageFor(link.token));
+    for (const [name, value] of Object.entries(await ownerCookies(t, link))) jar.set(name, value);
+    client.ip = REQUESTER;
+    for (let i = 0; i < RESPONDER_LIMITS.callsPerLinkAndNetworkPerMinute; i += 1) {
+      expect(textOf(await render(pageFor(link.token)))).toContain(OWNER_PREVIEW_BANNER);
+    }
+    expect(textOf(await render(pageFor(link.token)))).toContain("Too many requests.");
+
+    // The responder's phone, on its own network, gets the plain landing.
+    jar.clear();
+    client.ip = PHONE;
+    expect(await render(pageFor(link.token))).toBe(before);
+  });
+
+  it("checks the owner's session without renewing it, since a page can't send a fresh cookie", async () => {
+    const first = await makeLink(t);
+    const owner = await ownerCookies(t, first);
+    const sessionToken = owner[SESSION_COOKIE]!;
+    const signedInUntil = await sessionExpiry(sessionToken);
+    // Day 16: the session is due for renewal, and the owner opens a link they made today.
+    t.clock.advanceDays(16);
+    const link = await makeLink(t, { requesterId: first.requesterId });
+    jar.set(SESSION_COOKIE, sessionToken);
+    expect(textOf(await render(pageFor(link.token)))).toContain(OWNER_PREVIEW_BANNER);
+    expect(await sessionExpiry(sessionToken)).toEqual(signedInUntil);
   });
 
   it("previews the flow with demo data and no token, for either context", async () => {

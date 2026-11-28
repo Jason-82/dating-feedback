@@ -2,9 +2,9 @@
  * The responder side (public, per link): link resolution, consent and device sessions, the quick
  * option, close (wrong person, stop) and the safety form. Import from "@/server/responder".
  *
- * Every service here takes the raw link token and the device's cookies, counts one call against
- * the link's rate limit, and answers only about the calling device: nothing returned or logged
- * describes another device's activity on the link.
+ * Every service here takes the raw link token and the device (its cookies and IP), counts one call
+ * against the caller's budget on the link (per link and client network), and answers only about the
+ * calling device: nothing returned, refused or logged describes another device's activity on the link.
  */
 export {
   LINK_NOT_ACTIVE_MESSAGE,
@@ -26,6 +26,7 @@ export {
   giveConsent,
   isBrowserCookieValue,
   readResponderDevice,
+  readResponderDeviceFromHeaders,
   requireResponderSession,
   RESUME_COOKIE_PREFIX,
   resumeCookie,

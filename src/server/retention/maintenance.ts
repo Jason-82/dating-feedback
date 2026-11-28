@@ -35,8 +35,10 @@ export interface MaintenanceCounts {
   transcriptsPurged: number;
   /** Second-device responses deleted outright (their interviews and theme items go with them). */
   shadowResponsesDeleted: number;
-  /** Leftover theme items and ended-chat transcripts removed from shadow responses that must stay a while. */
+  /** Theme items and transcripts removed from shadow responses on live links once their own chat has ended. */
   shadowLeftoversPurged: number;
+  /** Theme items removed from responses kept out of reports (safety, self-harm) once no chat can read them. */
+  excludedItemsPurged: number;
   paraphrasesPurged: number;
   safetyCasesPurged: number;
   magicLinksDeleted: number;
@@ -44,7 +46,7 @@ export interface MaintenanceCounts {
   jobsDeleted: number;
 }
 
-type StepName = "reminders" | "links" | "transcripts" | "shadows" | "paraphrases" | "safety" | "auth" | "jobs";
+type StepName = "reminders" | "links" | "transcripts" | "shadows" | "excluded" | "paraphrases" | "safety" | "auth" | "jobs";
 
 /** Thrown after every step has run when at least one failed, so the job retries. Names steps only. */
 export class MaintenanceIncompleteError extends Error {
@@ -89,6 +91,9 @@ export async function runDailyMaintenance(ctx: AppContext, day: string): Promise
     const shadows = await cleanUpShadowResponses(ctx, now);
     counts.shadowResponsesDeleted = shadows.deleted;
     counts.shadowLeftoversPurged = shadows.leftoversPurged;
+  });
+  await step("excluded", async () => {
+    counts.excludedItemsPurged = await purgeExcludedResponseItems(ctx, now);
   });
   await step("paraphrases", async () => {
     counts.paraphrasesPurged = await purgeParaphrases(ctx, now);
@@ -170,52 +175,50 @@ async function clearTranscripts(ctx: Pick<AppContext, "db">, now: Date, due: SQL
 }
 
 // ---------------------------------------------------------------------------
-// Shadow responses (a second device's answers)
+// Answers that are never pooled: a second device's, and those kept out of reports
 // ---------------------------------------------------------------------------
+//
+// What a device sees, including what its interviewer knows (the quick taps it reads on every turn,
+// interview/service.ts), may depend only on what that device did. So answers that can never be
+// pooled stay exactly as long as the device that sent them could still start or continue a chat
+// that reads them: while the link is live and that response's own interview hasn't ended, whatever
+// any other device did. After that nothing can read them (the quick option can't follow a chat).
 
 /**
- * Step 4 (spec: Retention, "a second device's answers: deleted when they end, and in any case when
- * the link closes").
+ * Step 4 (spec: Retention, a second device's answers: kept while that device can still use them,
+ * "deleted once its chat ends, and in any case once the link closes").
  *
  * - A shadow response is deleted, with its interview, transcript and theme items (cascade), once its
  *   link is no longer live (expired, stopped, wrong person or withdrawn), or once no device can see
  *   it any more (its responder session is gone).
- * - While the link is live, the shadow response row and its interview row stay. They hold no answers
- *   (the quick option keeps none for a shadow, and a shadow chat's transcript is deleted when it
- *   ends), only that device's own progress, which is what its screens are drawn from. Deleting them
- *   early would send that device back to the start while the first device's screens stayed put, and
- *   whoever holds the second device (often the requester) would learn that someone else had answered
- *   first (CLAUDE.md invariant 3). Any theme item or ended-chat transcript that is still there is a
- *   leftover and goes at once.
+ * - While the link is live, the shadow response row and its interview row stay: they are that
+ *   device's own progress, which is what its screens are drawn from. Its quick taps stay too, for its
+ *   chat. Deleting any of it early would make that device's screens or chat differ from a first
+ *   device's, and whoever holds the second device (often the requester) would learn that someone
+ *   else had answered first (CLAUDE.md invariant 3). Once its own chat has ended, its theme items
+ *   and any transcript left behind are leftovers and go.
  */
 export async function cleanUpShadowResponses(
   ctx: Pick<AppContext, "db">,
   now: Date,
 ): Promise<{ deleted: number; leftoversPurged: number }> {
   const deleted = await deleteUnreachableShadows(ctx, now);
-  const items = await ctx.db
-    .delete(themeItems)
-    .where(inArray(themeItems.responseId, shadowResponseIds(ctx)))
-    .returning({ id: themeItems.id });
+  const items = await deleteThemeItemsOf(ctx, allOf(eq(responses.isShadow, true), ownInterviewEnded()));
   const transcripts = await clearTranscripts(
     ctx,
     now,
     allOf(isNotNull(interviews.endedAt), inArray(interviews.responseId, shadowResponseIds(ctx))),
   );
-  return { deleted, leftoversPurged: items.length + transcripts };
+  return { deleted, leftoversPurged: items + transcripts };
 }
 
 async function deleteUnreachableShadows(ctx: Pick<AppContext, "db">, now: Date): Promise<number> {
-  const linksNoLongerLive = ctx.db
-    .select({ id: requests.id })
-    .from(requests)
-    .where(anyOf(ne(requests.status, "live"), lte(requests.expiresAt, now)));
   const deleted = await ctx.db
     .delete(responses)
     .where(
       allOf(
         eq(responses.isShadow, true),
-        anyOf(isNull(responses.responderSessionId), inArray(responses.requestId, linksNoLongerLive)),
+        anyOf(isNull(responses.responderSessionId), inArray(responses.requestId, linksNoLongerLive(ctx, now))),
       ),
     )
     .returning({ id: responses.id });
@@ -226,12 +229,52 @@ function shadowResponseIds(ctx: Pick<AppContext, "db">) {
   return ctx.db.select({ id: responses.id }).from(responses).where(eq(responses.isShadow, true));
 }
 
+/**
+ * Step 5 (spec: Retention, answers of a response kept out of the pool). A link's response excluded
+ * for safety or self-harm keeps its theme items for its own device's chat in the same way (a
+ * minor's go at once, in excludeResponse), then loses them once its link is no longer live or its
+ * own interview has ended. The response row stays: its device's screens are drawn from it, and it
+ * keeps the link's answer out of reports. A response in a released report is never touched: it
+ * stays as it was released.
+ */
+export async function purgeExcludedResponseItems(ctx: Pick<AppContext, "db">, now: Date): Promise<number> {
+  return deleteThemeItemsOf(
+    ctx,
+    allOf(
+      eq(responses.isShadow, false),
+      isNotNull(responses.excludedReason),
+      isNull(responses.reportId),
+      anyOf(inArray(responses.requestId, linksNoLongerLive(ctx, now)), ownInterviewEnded()),
+    ),
+  );
+}
+
+/** Deletes the theme items of every response matching `which`. Returns how many went. */
+async function deleteThemeItemsOf(ctx: Pick<AppContext, "db">, which: SQL): Promise<number> {
+  const matching = ctx.db.select({ id: responses.id }).from(responses).where(which);
+  const deleted = await ctx.db.delete(themeItems).where(inArray(themeItems.responseId, matching)).returning({ id: themeItems.id });
+  return deleted.length;
+}
+
+/** Links that take no answers any more: not live, or past their 7 days whatever the stored status says. */
+function linksNoLongerLive(ctx: Pick<AppContext, "db">, now: Date) {
+  return ctx.db
+    .select({ id: requests.id })
+    .from(requests)
+    .where(anyOf(ne(requests.status, "live"), lte(requests.expiresAt, now)));
+}
+
+/** The response's own chat has ended, so nothing reads its quick taps any more. Use inside a select from responses. */
+function ownInterviewEnded(): SQL {
+  return sql`exists (select 1 from ${interviews} where ${interviews.responseId} = ${responses.id} and ${interviews.endedAt} is not null)`;
+}
+
 // ---------------------------------------------------------------------------
 // Paraphrases (90 days) and safety-case content (at close, at most 90 days)
 // ---------------------------------------------------------------------------
 
 /**
- * Step 5: paraphrases whose purge time has come, and as a safety net any older than 90 days whatever
+ * Step 6: paraphrases whose purge time has come, and as a safety net any older than 90 days whatever
  * their purge time says. The theme item itself (a code) stays for reports.
  */
 export async function purgeParaphrases(ctx: Pick<AppContext, "db">, now: Date): Promise<number> {
@@ -249,7 +292,7 @@ export async function purgeParaphrases(ctx: Pick<AppContext, "db">, now: Date): 
 }
 
 /**
- * Step 6: a safety case's content (the form details and its transcript copy) goes when the case
+ * Step 7: a safety case's content (the form details and its transcript copy) goes when the case
  * closes, and in any case by its purge time, at most 90 days after it was filed. The case record
  * itself stays with moderation.
  */
@@ -279,7 +322,7 @@ export async function purgeSafetyCaseContent(ctx: Pick<AppContext, "db">, now: D
 // Sign-in plumbing and the job queue
 // ---------------------------------------------------------------------------
 
-/** Step 7: sign-in links used or expired more than a day ago, and expired sessions. */
+/** Step 8: sign-in links used or expired more than a day ago, and expired sessions. */
 export async function deleteSpentAuthRows(
   ctx: Pick<AppContext, "db">,
   now: Date,
@@ -296,7 +339,7 @@ export async function deleteSpentAuthRows(
   return { magicLinks: magicLinks.length, sessions: sessions.length };
 }
 
-/** Step 8: done and failed jobs that finished more than 45 days ago. Queued and running jobs always stay. */
+/** Step 9: done and failed jobs that finished more than 45 days ago. Queued and running jobs always stay. */
 export async function deleteFinishedJobs(ctx: Pick<AppContext, "db">, now: Date): Promise<number> {
   const deleted = await ctx.db
     .delete(jobs)
@@ -331,6 +374,7 @@ function emptyCounts(): MaintenanceCounts {
     transcriptsPurged: 0,
     shadowResponsesDeleted: 0,
     shadowLeftoversPurged: 0,
+    excludedItemsPurged: 0,
     paraphrasesPurged: 0,
     safetyCasesPurged: 0,
     magicLinksDeleted: 0,
@@ -351,6 +395,7 @@ function logRun(ctx: Pick<AppContext, "logger">, day: string, counts: Maintenanc
     interviews_purged: counts.transcriptsPurged,
     shadow_responses_deleted: counts.shadowResponsesDeleted,
     shadow_leftovers_purged: counts.shadowLeftoversPurged,
+    excluded_items_purged: counts.excludedItemsPurged,
     theme_items_purged: counts.paraphrasesPurged,
     safety_cases_purged: counts.safetyCasesPurged,
     magic_links_deleted: counts.magicLinksDeleted,

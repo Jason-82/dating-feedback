@@ -329,10 +329,11 @@ async function storeItems(tx: AppContext, interview: InterviewRow, result: Model
 }
 
 /**
- * The model set safety_flag: store no items, flag the interview, keep the response out of every
- * report (quick taps included) and send moderation a report with a snapshot of the chat as the
- * responder saw it. Skipped when the interview service already took a flag path for this chat, so a
- * case is never reported twice and a minor's deleted chat is never copied.
+ * The model set safety_flag: store no items (and remove any an overlapping run stored), flag the
+ * interview, keep the response out of every report (quick taps included) and send moderation a
+ * report with a snapshot of the chat as the responder saw it. Skipped when the interview service
+ * already took a flag path for this chat, so a case is never reported twice and a minor's deleted
+ * chat is never copied.
  */
 async function finishSafetyFlagged(ctx: AppContext, interviewId: string, transcript: Transcript): Promise<FinishedStatus> {
   const reported = await inTransaction(ctx, async (tx) => {
@@ -352,6 +353,9 @@ async function finishSafetyFlagged(ctx: AppContext, interviewId: string, transcr
         ...transcriptPurgeSchedule(interview),
       })
       .where(eq(interviews.id, interviewId));
+    // The exclusion keeps the response's quick taps (the daily run deletes them now that the chat has
+    // ended), so the items derived from this chat are removed here.
+    await tx.db.delete(themeItems).where(eq(themeItems.interviewId, interviewId));
     await excludeResponse(tx, interview.responseId, "safety");
     await createSafetyReport(tx, {
       requestId: interview.requestId,

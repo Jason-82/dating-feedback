@@ -8,7 +8,7 @@ import { closeInterviewsForLink } from "../interview/service";
 import { recordStop, recordWrongPerson } from "../moderation/rules";
 import type { CloseBody } from "@/lib/contracts";
 import { countResponderCall, linkNotActive, requireLiveLink, type LiveLink } from "./link";
-import { deleteDeviceData, findDeviceSession, type DeviceCookies, type ResponderSessionRow } from "./session";
+import { deleteDeviceData, findDeviceSession, type ResponderDevice, type ResponderSessionRow } from "./session";
 
 /**
  * "This wasn't me" and "Don't contact me about this" (spec: Edge cases). Both work from any device
@@ -22,8 +22,8 @@ import { deleteDeviceData, findDeviceSession, type DeviceCookies, type Responder
 
 export type CloseReason = z.infer<typeof CloseBody>["reason"];
 
-export async function closeLink(ctx: AppContext, token: string, device: DeviceCookies, reason: CloseReason): Promise<{ ok: true }> {
-  countResponderCall(ctx, hashToken(token));
+export async function closeLink(ctx: AppContext, token: string, device: ResponderDevice, reason: CloseReason): Promise<{ ok: true }> {
+  countResponderCall(ctx, hashToken(token), device);
   if (reason !== "wrong_person" && reason !== "stop") throw new AppError("bad_request", "Invalid request: reason.");
   const link = await requireLiveLink(ctx, token, device.ownerSessionToken);
   if (reason === "wrong_person") {

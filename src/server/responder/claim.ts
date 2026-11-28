@@ -6,14 +6,7 @@ import { FAST_ANSWER_MS, recordFastAnswer } from "../moderation/rules";
 import { claimResponseForSession, findSessionResponse, type ResponseRow } from "../responses/lifecycle";
 import { groupResponse } from "./grouping";
 import { countResponderCall, type LinkRecord } from "./link";
-import {
-  findResponseInterview,
-  loadResponderSession,
-  type DeviceCookies,
-  type DeviceSignals,
-  type ResponderDevice,
-  type ResponderSessionRow,
-} from "./session";
+import { findResponseInterview, loadResponderSession, type DeviceSignals, type ResponderDevice, type ResponderSessionRow } from "./session";
 
 /**
  * Which response a device writes to. The first device on a link to send anything (the quick option
@@ -41,8 +34,8 @@ export interface InterviewDevice {
 }
 
 /**
- * Claims this device's response on the link. Counts one call against the link's rate limit, so a
- * route that already called requireResponderSession should use prepareInterviewStart instead.
+ * Claims this device's response on the link. Counts one call against the caller's budget on the
+ * link, so a route that already called requireResponderSession should use prepareInterviewStart instead.
  */
 export async function claimForDevice(
   ctx: AppContext,
@@ -50,7 +43,7 @@ export async function claimForDevice(
   session: ResponderSessionRow,
   signals: DeviceSignals = {},
 ): Promise<DeviceClaim> {
-  countResponderCall(ctx, link.tokenHash);
+  countResponderCall(ctx, link.tokenHash, signals);
   return claimDeviceResponse(ctx, link, session, signals);
 }
 
@@ -59,7 +52,7 @@ export async function claimForDevice(
  * participants, in one counted call. Refuses a second start from the same device.
  */
 export async function prepareInterviewStart(ctx: AppContext, token: string, device: ResponderDevice = {}): Promise<InterviewDevice> {
-  countResponderCall(ctx, hashToken(token));
+  countResponderCall(ctx, hashToken(token), device);
   const { link, session, participants } = await loadResponderSession(ctx, token, device);
   const { response } = await claimDeviceResponse(ctx, link, session, device);
   if (await findResponseInterview(ctx, response.id)) throw new AppError("conflict", "You've already started the chat.");
@@ -70,8 +63,8 @@ export async function prepareInterviewStart(ctx: AppContext, token: string, devi
  * For the interview message and end routes: like prepareInterviewStart, but never claims a
  * response, so a device can't take the link's pooled response without starting the chat.
  */
-export async function prepareInterviewTurn(ctx: AppContext, token: string, device: DeviceCookies = {}): Promise<InterviewDevice> {
-  countResponderCall(ctx, hashToken(token));
+export async function prepareInterviewTurn(ctx: AppContext, token: string, device: ResponderDevice = {}): Promise<InterviewDevice> {
+  countResponderCall(ctx, hashToken(token), device);
   const { session, participants } = await loadResponderSession(ctx, token, device);
   const response = await findSessionResponse(ctx, session.id);
   if (!response || !(await findResponseInterview(ctx, response.id))) throw new AppError("conflict", "Start the chat first.");

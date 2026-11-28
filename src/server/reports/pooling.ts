@@ -283,11 +283,12 @@ function interestChanged(byIdentity: Map<string, PoolResponse[]>): InterestChang
 type DbCtx = Pick<AppContext, "db">;
 
 /**
- * Responses that may ever reach a report: the link's pooled response (never a second device's
- * shadow), not excluded or flagged for safety, self-harm or a minor, and with at least one theme
- * item. The last two checks repeat what the response flags should already say, on purpose: a
+ * Responses that may still go into a monthly report: the link's pooled response (never a second
+ * device's shadow), not excluded or flagged for safety, self-harm or a minor, and with at least one
+ * theme item. The last two checks repeat what the response flags should already say, on purpose: a
  * flagged interview, or any safety report sent through the link, keeps the whole response out even
- * if the response itself was never marked (spec: Pooling and release > What counts).
+ * if the response itself was never marked (spec: Pooling and release > What counts). A response
+ * that passed them and was released is never checked again (loadReleasedPoolResponses).
  */
 function poolableConditions(): SQL[] {
   return [
@@ -335,11 +336,16 @@ export async function loadEligiblePoolResponses(
 }
 
 /**
- * Every response of the requester's already in a released report, for the all-time view. The
- * poolable checks still apply, so a response excluded after release leaves the next view.
+ * Every response of the requester's already in a released report, for the all-time view, each as it
+ * stood at its release. A released response is frozen: it passed the poolable checks to be released
+ * (so it was never a shadow), and they are not applied again. Nothing a responder does afterwards
+ * may change what the requester sees: a safety report filed after the release stays with
+ * moderation, because dropping the response from the next view would show the requester that one of
+ * their released responders reported, and which codes that person had raised (CLAUDE.md invariants
+ * 4 and 7).
  */
 export async function loadReleasedPoolResponses(ctx: DbCtx, userId: string): Promise<PoolResponse[]> {
-  return loadPoolResponses(ctx.db, and(eq(responses.userId, userId), isNotNull(responses.reportId), ...poolableConditions()), {});
+  return loadPoolResponses(ctx.db, and(eq(responses.userId, userId), isNotNull(responses.reportId)), {});
 }
 
 async function loadPoolResponses(db: Db, where: SQL | undefined, options: { lock?: boolean }): Promise<PoolResponse[]> {

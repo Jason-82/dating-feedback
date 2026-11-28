@@ -81,6 +81,25 @@ export function Inactive({ kind }: { kind: "expired" | "closed" }) {
   return <MessageScreen>{kind === "expired" ? EXPIRED_PAGE_TEXT : CLOSED_PAGE_TEXT}</MessageScreen>;
 }
 
+/**
+ * Too many calls on the link from this device's network in the last minute. "Try again" is a plain
+ * link, so it works without JavaScript; the safety form has its own budget, so it works here too.
+ */
+export function Busy({ message, retryHref }: { message: string; retryHref: string }) {
+  return (
+    <Frame>
+      <ScreenHeading size="step">{message}</ScreenHeading>
+      <a
+        href={retryHref}
+        className="mt-6 inline-flex min-h-11 items-center rounded-xl border border-line bg-surface px-4 text-sm font-medium hover:bg-surface-2"
+      >
+        Try again
+      </a>
+      <SafetyEntry className="mt-10 border-t border-line pt-6" />
+    </Frame>
+  );
+}
+
 function MessageScreen({ children }: { children: ReactNode }) {
   return (
     <Frame>

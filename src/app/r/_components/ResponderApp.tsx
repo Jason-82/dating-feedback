@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { ApiError } from "@/lib/api-client";
 import type { ChatMessage, ResponderState } from "@/lib/contracts";
@@ -10,7 +10,7 @@ import { FlowProvider, type Flow } from "./flow";
 import { Landing, type LandingBusy } from "./Landing";
 import { QuickFlow } from "./QuickFlow";
 import { SafetyScreen } from "./SafetyForm";
-import { Done, Inactive, QuickThanks, SafetyEnd, SelfHarm, Under18 } from "./Screens";
+import { Busy, Done, Inactive, QuickThanks, SafetyEnd, SelfHarm, Under18 } from "./Screens";
 import { apiTransport, previewTransport, type CloseReason, type EndKind, type ResponderTransport } from "./transport";
 
 type LiveState = Extract<ResponderState, { state: "live" }>;
@@ -192,8 +192,29 @@ function LiveApp({ token, link, appName }: { token: string | null; link: LiveSta
   );
 }
 
+/**
+ * The page for a device over its rate limit on the link (/r/{token} renders it instead of the flow).
+ * It shows nothing about the link, which the refused call never looked up.
+ */
+export function BusyApp({ token, message, appName }: { token: string; message: string; appName: string }) {
+  return (
+    <MessageApp token={token} appName={appName}>
+      <Busy message={message} retryHref={`/r/${encodeURIComponent(token)}`} />
+    </MessageApp>
+  );
+}
+
 /** Expired and closed links: the message, and the safety form, which still works there. */
 function InactiveApp({ token, kind, appName }: { token: string | null; kind: "expired" | "closed"; appName: string }) {
+  return (
+    <MessageApp token={token} appName={appName}>
+      <Inactive kind={kind} />
+    </MessageApp>
+  );
+}
+
+/** A screen that knows the link only by its token, with the safety form over it (posted with that token). */
+function MessageApp({ token, appName, children }: { token: string | null; appName: string; children: ReactNode }) {
   const [moved, setMoved] = useState(false);
   const { safetyOpen, openSafety, closeSafety } = useSafetyOverlay(setMoved);
   const transport = useMemo(() => (token ? apiTransport(token, CONSENT_VERSION) : null), [token]);
@@ -205,7 +226,7 @@ function InactiveApp({ token, kind, appName }: { token: string | null; kind: "ex
   return (
     <FlowProvider value={flow}>
       <div hidden={safetyOpen} className="flex flex-1 flex-col">
-        <Inactive kind={kind} />
+        {children}
       </div>
       {safetyOpen && transport ? <SafetyScreen transport={transport} onFailure={fail} onBack={closeSafety} /> : null}
     </FlowProvider>

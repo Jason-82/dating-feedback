@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import type { AppContext } from "../context";
 import { interviews, responses, themeItems } from "../db/schema";
 import type { Stage } from "@/lib/domain";
@@ -17,7 +17,10 @@ import type { Stage } from "@/lib/domain";
  *   at least one theme item after the confidence cut"). A response without content never counts.
  * - `turning_point_stage`: the interview's stage unless it is missing or unspecified, else the
  *   quick option's stage.
- * - Excluded responses (safety, self-harm, minor) never get a `completed_at`.
+ * - Excluded responses (safety, self-harm, minor) never get a `completed_at` or `has_content`, so
+ *   they never count, even though a safety or self-harm exclusion keeps their theme items for the
+ *   device's own chat (excludeResponse).
+ * - A response in a released report is frozen: excludeResponse leaves it as it was released.
  */
 
 export type ResponseRow = typeof responses.$inferSelect;
@@ -96,13 +99,14 @@ export async function refreshResponse(ctx: Ctx, responseId: string): Promise<Res
   const quickDone = response.quickSubmittedAt !== null;
   const interviewInProgress =
     interview !== undefined && (interview.endedAt === null || !TERMINAL_EXTRACTION.has(interview.extractionStatus));
-  const hasContent = (itemCount?.n ?? 0) > 0;
+  // An excluded response may still hold its device's quick taps, but they never count.
+  const hasContent = response.excludedReason === null && (itemCount?.n ?? 0) > 0;
   const finishTimes: Date[] = [];
   if (quickDone) finishTimes.push(response.quickSubmittedAt!);
   if (interview?.endedAt) finishTimes.push(interview.endedAt);
 
   const completedAt =
-    !response.isShadow && response.excludedReason === null && hasContent && !interviewInProgress && finishTimes.length > 0
+    !response.isShadow && hasContent && !interviewInProgress && finishTimes.length > 0
       ? new Date(Math.max(...finishTimes.map((d) => d.getTime())))
       : null;
 
@@ -119,11 +123,22 @@ export async function refreshResponse(ctx: Ctx, responseId: string): Promise<Res
 }
 
 /**
- * Marks a response as never reportable and drops its theme items. Idempotent. For a minor, everything
- * else the response held (the quick "when" answer, the turning point) is cleared too.
+ * Keeps a response out of every report not yet released (spec: Pooling and release > What counts).
+ * Idempotent.
+ *
+ * - Safety and self-harm keep everything the device's own screens and chat read: its quick taps
+ *   (the interviewer reads them on every turn), the "when" answer and the turning point. The
+ *   exclusion often comes from another device (a safety report, a flagged second-device chat), and
+ *   what a device sees may depend only on what it did itself (CLAUDE.md invariants 3 and 7). The
+ *   daily run deletes the theme items once no chat can read them (retention/maintenance.ts).
+ * - A minor's answers are deleted at once (spec: Under 18): that device's own session ended on the
+ *   under-18 screen, so nothing it sees can change.
+ * - A response already in a released report is left as it was released. It has reached the
+ *   requester already; dropping it from the next all-time view would show them that someone
+ *   reported, and which codes that person raised. A later safety report stays with moderation.
  */
 export async function excludeResponse(ctx: Ctx, responseId: string, reason: "safety" | "self_harm" | "minor"): Promise<void> {
-  await ctx.db
+  const excluded = await ctx.db
     .update(responses)
     .set({
       excludedReason: reason,
@@ -132,6 +147,7 @@ export async function excludeResponse(ctx: Ctx, responseId: string, reason: "saf
       ...(reason === "safety" ? { safetyFlag: true } : {}),
       ...(reason === "minor" ? { minorFlag: true, quickStage: null, turningPointStage: null } : {}),
     })
-    .where(eq(responses.id, responseId));
-  await ctx.db.delete(themeItems).where(eq(themeItems.responseId, responseId));
+    .where(and(eq(responses.id, responseId), isNull(responses.reportId)))
+    .returning({ id: responses.id });
+  if (reason === "minor" && excluded.length > 0) await ctx.db.delete(themeItems).where(eq(themeItems.responseId, responseId));
 }

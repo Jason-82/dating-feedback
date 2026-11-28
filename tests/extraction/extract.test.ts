@@ -344,8 +344,10 @@ describe("extraction worker", () => {
 
       expect(await runExtraction(t.ctx, fx.interviewId)).toBe("skipped");
 
-      // No items at all: the interview's are never stored and the quick taps are dropped too.
-      expect(await t.ctx.db.select().from(themeItems).where(eq(themeItems.responseId, fx.responseId))).toHaveLength(0);
+      // The interview's items are never stored. The quick tap stays, out of every report through the
+      // exclusion and no longer counted as content, until the daily run deletes it (the chat has ended).
+      const left = await t.ctx.db.select().from(themeItems).where(eq(themeItems.responseId, fx.responseId));
+      expect(left.map((row) => row.source)).toEqual(["quick"]);
       const interview = await interviewRow(t, fx.interviewId);
       expect(interview.safetyFlag).toBe(true);
       expect(interview.extractionStatus).toBe("skipped");
@@ -354,6 +356,7 @@ describe("extraction worker", () => {
       expect(response.excludedReason).toBe("safety");
       expect(response.safetyFlag).toBe(true);
       expect(response.completedAt).toBeNull();
+      expect(response.hasContent).toBe(false);
 
       const reports = await safetyReportsFor(t, fx.requestId);
       expect(reports).toHaveLength(1);

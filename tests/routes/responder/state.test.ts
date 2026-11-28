@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { MINUTE_MS } from "@/server/clock";
 import { LINK_TOKEN_BYTES, randomToken } from "@/server/crypto/tokens";
 import { RESPONDER_LIMITS } from "@/server/responder";
 import { CONSENT_VERSION } from "@/lib/copy";
@@ -127,24 +126,25 @@ describe("GET /api/r/[token]", () => {
     expect(before[0]).toBe(before[1]);
   });
 
-  it("limits a link to 30 calls a minute, with Retry-After, then lets calls through again", async () => {
+  it("limits each network to 30 calls a minute on a link, with Retry-After, then lets calls through again", async () => {
     const link = await makeLink(t);
-    for (let i = 0; i < RESPONDER_LIMITS.callsPerLinkPerMinute; i += 1) {
-      expect((await callResponder("state", link.token)).status).toBe(200);
+    const ip = "198.51.100.20";
+    for (let i = 0; i < RESPONDER_LIMITS.callsPerLinkAndNetworkPerMinute; i += 1) {
+      expect((await callResponder("state", link.token, { ip })).status).toBe(200);
     }
-    const limited = await callResponder("state", link.token);
+    t.clock.advance(15_000);
+    const limited = await callResponder("state", link.token, { ip });
     expect(limited.status).toBe(429);
-    expect(limited.json.error).toMatchObject({ code: "rate_limited" });
-    const retryAfter = Number(limited.headers.get("retry-after"));
-    expect(retryAfter).toBeGreaterThan(0);
-    expect(retryAfter).toBeLessThanOrEqual(60);
+    expect(limited.json.error).toMatchObject({ code: "rate_limited", retryAfterSeconds: 45 });
+    expect(limited.headers.get("retry-after")).toBe("45");
 
-    // Writes share the link's budget.
-    const write = await new Device(link.token).consent();
+    // Writes from that network share its budget; another network has a budget of its own.
+    const write = await new Device(link.token, {}, ip).consent();
     expect(write.status).toBe(429);
-    expect(write.headers.get("retry-after")).not.toBeNull();
+    expect(write.headers.get("retry-after")).toBe("45");
+    expect((await new Device(link.token, {}, "203.0.113.7").consent()).status).toBe(200);
 
-    t.clock.advance(MINUTE_MS);
-    expect((await callResponder("state", link.token)).status).toBe(200);
+    t.clock.advance(45_000);
+    expect((await callResponder("state", link.token, { ip })).status).toBe(200);
   });
 });

@@ -5,7 +5,7 @@ import { createSafetyReport } from "../moderation/safety";
 import { ensureResponse, excludeResponse } from "../responses/lifecycle";
 import { SafetyBody } from "@/lib/contracts";
 import { countSafetyReport, isLinkOwner, lookupLink, ownerPreviewRefusal, type LinkRecord } from "./link";
-import type { DeviceCookies } from "./session";
+import type { ResponderDevice } from "./session";
 
 /**
  * The responder's "Report a safety concern" form (spec: Safety handling, Edge cases > Safety report).
@@ -19,14 +19,15 @@ import type { DeviceCookies } from "./session";
 
 export type SafetyInput = z.infer<typeof SafetyBody>;
 
-export async function fileSafetyReport(ctx: AppContext, token: string, device: DeviceCookies, body: SafetyInput): Promise<{ ok: true }> {
-  // Only the safety limit applies here (5 per link per 24 hours, counted below): a burst of other
-  // calls on the link must never block a safety report.
+export async function fileSafetyReport(ctx: AppContext, token: string, device: ResponderDevice, body: SafetyInput): Promise<{ ok: true }> {
+  // Only the safety limit applies here (5 per 24 hours per link and network, counted below): a
+  // burst of other calls on the link must never block a safety report. Keyed by network too, so
+  // nobody can learn from their own allowance that someone else reported, or use a responder's up.
   const { link } = await lookupLink(ctx, token);
   if (!link) throw new AppError("not_found", "This link doesn't exist.");
   if (await isLinkOwner(ctx, link, device.ownerSessionToken)) throw ownerPreviewRefusal();
   const report = parseSafetyReport(body);
-  countSafetyReport(ctx, link.tokenHash);
+  countSafetyReport(ctx, link.tokenHash, device);
 
   // One transaction: a report is never filed without its exclusion, or the other way round.
   await ctx.db.transaction(async (tx) => {

@@ -10,8 +10,8 @@ import type { QuickBody } from "@/lib/contracts";
 import { createTestContext, type TestContext } from "../helpers/context";
 import { consent, errorOf, insertInterview, makeLink, QUICK, resetTestState, type TestLink } from "./support";
 
-// The auth module is built in parallel; nothing here signs in, so its session lookup is stubbed out.
-vi.mock("@/server/auth/sessions", () => ({ SESSION_COOKIE: "sid", getUserForSession: async () => null }));
+// Nothing here signs in, so the owner check's session lookup is stubbed out.
+vi.mock("@/server/auth/sessions", () => ({ SESSION_COOKIE: "sid", peekRequesterSession: async () => null }));
 
 describe("the quick option", () => {
   let t: TestContext;

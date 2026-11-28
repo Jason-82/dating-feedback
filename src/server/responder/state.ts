@@ -6,7 +6,7 @@ import { findSessionResponse } from "../responses/lifecycle";
 import type { ChatMessage, ResponderState } from "@/lib/contracts";
 import { CONSENT_VERSION } from "@/lib/copy";
 import { countResponderCall, isLinkOwner, lookupLink, type LiveLink } from "./link";
-import { findDeviceSession, findResponseInterview, type DeviceCookies, type InterviewRow } from "./session";
+import { findDeviceSession, findResponseInterview, type InterviewRow, type ResponderDevice } from "./session";
 
 /**
  * GET /api/r/{token}: what the responder pages render (contract: ResponderState).
@@ -14,7 +14,8 @@ import { findDeviceSession, findResponseInterview, type DeviceCookies, type Inte
  * Everything in a live answer comes from the link record, its requester and its date, fixed when the
  * link was made, except `session`, which describes only THIS device's own progress, found through
  * its own resume cookie. A device without that cookie (or in the owner's preview) always gets
- * `session: null`, so the answer is the same whatever has happened on any other device.
+ * `session: null`, so the answer is the same whatever has happened on any other device. So is a
+ * refusal: the call counts against the caller's own network's budget on the link (link.ts).
  */
 
 type LiveState = Extract<ResponderState, { state: "live" }>;
@@ -22,8 +23,8 @@ type DeviceProgress = NonNullable<LiveState["session"]>;
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
-export async function getResponderState(ctx: AppContext, token: string, device: DeviceCookies = {}): Promise<ResponderState> {
-  countResponderCall(ctx, hashToken(token));
+export async function getResponderState(ctx: AppContext, token: string, device: ResponderDevice = {}): Promise<ResponderState> {
+  countResponderCall(ctx, hashToken(token), device);
   const resolved = await lookupLink(ctx, token);
   if (resolved.status !== "live") return resolved.status === "expired" ? { state: "expired" } : { state: "closed" };
 

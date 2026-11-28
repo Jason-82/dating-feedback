@@ -43,7 +43,7 @@ interface QuickAnswers {
  * ending; refuses (conflict) a second send from this device or a send after it started the chat.
  */
 export async function submitQuick(ctx: AppContext, token: string, device: ResponderDevice, body: QuickBody): Promise<{ ok: true }> {
-  countResponderCall(ctx, hashToken(token));
+  countResponderCall(ctx, hashToken(token), device);
   const { link, session } = await loadResponderSession(ctx, token, device);
   const answers = validateQuickAnswers(body, link.context);
   const { response } = await claimDeviceResponse(ctx, link, session, device);
