@@ -136,6 +136,7 @@ describe("POST /api/auth/staff/magic-link", () => {
       expect(res.json.error.code).toBe("rate_limited");
       expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(0);
     }
+    await runDueJobs(t.ctx);
     expect(t.email.sent).toEqual([]);
     // Another network is unaffected.
     expect((await askForLink("mod@example.com", "198.51.100.99")).status).toBe(200);
@@ -146,7 +147,9 @@ describe("POST /api/auth/staff/magic-link", () => {
 
     await askForLink("mod@example.com");
     await askForLink("nobody@example.com");
+    await runDueJobs(t.ctx);
 
+    expect(t.email.sent.map((m) => m.to)).toEqual(["mod@example.com"]);
     const logged = JSON.stringify(t.logger.entries);
     expect(logged).not.toContain(IP);
     expect(logged).not.toContain("mod@example.com");
@@ -187,6 +190,7 @@ describe("POST /api/auth/staff/verify", () => {
     useContextForRoutes(httpsCtx);
     await makeStaff(t.ctx, { email: "mod@example.com" });
     await requestMagicLink(httpsCtx, { email: "mod@example.com", purpose: "staff", ip: IP });
+    await runDueJobs(httpsCtx);
     const token = tokenFromEmailText(t.email.sent.at(-1)?.text);
 
     const res = await verify({ token }, { origin: "https://console.example" });
