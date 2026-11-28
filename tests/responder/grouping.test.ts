@@ -1,17 +1,18 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { and, eq } from "drizzle-orm";
-import { HOUR_MS } from "@/server/clock";
+import { and, eq, inArray } from "drizzle-orm";
+import { HOUR_MS, MINUTE_MS } from "@/server/clock";
 import { randomToken } from "@/server/crypto/tokens";
-import { responses } from "@/server/db/schema";
+import { reports, responses } from "@/server/db/schema";
 import { closeLink } from "@/server/responder/close";
 import { prepareInterviewStart } from "@/server/responder/claim";
-import { resetGrouping } from "@/server/responder/grouping";
+import { GROUPING_MAX_ENTRIES, groupResponse, resetGrouping } from "@/server/responder/grouping";
 import { submitQuick } from "@/server/responder/quick";
 import { createTestContext, type TestContext } from "../helpers/context";
 import { consent, databaseText, makeLink, QUICK, resetTestState, type TestLink } from "./support";
 
-// The auth module is built in parallel; nothing here signs in, so its session lookup is stubbed out.
-vi.mock("@/server/auth/sessions", () => ({ SESSION_COOKIE: "sid", getUserForSession: async () => null }));
+// Nothing here signs in, so the owner check's session lookup is stubbed out.
+vi.mock("@/server/auth/sessions", () => ({ SESSION_COOKIE: "sid", peekRequesterSession: async () => null }));
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 

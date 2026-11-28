@@ -19,8 +19,8 @@ import { dayIn, DEFAULT_TIME_ZONE, formatDayLabel, type CalendarDay } from "./to
  * none: the requester saw the offer when they saved it.
  *
  * A daily run that was missed, or whose job failed or was skipped, is caught up by a later daily run,
- * but only up to NO_REPLY_REMINDER_CATCH_UP_DAYS (2) days after the day the offer opened; after that
- * the reminder is never sent, so "It's been a week" can't arrive weeks late.
+ * but only up to NO_REPLY_REMINDER_CATCH_UP_DAYS days after the day the offer opened; after that the
+ * reminder is never sent, so "It's been a week" can't arrive weeks late.
  *
  * The email names the date by the date of the date ("Nov 21"), never by its private label.
  */
@@ -140,9 +140,10 @@ function loggedBeforeOfferOpened(outcomeAt: Date | null, askedOn: string, timeZo
 /**
  * Waiting, unreminded dates without a link, of active requesters, that could be due anywhere on
  * Earth: no zone's date runs more than a day ahead of UTC's (the furthest east is UTC+14) or behind
- * it (the furthest west is UTC-12), so a date still inside its catch-up window somewhere was asked
- * between 10 and 6 days before UTC's today; and no zone's midnight comes later than 12:00 UTC, so
- * the offer-opening day's 00:00 is always before the following day's 00:00 UTC.
+ * it (the furthest west is UTC-12), so a date that is due somewhere, or still inside its catch-up
+ * window there, was asked at least NO_REPLY_WAIT_DAYS - 1 and at most NO_REPLY_WAIT_DAYS +
+ * NO_REPLY_REMINDER_CATCH_UP_DAYS + 1 days before UTC's today; and no zone's midnight comes later
+ * than 12:00 UTC, so the offer-opening day's 00:00 is always before the following day's 00:00 UTC.
  */
 async function findPossiblyDueDates(db: Db, now: Date): Promise<(ReminderCandidate & { dateId: string })[]> {
   const utcToday = dayIn(now, DEFAULT_TIME_ZONE);

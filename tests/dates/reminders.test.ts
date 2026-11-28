@@ -81,13 +81,16 @@ describe("the no-reply reminder", () => {
     expect(t.email.sent.map((e) => e.text)).toEqual([expect.stringContaining(`/dates/${date.id}`)]);
   });
 
-  it("queues one job per date however often the daily run repeats", async () => {
+  it("queues one job per date for each daily run, however often that run repeats", async () => {
     const date = await logWaiting(la);
-    t.clock.set("2026-11-27T09:00:00.000Z");
+    t.clock.set("2026-11-27T15:00:00.000Z"); // the Nov 27 run
     expect(await queueNoReplyReminders(t.ctx)).toBe(1);
     expect(await queueNoReplyReminders(t.ctx)).toBe(0);
+    t.clock.set("2026-11-28T14:59:59.999Z"); // still Nov 27's run: the next one starts at 15:00 UTC
+    expect(await queueNoReplyReminders(t.ctx)).toBe(0);
+    // Keyed by the run, so a job that failed or was skipped holds back only its own run, never the next.
     expect(await t.ctx.db.select({ kind: jobs.kind, payload: jobs.payload, dedupeKey: jobs.dedupeKey }).from(jobs)).toEqual([
-      { kind: "send_no_reply_reminder", payload: { dateId: date.id }, dedupeKey: `reminder:${date.id}` },
+      { kind: "send_no_reply_reminder", payload: { dateId: date.id }, dedupeKey: `reminder:${date.id}:2026-11-27` },
     ]);
     expect(await runReminderJobs(t)).toBe(1);
     expect(t.email.sent).toHaveLength(1);

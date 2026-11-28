@@ -3,7 +3,7 @@ import type { StatsResponse } from "@/lib/contracts";
 import { LINKS_PER_30_DAYS, MET_VIA, POOLING, type MetVia } from "@/lib/domain";
 import type { AppContext } from "../context";
 import { dates } from "../db/schema";
-import { addDaysToDay, nextReleaseOn } from "../reports/periods";
+import { addDaysToDay, nextReleaseInstant } from "../reports/periods";
 import { isNoReply, type OutcomeState } from "./offer";
 import { countLinksInWindow, LINK_WINDOW_DAYS } from "./service";
 import { outcomeStateOf, type DateOwner } from "./summary";
@@ -14,6 +14,9 @@ import { dayIn, type CalendarDay } from "./today";
  * from the requester's own log, never from anything a responder did. The report block gives only the
  * next release day: deliberately no running count of responses, since with links going out one at a
  * time any count that moves between reports would show whether one particular person answered.
+ *
+ * The release day is the requester's calendar day of the release instant, like every day they see:
+ * 15:00 UTC on the 1st is already the 2nd from UTC+9 eastward (spec: Requester: results).
  */
 
 /** Dates count toward the yes rate while the date of the date is less than this many days ago. */
@@ -35,7 +38,7 @@ export async function getStats(ctx: AppContext, user: DateOwner): Promise<StatsR
   );
   return {
     yesRate: { windowDays: STATS_WINDOW_DAYS, ...yesRate },
-    reports: { nextReleaseOn: nextReleaseOn(now), minResponses: POOLING.minResponsesPerReport },
+    reports: { nextReleaseOn: dayIn(nextReleaseInstant(now), user.timeZone), minResponses: POOLING.minResponsesPerReport },
     links: { used: await countLinksInWindow(ctx, user.id), limit: LINKS_PER_30_DAYS, windowDays: LINK_WINDOW_DAYS },
   };
 }

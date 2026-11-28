@@ -26,8 +26,8 @@ import {
  *
  * - No enumeration: a requester request always sends a link, account or not (the account is created
  *   when the link is used). A staff request only looks the address up and, for active staff, queues
- *   a job that sends the link, so its answer, and how long the answer takes, are the same whether or
- *   not the address is staff (awaiting the email provider would add its round trip for staff only).
+ *   a job that sends the link: its answer is the same either way, and it never waits on the email
+ *   provider, whose round trip, taken for staff addresses only, would show which ones are staff.
  * - The token travels in the URL fragment (`#t=`), which browsers never send to servers: it stays
  *   out of access logs and Referer headers, and email scanners that prefetch links can't use it up.
  *   The verify page reads the fragment and POSTs it after a tap.

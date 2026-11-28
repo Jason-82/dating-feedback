@@ -41,11 +41,14 @@ export function releaseInstant(period: string): Date {
   return new Date(Date.UTC(year, month - 1, 1, REPORT_RELEASE_UTC_HOUR));
 }
 
-/** The next release day (YYYY-MM-DD): this month's 1st if its release instant hasn't passed yet, else next month's. */
-export function nextReleaseOn(at: Date): string {
+/**
+ * The next release instant: this month's if it hasn't passed yet, else next month's. An instant, not
+ * a day: which calendar day it falls on depends on where the reader is (the 2nd in Tokyo).
+ */
+export function nextReleaseInstant(at: Date): Date {
   const thisMonth = releaseInstant(periodOf(at));
-  const next = at.getTime() < thisMonth.getTime() ? thisMonth : new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1));
-  return next.toISOString().slice(0, 10);
+  if (at.getTime() < thisMonth.getTime()) return thisMonth;
+  return releaseInstant(periodOf(new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1))));
 }
 
 /** "December" for "2026-12". */

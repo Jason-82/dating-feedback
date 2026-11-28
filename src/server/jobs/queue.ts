@@ -31,7 +31,8 @@ export const JOB_KINDS = [
   "send_moderation_notice",
   /**
    * A console sign-in link for a staff member, issued and emailed here rather than in the request, so
-   * the request answers as fast for a staff address as for any other. Payload: { staffUserId }.
+   * the request never waits on the email provider, whose round trip would show which addresses are
+   * staff. Payload: { staffUserId }.
    */
   "send_staff_sign_in_link",
 ] as const;
