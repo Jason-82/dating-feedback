@@ -9,6 +9,7 @@ import {
   createSession,
   getStaffForSession,
   getUserForSession,
+  peekRequesterSession,
   purgeExpiredSessions,
   revokeAllSessionsForStaff,
   revokeAllSessionsForUser,
@@ -71,6 +72,20 @@ describe("sessions", () => {
       expect((await getUserForSession(t.ctx, session.token))?.id).toBe(user.id);
     });
 
+    it("never slide on a read that hands back no cookie: peekRequesterSession and getUserForSession", async () => {
+      const user = await makeUser(t.ctx);
+      const start = t.clock.now();
+      const session = await createSession(t.ctx, { userId: user.id });
+
+      t.clock.advance(16 * DAY_MS);
+      expect((await peekRequesterSession(t.ctx, session.token))?.id).toBe(user.id);
+      expect((await getUserForSession(t.ctx, session.token))?.id).toBe(user.id);
+      expect(await validateRequesterSession(t.ctx, session.token, { renew: false })).toMatchObject({ renewed: false, expiresAt: addDays(start, 30) });
+      expect(await sessionRow(session.token)).toMatchObject({ expiresAt: addDays(start, 30), lastUsedAt: start });
+      // A renewing read at this moment does move it, so the checks above aren't vacuous.
+      expect(await validateRequesterSession(t.ctx, session.token)).toMatchObject({ renewed: true });
+    });
+
     it("expire after 30 days without use, and the expired row is deleted", async () => {
       const user = await makeUser(t.ctx);
       const session = await createSession(t.ctx, { userId: user.id });
@@ -80,17 +95,17 @@ describe("sessions", () => {
       expect(await sessionRow(session.token)).toBeUndefined();
     });
 
-    it("write last_used_at at most once an hour", async () => {
+    it("write last_used_at at most once an hour, from the read that may renew", async () => {
       const user = await makeUser(t.ctx);
       const start = t.clock.now();
       const session = await createSession(t.ctx, { userId: user.id });
 
       t.clock.advance(59 * MINUTE_MS);
-      await getUserForSession(t.ctx, session.token);
+      await validateRequesterSession(t.ctx, session.token);
       expect((await sessionRow(session.token))?.lastUsedAt).toEqual(start);
 
       t.clock.advance(MINUTE_MS);
-      await getUserForSession(t.ctx, session.token);
+      await validateRequesterSession(t.ctx, session.token);
       expect((await sessionRow(session.token))?.lastUsedAt).toEqual(t.clock.now());
     });
 

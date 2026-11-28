@@ -40,14 +40,17 @@ describe("the no-reply reminder's catch-up", () => {
   const logWaiting = (owner: Requester, extra: Partial<CreateDateBody> = {}) =>
     createDate(t.ctx, owner, { label: "Sam from salsa", dateOfDate: "2026-11-18", metVia: "dance_or_class", outcome: "waiting", ...extra });
 
-  /** The day's run as production does it: at 15:00 UTC the scheduler queues daily maintenance, then the worker runs it and the reminder jobs it queued. */
+  /**
+   * The day's run as production does it: at 15:00 UTC the scheduler queues daily maintenance, then the
+   * worker runs it and the reminder jobs it queued.
+   */
   async function dailyRun(day: string): Promise<void> {
     t.clock.set(`${day}T15:00:00.000Z`);
     await scheduleDueWork(t.ctx);
     await runDueJobs(t.ctx, { limit: 100 });
   }
 
-  /** The worker carrying on through a failing job's retries (backoff 30 s, 2, 8 and 32 minutes): five attempts in all. */
+  /** The worker going on through a failing job's retries (backoff 30 s, 2, 8 and 32 minutes): five attempts in all. */
   async function runRetries(): Promise<void> {
     for (let retry = 0; retry < 4; retry += 1) {
       t.clock.advance(40 * MINUTE_MS);

@@ -16,6 +16,12 @@ const COUNTER_FROM = MAX_CHARS - 200;
  * The AI interview (spec: Responder: interview): the interviewer's messages on one side, the
  * responder's on the other, one answer box. "done" or End stops it at any point. The server decides
  * how it ends; a closing stays here with the thank-you, any other ending hands over to its screen.
+ *
+ * End can be tapped while an answer is still with the model, and the server still applies a flag
+ * the model raises on that answer (safety can't depend on timing). So a safety, self-harm or minor
+ * ending wins whenever it arrives, even after End's closing, and a closing waits until no answer is
+ * on its way: its thank-you says "You can close this page", which mustn't come before the 988 or
+ * safety screen that answer may still bring.
  */
 export function Chat({
   initialMessages,
@@ -35,8 +41,11 @@ export function Chat({
   const [ending, setEnding] = useState(false);
   const [finished, setFinished] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // A reply can arrive after End was tapped; once the chat is over, late replies are ignored.
-  const over = useRef(false);
+  // Refs, because a reply is applied by the call that sent it, which sees only its own render's state.
+  // "closed": a closing came (it shows once no answer is pending); "handed_over": onEnded was called.
+  const outcome = useRef<"open" | "closed" | "handed_over">("open");
+  const answerPending = useRef(false);
+  const closingMessages = useRef<ChatMessage[]>([]);
   const bottom = useRef<HTMLDivElement>(null);
   const answerBox = useRef<HTMLTextAreaElement>(null);
 
@@ -45,46 +54,69 @@ export function Chat({
   }, [messages.length, waiting, finished]);
 
   function apply(result: TurnResult) {
-    if (over.current) return;
-    setMessages((current) => [...current, ...result.messages]);
-    if (!result.ended) return;
-    over.current = true;
-    if (result.endKind === null || result.endKind === "closing") setFinished(true);
-    else onEnded(result.endKind);
+    if (outcome.current === "handed_over") return;
+    const flagged = flaggedEnding(result);
+    if (flagged) {
+      outcome.current = "handed_over";
+      onEnded(flagged);
+      return;
+    }
+    // After a closing, a late reply (a question the model wrote before End) is dropped.
+    if (outcome.current === "closed") return;
+    if (!result.ended) {
+      setMessages((current) => [...current, ...result.messages]);
+      return;
+    }
+    outcome.current = "closed";
+    closingMessages.current = result.messages;
+  }
+
+  function showClosingOnceSettled() {
+    if (outcome.current !== "closed" || answerPending.current) return;
+    const closing = closingMessages.current;
+    closingMessages.current = [];
+    if (closing.length > 0) setMessages((current) => [...current, ...closing]);
+    setFinished(true);
   }
 
   async function send() {
     const text = draft.trim();
-    if (!text || waiting || over.current) return;
+    if (!text || waiting || outcome.current !== "open") return;
     // Keep the keyboard up on phones: tapping Send would otherwise move focus to the button.
     answerBox.current?.focus();
     setMessages((current) => [...current, { role: "responder", text }]);
     setDraft("");
     setWaiting(true);
+    answerPending.current = true;
     setError(null);
     try {
       apply(await transport.sendAnswer(text));
     } catch (failure) {
-      if (over.current) return;
-      // Nothing was answered: take the message back so it can be sent again.
-      setMessages((current) => current.slice(0, -1));
-      setDraft(text);
-      setError(onFailure(failure));
+      if (outcome.current === "open") {
+        // Nothing was answered: take the message back so it can be sent again.
+        setMessages((current) => current.slice(0, -1));
+        setDraft(text);
+        setError(onFailure(failure));
+      }
     } finally {
+      answerPending.current = false;
       setWaiting(false);
+      showClosingOnceSettled();
     }
   }
 
   async function end() {
-    if (over.current) return;
+    if (outcome.current !== "open") return;
     setEnding(true);
     setError(null);
     try {
       apply(await transport.endChat());
     } catch (failure) {
-      if (!over.current) setError(onFailure(failure));
+      if (outcome.current === "open") setError(onFailure(failure));
     } finally {
-      setEnding(false);
+      // Once its closing is in, End stays busy until the closing shows (after any pending answer).
+      if (outcome.current === "open") setEnding(false);
+      showClosingOnceSettled();
     }
   }
 
@@ -166,6 +198,11 @@ export function Chat({
       <div ref={bottom} />
     </Frame>
   );
+}
+
+/** The ending that has a screen of its own (safety, self-harm, minor), if the result brings one. */
+function flaggedEnding(result: TurnResult): Exclude<EndKind, "closing"> | null {
+  return result.endKind === null || result.endKind === "closing" ? null : result.endKind;
 }
 
 function Bubble({ message }: { message: ChatMessage }) {

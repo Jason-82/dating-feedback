@@ -92,6 +92,27 @@ describe("readJson and readFormFields with a body that has no Content-Length", (
     expect(body.cancelled()).toBe(true);
   });
 
+  it("refuses at once even when the body's source never finishes cancelling", async () => {
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          controller.enqueue(new Uint8Array(JSON_CAP + 1));
+        },
+        cancel: () => new Promise<void>(() => undefined),
+      },
+      { highWaterMark: 0 },
+    );
+    // @ts-expect-error Node's fetch needs duplex for a streamed body; the DOM typings don't know it
+    const request = new Request("http://localhost:3000/api/test", { method: "POST", body, duplex: "half" });
+
+    const outcome = readJson(request, z.object({})).then(
+      () => "parsed",
+      (error: { code?: string }) => error.code,
+    );
+    const stillWaiting = new Promise((resolve) => setTimeout(() => resolve("still waiting"), 1000));
+    expect(await Promise.race([outcome, stillWaiting])).toBe("payload_too_large");
+  });
+
   it("takes a body of exactly the cap and refuses one byte more", async () => {
     const exact = streamedPost(filler(KIB, JSON_CAP / KIB));
     expect(await readBodyText(exact.request, JSON_CAP)).toBe("a".repeat(JSON_CAP));

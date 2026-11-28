@@ -127,23 +127,22 @@ describe("stats", () => {
 
   it("gives the next release day as the requester's own calendar day of the 15:00 UTC release instant", async () => {
     // Each zone's day of the Dec 1 release, then of the Jan 1 one once Dec 1's has passed.
-    const expected: Record<string, [string, string]> = {
-      "America/Chicago": ["2026-12-01", "2027-01-01"], // 09:00 on the 1st
-      "Etc/GMT+12": ["2026-12-01", "2027-01-01"], // UTC-12: 03:00 on the 1st
-      "Australia/Eucla": ["2026-12-01", "2027-01-01"], // UTC+8:45: 23:45 on the 1st
-      "Asia/Tokyo": ["2026-12-02", "2027-01-02"], // UTC+9: the midnight that starts the 2nd
-      "Pacific/Kiritimati": ["2026-12-02", "2027-01-02"], // UTC+14: 05:00 on the 2nd
-      "Not/AZone": ["2026-12-01", "2027-01-01"], // an unknown zone counts as UTC
-    };
-    const requesters = await Promise.all(Object.keys(expected).map(async (timeZone) => [timeZone, await makeRequester(t.ctx, { timeZone })] as const));
-    const releaseDays = async () =>
-      Object.fromEntries(await Promise.all(requesters.map(async ([zone, owner]) => [zone, (await getStats(t.ctx, owner)).reports.nextReleaseOn])));
-
-    // 23:59:59.999 on Dec 1 in Tokyo: the release is a millisecond away there, and on its Dec 2.
-    t.clock.set("2026-12-01T14:59:59.999Z");
-    expect(await releaseDays()).toEqual(Object.fromEntries(Object.entries(expected).map(([zone, [first]]) => [zone, first])));
-    t.clock.set("2026-12-01T15:00:00.000Z");
-    expect(await releaseDays()).toEqual(Object.fromEntries(Object.entries(expected).map(([zone, [, second]]) => [zone, second])));
+    const zones: [string, string, string][] = [
+      ["America/Chicago", "2026-12-01", "2027-01-01"], // 09:00 on the 1st
+      ["Etc/GMT+12", "2026-12-01", "2027-01-01"], // UTC-12: 03:00 on the 1st
+      ["Australia/Eucla", "2026-12-01", "2027-01-01"], // UTC+8:45: 23:45 on the 1st
+      ["Asia/Tokyo", "2026-12-02", "2027-01-02"], // UTC+9: the midnight that starts the 2nd
+      ["Pacific/Kiritimati", "2026-12-02", "2027-01-02"], // UTC+14: 05:00 on the 2nd
+      ["Not/AZone", "2026-12-01", "2027-01-01"], // an unknown zone counts as UTC
+    ];
+    for (const [timeZone, beforeRelease, afterRelease] of zones) {
+      const owner = await makeRequester(t.ctx, { timeZone });
+      // 23:59:59.999 on Dec 1 in Tokyo: the release is a millisecond away there, and on its Dec 2.
+      t.clock.set("2026-12-01T14:59:59.999Z");
+      expect((await getStats(t.ctx, owner)).reports.nextReleaseOn, timeZone).toBe(beforeRelease);
+      t.clock.set("2026-12-01T15:00:00.000Z");
+      expect((await getStats(t.ctx, owner)).reports.nextReleaseOn, timeZone).toBe(afterRelease);
+    }
   });
 
   it("counts links made in the last 30 days, deleted dates included", async () => {

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { DAY_MS } from "@/server/clock";
+import { addDays, DAY_MS } from "@/server/clock";
+import { hashToken } from "@/server/crypto/tokens";
 import { authSessions, users } from "@/server/db/schema";
 import {
   createSession,
@@ -34,6 +35,11 @@ describe("request guards", () => {
     const user = await makeUser(t.ctx, overrides);
     const session = await createSession(t.ctx, { userId: user.id });
     return { user, session, request: requestWithCookies({ [SESSION_COOKIE]: session.token }) };
+  }
+
+  async function storedExpiry(token: string): Promise<Date | undefined> {
+    const [row] = await t.ctx.db.select().from(authSessions).where(eq(authSessions.tokenHash, hashToken(token)));
+    return row?.expiresAt;
   }
 
   describe("requireRequester", () => {
@@ -78,6 +84,19 @@ describe("request guards", () => {
       await expect(requireRequester(t.ctx, request)).rejects.toMatchObject({ code: "unauthorized" });
     });
 
+    it("never renews the session, since the routes it guards send no cookie", async () => {
+      const { user, session, request } = await signedInAs();
+      t.clock.advance(16 * DAY_MS);
+
+      expect((await requireRequester(t.ctx, request)).id).toBe(user.id);
+      expect((await requireRequester(t.ctx, request, { onboarded: false })).id).toBe(user.id);
+      expect((await getRequester(t.ctx, request))?.id).toBe(user.id);
+      expect(await storedExpiry(session.token)).toEqual(session.expiresAt);
+      // requireRequesterSession renews at this moment, so the check above isn't vacuous.
+      expect((await requireRequesterSession(t.ctx, request)).refreshedCookie).not.toBeNull();
+      expect(await storedExpiry(session.token)).toEqual(addDays(t.clock.now(), 30));
+    });
+
     it("does not accept a staff session", async () => {
       const staff = await makeStaff(t.ctx);
       const staffSession = await createSession(t.ctx, { staffId: staff.id });
@@ -99,6 +118,8 @@ describe("request guards", () => {
       const cookie = parseSetCookie(renewed.refreshedCookie!);
       expect(cookie).toMatchObject({ name: "sid", value: session.token });
       expect(cookie.attributes["max-age"]).toBe(String(30 * 24 * 60 * 60));
+      // The cookie lives exactly as long as the renewed session.
+      expect(await storedExpiry(session.token)).toEqual(addDays(t.clock.now(), 30));
 
       expect((await requireRequesterSession(t.ctx, request)).refreshedCookie).toBeNull();
     });
