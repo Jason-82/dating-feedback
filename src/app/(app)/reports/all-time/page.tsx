@@ -36,12 +36,15 @@ export default async function AllTimePage() {
   return (
     <PageShell
       title={`All-time view: ${countOf(allTime.content.nResponses, "response")}`}
-      subtitle={`Every report so far, pooled. Updated ${formatMonthDay(dayOfInstant(allTime.updatedAt, user.timeZone), today)}.`}
+      subtitle={reportContextLine(yesRatePercent(stats))}
       back={{ href: "/reports", label: "Reports" }}
     >
       <div className="flex flex-col gap-8">
-        <p>{reportContextLine(yesRatePercent(stats))}</p>
         <ReportBody content={allTime.content} />
+        <p className="text-sm text-muted">
+          Every report so far, pooled. It changes only when a monthly report comes out; last updated{" "}
+          {formatMonthDay(dayOfInstant(allTime.updatedAt, user.timeZone), today)}.
+        </p>
       </div>
     </PageShell>
   );

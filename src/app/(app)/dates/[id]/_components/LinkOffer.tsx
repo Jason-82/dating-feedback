@@ -145,10 +145,18 @@ export function LinkOffer({
           {linkWindowDays} days after it was made.
         </Notice>
       ) : null}
-      <div aria-live="polite">{error ? <Notice tone="error">{error}</Notice> : null}</div>
-      <Button size="lg" full loading={pending} onClick={() => void makeLink()}>
-        Get feedback link
-      </Button>
+      <div>
+        <div aria-live="polite">
+          {error ? (
+            <Notice tone="error" className="mb-3">
+              {error}
+            </Notice>
+          ) : null}
+        </div>
+        <Button size="lg" full loading={pending} onClick={() => void makeLink()}>
+          Get feedback link
+        </Button>
+      </div>
       <p className="text-sm text-muted">
         You get one link for this date, and it works for {LINK_TTL_DAYS} days. It can&apos;t be made again.
       </p>

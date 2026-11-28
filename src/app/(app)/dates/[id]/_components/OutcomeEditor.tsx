@@ -125,16 +125,24 @@ export function OutcomeEditor({
             value={selected}
             onChange={setSelected}
           />
-          <div aria-live="polite">{error ? <Notice tone="error">{error}</Notice> : null}</div>
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit" loading={pending} disabled={!changed}>
-              Save
-            </Button>
-            {outcome !== null ? (
-              <Button variant="ghost" onClick={() => setEditing(false)} disabled={pending}>
-                Cancel
+          <div>
+            <div aria-live="polite">
+              {error ? (
+                <Notice tone="error" className="mb-3">
+                  {error}
+                </Notice>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" loading={pending} disabled={!changed}>
+                Save
               </Button>
-            ) : null}
+              {outcome !== null ? (
+                <Button variant="ghost" onClick={() => setEditing(false)} disabled={pending}>
+                  Cancel
+                </Button>
+              ) : null}
+            </div>
           </div>
         </form>
       ) : (

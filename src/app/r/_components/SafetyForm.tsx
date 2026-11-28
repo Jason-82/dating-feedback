@@ -55,7 +55,7 @@ export function SafetyForm({
     return (
       <div aria-live="polite">
         <p className="text-lg font-semibold">Thank you for telling us.</p>
-        <p className="mt-2">Our safety team will review it. {safetyNote(firstName)}</p>
+        <p className="mt-2">Our safety team will review it. {firstName ? `${firstName} won't see it.` : "The person you went out with won't see it."}</p>
         {onBack ? (
           <Button variant="secondary" className="mt-6" onClick={onBack}>
             Back

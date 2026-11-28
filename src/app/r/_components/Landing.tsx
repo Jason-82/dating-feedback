@@ -194,10 +194,10 @@ export function LinkActions({ firstName, onClose }: { firstName: string; onClose
       <div className="mt-5 flex flex-col items-start gap-1">
         {confirming === null ? (
           <>
-            <Button variant="ghost" className="-ml-4" onClick={() => setConfirming("wrong_person")}>
+            <Button variant="ghost" className="-ml-4 underline underline-offset-4" onClick={() => setConfirming("wrong_person")}>
               {CLOSE_WRONG_PERSON}
             </Button>
-            <Button variant="ghost" className="-ml-4" onClick={() => setConfirming("stop")}>
+            <Button variant="ghost" className="-ml-4 underline underline-offset-4" onClick={() => setConfirming("stop")}>
               {CLOSE_STOP}
             </Button>
           </>

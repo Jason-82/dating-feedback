@@ -195,7 +195,8 @@ export async function createFeedbackLink(
     const token = randomToken(LINK_TOKEN_BYTES);
     const requestId = await insertLink(tx, { date, templateId, tokenHash: hashToken(token), now, expiresAt });
     await tx.insert(requesterEvents).values({ id: randomUUID(), userId: owner.id, kind: "link_created", createdAt: now });
-    const summary = toDateSummary(ctx, date, { status: "live", createdAt: now, expiresAt, templateId }, now, today);
+    const context = date.outcome === "ended" ? "ended_after_dates" : "single_date";
+    const summary = toDateSummary(ctx, date, { status: "live", createdAt: now, expiresAt, templateId, context }, now, today);
     return { token, requestId, templateId, summary };
   });
 

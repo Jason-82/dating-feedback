@@ -61,14 +61,22 @@ export function DeleteDate({ dateId, hasLink }: { dateId: string; hasLink: boole
         Answers already sent stay anonymous and pooled, so your reports don&apos;t change.
         {hasLink ? " Deleting it doesn't free up a feedback link." : null}
       </p>
-      <div aria-live="polite">{error ? <Notice tone="error">{error}</Notice> : null}</div>
-      <div className="flex flex-wrap gap-2">
-        <Button variant="danger" loading={pending} onClick={() => void remove()}>
-          Delete date
-        </Button>
-        <Button variant="secondary" disabled={pending} onClick={() => setConfirming(false)}>
-          Keep it
-        </Button>
+      <div>
+        <div aria-live="polite">
+          {error ? (
+            <Notice tone="error" className="mb-3">
+              {error}
+            </Notice>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="danger" loading={pending} onClick={() => void remove()}>
+            Delete date
+          </Button>
+          <Button variant="secondary" disabled={pending} onClick={() => setConfirming(false)}>
+            Keep it
+          </Button>
+        </div>
       </div>
     </Card>
   );

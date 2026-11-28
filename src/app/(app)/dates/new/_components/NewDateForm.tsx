@@ -155,11 +155,18 @@ export function NewDateForm({ today, earliest, labelMax }: { today: string; earl
         onChange={setAsk}
       />
 
-      <div aria-live="polite">{formError ? <Notice tone="error">{formError}</Notice> : null}</div>
-
-      <Button type="submit" size="lg" full loading={pending}>
-        Log date
-      </Button>
+      <div>
+        <div aria-live="polite">
+          {formError ? (
+            <Notice tone="error" className="mb-3">
+              {formError}
+            </Notice>
+          ) : null}
+        </div>
+        <Button type="submit" size="lg" full loading={pending}>
+          Log date
+        </Button>
+      </div>
     </form>
   );
 }

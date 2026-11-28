@@ -18,6 +18,11 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Next 16 writes an AGENTS.md on `next dev`; this repo keeps its agent guidance in CLAUDE.md.
   agentRules: false,
+  // Dev request logging prints full URLs; responder URLs carry link tokens, which must never be logged.
+  // (Production access logs are the host's: configure them to drop or redact /r/ and /api/r/ paths.)
+  logging: {
+    incomingRequests: { ignore: [/^\/r\//, /^\/api\/r\//, /^\/auth\/verify/, /^\/staff\/verify/] },
+  },
   // PGlite ships WASM and data files; pg has optional native bindings. Load both from node_modules at runtime.
   serverExternalPackages: ["@electric-sql/pglite", "pg"],
   turbopack: {

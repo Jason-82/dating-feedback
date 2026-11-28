@@ -338,6 +338,7 @@ describe("the date log", () => {
         createdAt: link.createdAt.toISOString(),
         expiresAt: link.expiresAt.toISOString(),
         templateId: "after_no",
+        context: "single_date",
       });
       const [stored] = await t.ctx.db.select().from(requests).where(eq(requests.id, link.id));
       expect(stored!.status).toBe("live");

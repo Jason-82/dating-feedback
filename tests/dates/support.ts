@@ -31,7 +31,7 @@ export const DATE_SUMMARY_KEYS = [
   "outcomeAt",
 ] as const;
 export const LINK_OFFER_KEYS = ["available", "availableOn", "reason", "suggestedTemplateId"] as const;
-export const LINK_KEYS = ["createdAt", "expiresAt", "status", "templateId"] as const;
+export const LINK_KEYS = ["context", "createdAt", "expiresAt", "status", "templateId"] as const;
 
 /**
  * t.reset() (clock, emails, logs, rate limits), then empties every table except the seeded taxonomy.

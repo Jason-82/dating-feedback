@@ -58,7 +58,7 @@ describe("responder rate limits", () => {
     expect((await getResponderState(t.ctx, link.token)).state).toBe("live");
   });
 
-  it("counts every responder service against the same per-link budget", async () => {
+  it("counts every responder service except safety reports against the same per-link budget", async () => {
     const link = await makeLink(t.ctx);
     const resumeToken = await consent(t.ctx, link.token); // 1
     await submitQuick(t.ctx, link.token, { resumeToken }, QUICK); // 2
@@ -67,19 +67,19 @@ describe("responder rate limits", () => {
     await resolveLink(t.ctx, link.token); // 5
     await prepareInterviewStart(t.ctx, link.token, { resumeToken: await consent(t.ctx, link.token) }); // 6, 7
     await errorOf(prepareInterviewTurn(t.ctx, link.token, { resumeToken })); // 8
-    await fileSafetyReport(t.ctx, link.token, {}, { category: "other" }); // 9
-    for (let i = 9; i < RESPONDER_LIMITS.callsPerLinkPerMinute; i += 1) await getResponderState(t.ctx, link.token);
+    for (let i = 8; i < RESPONDER_LIMITS.callsPerLinkPerMinute; i += 1) await getResponderState(t.ctx, link.token);
 
     for (const call of [
       getResponderState(t.ctx, link.token),
       giveConsent(t.ctx, link.token, CONSENT_YES, {}),
       submitQuick(t.ctx, link.token, { resumeToken }, QUICK),
       closeLink(t.ctx, link.token, {}, "stop"),
-      fileSafetyReport(t.ctx, link.token, {}, { category: "other" }),
       prepareInterviewStart(t.ctx, link.token, { resumeToken }),
     ]) {
       expect(await errorOf(call)).toMatchObject({ code: "rate_limited" });
     }
+    // A burst of other calls never blocks a safety report: it has only its own daily limit.
+    expect(await fileSafetyReport(t.ctx, link.token, {}, { category: "other" })).toEqual({ ok: true });
     // Refused calls don't close the link.
     t.clock.advance(MINUTE_MS);
     expect((await getResponderState(t.ctx, link.token)).state).toBe("live");
@@ -107,7 +107,7 @@ describe("responder rate limits", () => {
     await fileSafetyReport(ctx, link.token, {}, { category: "other" });
     await closeLink(ctx, link.token, {}, "stop");
 
-    expect(keys.length).toBeGreaterThanOrEqual(6);
+    expect(keys.length).toBeGreaterThanOrEqual(5);
     for (const key of keys) {
       expect(key).not.toContain(link.token);
       expect(key).not.toContain(resumeToken);

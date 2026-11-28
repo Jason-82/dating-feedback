@@ -25,8 +25,8 @@ export function Shell({
           {OWNER_PREVIEW_BANNER}
         </Notice>
       ) : null}
-      <header className="flex min-h-14 items-center justify-between gap-3">{header}</header>
-      <main className="flex-1 pb-8">{children}</main>
+      <header className="flex min-h-12 items-center justify-between gap-3">{header}</header>
+      <main className={footer ? "flex-1 pb-4" : "flex-1 pb-8"}>{children}</main>
       {footer ? (
         <div className="sticky bottom-0 -mx-4 border-t border-line bg-background px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           {footer}

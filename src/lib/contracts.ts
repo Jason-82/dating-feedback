@@ -89,6 +89,8 @@ export const DateSummary = z.object({
       createdAt: isoDateTime,
       expiresAt: isoDateTime,
       templateId: z.enum(TEMPLATE_IDS),
+      /** What the link was made for (fixed at creation), for "Preview what they'll see". */
+      context: z.enum(["single_date", "ended_after_dates"]),
     })
     .nullable(),
 });

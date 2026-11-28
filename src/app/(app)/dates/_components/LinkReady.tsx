@@ -51,22 +51,30 @@ export function LinkReady({
         <p className="select-all whitespace-pre-wrap text-base [overflow-wrap:anywhere]">{message}</p>
       </Card>
 
-      <div className="flex flex-col gap-2">
-        {templateId !== "link_only" ? (
-          <Button size="lg" full onClick={() => void copy(message, "Message")}>
-            Copy message
+      <div>
+        <div className="flex flex-col gap-2">
+          {templateId !== "link_only" ? (
+            <Button size="lg" full onClick={() => void copy(message, "Message")}>
+              Copy message
+            </Button>
+          ) : null}
+          <Button size="lg" full variant={templateId === "link_only" ? "primary" : "secondary"} onClick={() => void copy(url, "Link")}>
+            Copy link
           </Button>
-        ) : null}
-        <Button size="lg" full variant={templateId === "link_only" ? "primary" : "secondary"} onClick={() => void copy(url, "Link")}>
-          Copy link
-        </Button>
-        {canShare ? (
-          <Button size="lg" full variant="secondary" onClick={() => void share()}>
-            Share
-          </Button>
-        ) : null}
+          {canShare ? (
+            <Button size="lg" full variant="secondary" onClick={() => void share()}>
+              Share
+            </Button>
+          ) : null}
+        </div>
+        <div aria-live="polite">
+          {status ? (
+            <Notice tone={status.tone} className="mt-3">
+              {status.text}
+            </Notice>
+          ) : null}
+        </div>
       </div>
-      <div aria-live="polite">{status ? <Notice tone={status.tone}>{status.text}</Notice> : null}</div>
 
       <Notice tone="warning">{SEND_ONCE_GUIDANCE}</Notice>
       <p className="text-sm text-muted">This link works until {expiresLabel}. You get one link for this date.</p>

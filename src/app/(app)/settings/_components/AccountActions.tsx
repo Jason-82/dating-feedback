@@ -31,10 +31,18 @@ export function SignOut() {
     <Card className="flex flex-col gap-3">
       <h2 className="text-lg font-semibold">Sign out</h2>
       <p className="text-sm text-muted">This also clears the feedback links this browser kept for copying again.</p>
-      <div aria-live="polite">{failed ? <Notice tone="error">Couldn&apos;t sign out. Try again.</Notice> : null}</div>
-      <Button variant="secondary" loading={pending} onClick={() => void signOut()} className="self-start">
-        Sign out
-      </Button>
+      <div className="flex flex-col items-start">
+        <div aria-live="polite" className="self-stretch">
+          {failed ? (
+            <Notice tone="error" className="mb-3">
+              Couldn&apos;t sign out. Try again.
+            </Notice>
+          ) : null}
+        </div>
+        <Button variant="secondary" loading={pending} onClick={() => void signOut()}>
+          Sign out
+        </Button>
+      </div>
     </Card>
   );
 }
@@ -74,10 +82,18 @@ export function DeleteAccount() {
         />
         <span>I understand my account and everything in it will be deleted for good.</span>
       </label>
-      <div aria-live="polite">{error ? <Notice tone="error">{error}</Notice> : null}</div>
-      <Button variant="danger" disabled={!confirmed} loading={pending} onClick={() => void deleteAccount()} className="self-start">
-        Delete my account
-      </Button>
+      <div className="flex flex-col items-start">
+        <div aria-live="polite" className="self-stretch">
+          {error ? (
+            <Notice tone="error" className="mb-3">
+              {error}
+            </Notice>
+          ) : null}
+        </div>
+        <Button variant="danger" disabled={!confirmed} loading={pending} onClick={() => void deleteAccount()}>
+          Delete my account
+        </Button>
+      </div>
     </Card>
   );
 }

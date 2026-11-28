@@ -34,10 +34,7 @@ export default async function LinkReadyPage({ params }: { params: Promise<{ id: 
   );
 }
 
-/**
- * The context the link was made for, when this browser has no copy to say. DateSummary doesn't
- * carry it, so this is read from what does: the ending template, or a current outcome of "They ended it".
- */
+/** The context the link was made for (fixed at creation), for the preview when this browser has no copy. */
 function contextGuess(date: DateSummary): ResponderContext {
-  return date.link?.templateId === "after_ended" || date.outcome === "ended" ? "ended_after_dates" : "single_date";
+  return date.link?.context ?? (date.outcome === "ended" ? "ended_after_dates" : "single_date");
 }

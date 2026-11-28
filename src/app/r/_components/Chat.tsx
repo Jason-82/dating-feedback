@@ -38,6 +38,7 @@ export function Chat({
   // A reply can arrive after End was tapped; once the chat is over, late replies are ignored.
   const over = useRef(false);
   const bottom = useRef<HTMLDivElement>(null);
+  const answerBox = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "end" });
@@ -55,6 +56,8 @@ export function Chat({
   async function send() {
     const text = draft.trim();
     if (!text || waiting || over.current) return;
+    // Keep the keyboard up on phones: tapping Send would otherwise move focus to the button.
+    answerBox.current?.focus();
     setMessages((current) => [...current, { role: "responder", text }]);
     setDraft("");
     setWaiting(true);
@@ -112,6 +115,7 @@ export function Chat({
               Your answer
             </label>
             <textarea
+              ref={answerBox}
               id="chat-answer"
               rows={2}
               maxLength={MAX_CHARS}

@@ -23,12 +23,15 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
   return (
     <PageShell
       title={`${formatPeriod(report.period, today)} report: ${countOf(report.content.nResponses, "response")}`}
-      subtitle={`Released ${formatMonthDay(dayOfInstant(report.releasedAt, user.timeZone), today)}`}
+      subtitle={reportContextLine(yesRatePercent(stats))}
       back={{ href: "/reports", label: "Reports" }}
     >
       <div className="flex flex-col gap-8">
-        <p>{reportContextLine(yesRatePercent(stats))}</p>
         <ReportBody content={report.content} />
+        <p className="text-sm text-muted">
+          Released {formatMonthDay(dayOfInstant(report.releasedAt, user.timeZone), today)}. Reports never change once
+          they&apos;re out.
+        </p>
         <RatingForm reportId={report.id} feedback={report.feedback} />
       </div>
     </PageShell>

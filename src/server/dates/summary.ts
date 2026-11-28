@@ -34,6 +34,7 @@ export interface LinkFields {
   createdAt: Date;
   expiresAt: Date;
   templateId: string;
+  context: string;
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -64,6 +65,7 @@ export async function readDateSummaries(
         createdAt: requests.createdAt,
         expiresAt: requests.expiresAt,
         templateId: requests.templateId,
+        context: requests.context,
       },
     })
     .from(dates)
@@ -150,5 +152,6 @@ function toLinkSummary(link: LinkFields, now: Date): NonNullable<DateSummary["li
     createdAt: link.createdAt.toISOString(),
     expiresAt: link.expiresAt.toISOString(),
     templateId: parseTemplateId(link.templateId),
+    context: link.context === "ended_after_dates" ? "ended_after_dates" : "single_date",
   };
 }

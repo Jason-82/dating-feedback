@@ -92,16 +92,24 @@ export function RatingForm({ reportId, feedback }: { reportId: string; feedback:
             <PillRadio name="newInfo" checked={newInfo === false} onChange={() => setNewInfo(false)} label="No" />
           </div>
         </fieldset>
-        <div aria-live="polite">{error ? <Notice tone="error">{error}</Notice> : null}</div>
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" loading={pending}>
-            Save
-          </Button>
-          {saved ? (
-            <Button variant="ghost" disabled={pending} onClick={() => setEditing(false)}>
-              Cancel
+        <div>
+          <div aria-live="polite">
+            {error ? (
+              <Notice tone="error" className="mb-3">
+                {error}
+              </Notice>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" loading={pending}>
+              Save
             </Button>
-          ) : null}
+            {saved ? (
+              <Button variant="ghost" disabled={pending} onClick={() => setEditing(false)}>
+                Cancel
+              </Button>
+            ) : null}
+          </div>
         </div>
       </form>
     </Card>

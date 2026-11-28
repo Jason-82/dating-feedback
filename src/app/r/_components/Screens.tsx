@@ -12,7 +12,8 @@ import {
   THANK_YOU,
   UNDER_18_MESSAGE,
 } from "@/lib/copy";
-import { Frame, SafetyEntry, SafetyHeaderLink, ScreenHeading } from "./flow";
+import { Frame, SafetyEntry, SafetyHeaderLink, ScreenHeading, useFlow } from "./flow";
+import { AppName } from "./Shell";
 import { LinkActions } from "./Landing";
 import { SafetyForm } from "./SafetyForm";
 import type { CloseReason, ResponderTransport } from "./transport";
@@ -83,9 +84,7 @@ export function Inactive({ kind }: { kind: "expired" | "closed" }) {
 function MessageScreen({ children }: { children: ReactNode }) {
   return (
     <Frame>
-      <ScreenHeading size="step" className="leading-relaxed">
-        {children}
-      </ScreenHeading>
+      <ScreenHeading size="message">{children}</ScreenHeading>
       <SafetyEntry className="mt-10 border-t border-line pt-6" />
     </Frame>
   );
@@ -93,8 +92,16 @@ function MessageScreen({ children }: { children: ReactNode }) {
 
 /** A self-harm statement ends the chat: the 988 line, up front and one tap away. */
 export function SelfHarm() {
+  const { appName } = useFlow();
   return (
-    <Frame header={<SafetyHeaderLink />}>
+    <Frame
+      header={
+        <>
+          <AppName name={appName} />
+          <SafetyHeaderLink />
+        </>
+      }
+    >
       <ScreenHeading>Call or text 988</ScreenHeading>
       <p className="mt-1 text-muted">Suicide &amp; Crisis Lifeline</p>
       <div className="mt-6 grid grid-cols-2 gap-3">

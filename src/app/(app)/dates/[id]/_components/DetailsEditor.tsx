@@ -93,7 +93,12 @@ export function DetailsEditor({
     return (
       <Card className="flex flex-col gap-3">
         <div className="flex items-start justify-between gap-3">
-          <h2 className="text-sm font-medium text-muted">Details</h2>
+          <div>
+            <h2 className="text-sm font-medium text-muted">Details</h2>
+            <p aria-live="polite" className="text-sm text-positive">
+              {saved ? "Saved." : null}
+            </p>
+          </div>
           <Button variant="secondary" onClick={startEditing} className="shrink-0">
             Edit
           </Button>
@@ -106,9 +111,6 @@ export function DetailsEditor({
           <dt className="text-muted">How you met</dt>
           <dd>{MET_VIA_LABELS[metVia]}</dd>
         </dl>
-        <p aria-live="polite" className="text-sm text-positive">
-          {saved ? "Saved." : null}
-        </p>
       </Card>
     );
   }
@@ -167,14 +169,22 @@ export function DetailsEditor({
             </Select>
           )}
         </Field>
-        <div aria-live="polite">{error ? <Notice tone="error">{error}</Notice> : null}</div>
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" loading={pending}>
-            Save
-          </Button>
-          <Button variant="ghost" onClick={() => setEditing(false)} disabled={pending}>
-            Cancel
-          </Button>
+        <div>
+          <div aria-live="polite">
+            {error ? (
+              <Notice tone="error" className="mb-3">
+                {error}
+              </Notice>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" loading={pending}>
+              Save
+            </Button>
+            <Button variant="ghost" onClick={() => setEditing(false)} disabled={pending}>
+              Cancel
+            </Button>
+          </div>
         </div>
       </form>
     </Card>

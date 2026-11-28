@@ -37,13 +37,13 @@ const LINK_TONES: Record<LinkStatus, Tone> = {
  * A link's status and nothing else about it (CLAUDE.md invariant 2): Link sent, Expired, Stopped or
  * Wrong person, never whether it was opened or answered. A stopped link reads as the spec's note.
  */
-export function LinkStatus({ status }: { status: LinkStatus }) {
+export function LinkStatus({ status, label = "Feedback link" }: { status: LinkStatus; label?: string }) {
   if (status === "stopped") {
     return <p className="rounded-xl bg-warning-soft px-3 py-2 text-sm">{STOPPED_STATUS_NOTE}</p>;
   }
   return (
     <p className="flex flex-wrap items-center gap-2 text-sm">
-      <span className="text-muted">Feedback link</span>
+      <span className="text-muted">{label}</span>
       <Badge tone={LINK_TONES[status]}>{LINK_STATUS_LABELS[status]}</Badge>
     </p>
   );

@@ -48,12 +48,13 @@ export function ReportBody({ content }: { content: ReportContent }) {
 
 /**
  * "Talked about work a lot, during the date (3 of 4), fixable": the display line, its stage when
- * one is shown, the count, and for lines to work on, their kind.
+ * one is shown, and the count. Lines to work on are the fixable ones, and say so; fit lines are
+ * labeled by their section instead.
  */
 function formatLine(line: ReportLine, section: SectionKey): string {
   const stage = line.stageLabel ? `, ${line.stageLabel}` : "";
-  const kind = section === "workOn" ? `, ${line.kind}` : "";
-  return `${line.line}${stage} (${line.count} of ${line.of})${kind}`;
+  const fixable = section === "workOn" ? ", fixable" : "";
+  return `${line.line}${stage} (${line.count} of ${line.of})${fixable}`;
 }
 
 function interestChangedLine(changes: ReportContent["interestChanged"]): string | null {

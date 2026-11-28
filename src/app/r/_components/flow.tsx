@@ -39,7 +39,13 @@ export function Frame({ header, footer, children }: { header?: ReactNode; footer
   );
 }
 
-const HEADING_SIZES = { page: "text-2xl", step: "text-xl", bar: "text-base" } as const;
+const HEADING_SIZES = {
+  page: "text-2xl font-semibold",
+  step: "text-xl font-semibold",
+  bar: "text-base font-semibold",
+  /** A screen whose heading is its whole message (expired, closed, under 18). */
+  message: "text-xl font-medium leading-relaxed",
+} as const;
 
 /** A screen's h1. After a screen change it takes focus, so the new screen is announced. */
 export function ScreenHeading({
@@ -59,7 +65,7 @@ export function ScreenHeading({
     if (focusHeadings) ref.current?.focus();
   }, [focusHeadings]);
   return (
-    <h1 ref={ref} id={id} tabIndex={-1} className={cx("font-semibold tracking-tight outline-none", HEADING_SIZES[size], className)}>
+    <h1 ref={ref} id={id} tabIndex={-1} className={cx("tracking-tight outline-none", HEADING_SIZES[size], className)}>
       {children}
     </h1>
   );

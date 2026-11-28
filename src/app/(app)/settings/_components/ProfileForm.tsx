@@ -162,13 +162,23 @@ export function ProfileForm({
             </div>
           )}
         </Field>
-        <div aria-live="polite">
-          {error ? <Notice tone="error">{error}</Notice> : null}
-          {saved ? <Notice tone="success">Saved.</Notice> : null}
+        <div className="flex flex-col items-start">
+          <div aria-live="polite" className="self-stretch">
+            {error ? (
+              <Notice tone="error" className="mb-3">
+                {error}
+              </Notice>
+            ) : null}
+            {saved ? (
+              <Notice tone="success" className="mb-3">
+                Saved.
+              </Notice>
+            ) : null}
+          </div>
+          <Button type="submit" loading={pending}>
+            Save
+          </Button>
         </div>
-        <Button type="submit" loading={pending} className="self-start">
-          Save
-        </Button>
       </form>
     </Card>
   );

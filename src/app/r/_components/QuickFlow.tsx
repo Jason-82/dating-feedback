@@ -86,15 +86,18 @@ export function QuickFlow({
   function skip() {
     if (step === "worked") {
       setWorked([]);
-      return advance({ worked: [], didntWork, when });
+      return goTo("didntWork");
     }
     if (step === "didntWork") {
+      // Skipping here sends: with nothing picked on step 1 there would be nothing to send, so the
+      // picks on this step stay as they are rather than being cleared for nothing.
+      if (worked.length === 0) return setError(NOTHING_PICKED);
       setDidntWork([]);
       setOpenGroup(null);
-      return advance({ worked, didntWork: [], when });
+      return void send({ worked, didntWork: [], when: null });
     }
     setWhen(null);
-    advance({ worked, didntWork, when: null });
+    void send({ worked, didntWork, when: null });
   }
 
   function back() {
@@ -112,6 +115,10 @@ export function QuickFlow({
           <button type="button" onClick={back} className="-ml-2 min-h-11 rounded-lg px-2 text-sm text-muted hover:text-foreground">
             ← Back
           </button>
+          <span className="text-sm text-muted">
+            <span className="sr-only">Question </span>
+            {number} of {total}
+          </span>
           <SafetyHeaderLink />
         </>
       }
@@ -133,9 +140,6 @@ export function QuickFlow({
         </>
       }
     >
-      <p className="text-sm text-muted">
-        Question {number} of {total}
-      </p>
       {step === "worked" ? (
         <WorkedStep worked={worked} didntWork={didntWork} onChange={setWorked} />
       ) : step === "didntWork" ? (
@@ -168,11 +172,11 @@ function WorkedStep({ worked, didntWork, onChange }: { worked: string[]; didntWo
   const full = worked.length >= MAX_WORKED;
   return (
     <>
-      <ScreenHeading size="step" className="mt-1">
+      <ScreenHeading size="step" className="mt-2">
         {QUICK_QUESTIONS.worked}
       </ScreenHeading>
       <PickCount count={worked.length} max={MAX_WORKED} />
-      <div className="mt-4 flex flex-wrap gap-2">
+      <div className="mt-3 flex flex-wrap gap-1.5">
         {options.map((option) => (
           <ToggleChip
             key={option.code}
@@ -215,7 +219,7 @@ function DidntWorkStep({
 
   return (
     <>
-      <ScreenHeading size="step" className="mt-1">
+      <ScreenHeading size="step" className="mt-2">
         {QUICK_QUESTIONS.didntWork}
       </ScreenHeading>
       <PickCount count={didntWork.length} max={MAX_DIDNT_WORK} />
@@ -224,7 +228,7 @@ function DidntWorkStep({
           <button
             type="button"
             onClick={openSafety}
-            className="mt-3 w-full rounded-xl bg-warning-soft px-3 py-2 text-left text-sm underline underline-offset-4"
+            className="mt-2 w-full rounded-xl bg-warning-soft px-3 py-2 text-left text-sm underline underline-offset-4"
           >
             {QUICK_SAFETY_NUDGE}
           </button>
@@ -269,7 +273,7 @@ function GroupTile({ group, picked, open, onToggle }: { group: QuickGroup; picke
       aria-controls={panelId(group.key)}
       onClick={onToggle}
       className={cx(
-        "flex min-h-14 items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-sm transition-colors",
+        "flex min-h-12 items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-left text-sm transition-colors",
         picked > 0 ? "border-accent bg-accent-soft" : "border-line bg-surface hover:bg-surface-2",
         open && "border-accent",
       )}
@@ -322,7 +326,7 @@ function PickTile({ option, selected, full, onToggle }: { option: QuickOption; s
       disabled={full && !selected}
       onClick={() => onToggle(option.code)}
       className={cx(
-        "col-span-2 flex min-h-12 items-center gap-3 rounded-xl border px-3 py-2 text-left text-sm transition-colors disabled:opacity-40",
+        "col-span-2 flex min-h-12 items-center gap-3 rounded-xl border px-3 py-1.5 text-left text-sm transition-colors disabled:opacity-40",
         selected ? "border-accent bg-accent text-accent-foreground" : "border-line bg-surface hover:bg-surface-2",
       )}
     >
@@ -348,7 +352,7 @@ function WhenStep({ when, onChange }: { when: QuickWhen | null; onChange: (next:
   const id = useId();
   return (
     <>
-      <ScreenHeading id={`${id}-question`} size="step" className="mt-1">
+      <ScreenHeading id={`${id}-question`} size="step" className="mt-2">
         {QUICK_QUESTIONS.when}
       </ScreenHeading>
       <p className="mt-1 text-sm text-muted">Pick one, or skip.</p>

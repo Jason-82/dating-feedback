@@ -11,7 +11,8 @@ const variants: Record<Variant, string> = {
   primary: "bg-accent text-accent-foreground hover:opacity-90",
   secondary: "border border-line bg-surface text-foreground hover:bg-surface-2",
   ghost: "text-foreground hover:bg-surface-2",
-  danger: "bg-negative text-white hover:opacity-90",
+  // bg-background text keeps contrast in both themes (dark red on light, light salmon on dark).
+  danger: "bg-negative text-background hover:opacity-90",
 };
 const sizes: Record<Size, string> = {
   md: "min-h-11 px-4 text-sm",

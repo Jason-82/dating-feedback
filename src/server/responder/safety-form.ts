@@ -1,11 +1,10 @@
 import type { z } from "zod";
 import type { AppContext } from "../context";
-import { hashToken } from "../crypto/tokens";
 import { AppError } from "../errors";
 import { createSafetyReport } from "../moderation/safety";
 import { ensureResponse, excludeResponse } from "../responses/lifecycle";
 import { SafetyBody } from "@/lib/contracts";
-import { countResponderCall, countSafetyReport, isLinkOwner, lookupLink, ownerPreviewRefusal, type LinkRecord } from "./link";
+import { countSafetyReport, isLinkOwner, lookupLink, ownerPreviewRefusal, type LinkRecord } from "./link";
 import type { DeviceCookies } from "./session";
 
 /**
@@ -21,7 +20,8 @@ import type { DeviceCookies } from "./session";
 export type SafetyInput = z.infer<typeof SafetyBody>;
 
 export async function fileSafetyReport(ctx: AppContext, token: string, device: DeviceCookies, body: SafetyInput): Promise<{ ok: true }> {
-  countResponderCall(ctx, hashToken(token));
+  // Only the safety limit applies here (5 per link per 24 hours, counted below): a burst of other
+  // calls on the link must never block a safety report.
   const { link } = await lookupLink(ctx, token);
   if (!link) throw new AppError("not_found", "This link doesn't exist.");
   if (await isLinkOwner(ctx, link, device.ownerSessionToken)) throw ownerPreviewRefusal();

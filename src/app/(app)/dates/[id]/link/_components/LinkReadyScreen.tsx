@@ -46,7 +46,7 @@ export function LinkReadyScreen({
     return (
       <div className="flex flex-col gap-4">
         <p>This link can&apos;t be sent any more.</p>
-        <LinkStatus status={status} />
+        <LinkStatus status={status} label="Status" />
         <LinkButton href={`/dates/${dateId}`} variant="secondary" className="self-start">
           Back to the date
         </LinkButton>

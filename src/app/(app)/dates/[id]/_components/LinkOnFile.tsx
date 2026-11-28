@@ -28,9 +28,9 @@ export function LinkOnFile({ dateId, status }: { dateId: string; status: LinkSta
   return (
     <div className="flex flex-col gap-3">
       <h2 className="text-lg font-semibold">Feedback link</h2>
-      <LinkStatus status={status} />
+      <LinkStatus status={status} label="Status" />
       {status === "live" && stored ? (
-        <>
+        <div>
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={() => void copyAgain(stored.url)}>
               Copy link again
@@ -39,10 +39,10 @@ export function LinkOnFile({ dateId, status }: { dateId: string; status: LinkSta
               Show the message
             </LinkButton>
           </div>
-          <p aria-live="polite" className="text-sm text-muted">
+          <p aria-live="polite" className="text-sm text-muted [&:not(:empty)]:mt-2">
             {copied}
           </p>
-        </>
+        </div>
       ) : null}
       {status === "live" && stored === null ? (
         <p className="text-sm text-muted">The link can be copied again only from the browser that made it.</p>
