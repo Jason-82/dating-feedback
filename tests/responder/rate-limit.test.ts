@@ -113,7 +113,10 @@ describe("responder rate limits", () => {
 
     /** The owner's signed-in browser: the preview loads, and every write is refused (forbidden) once it has counted. */
     const ownerProbes: [string, Probe][] = [
-      ["landing loads", async (link, device) => async () => expect(await getResponderState(t.ctx, link.token, device)).toMatchObject({ preview: true })],
+      [
+        "landing loads",
+        async (link, device) => async () => expect(await getResponderState(t.ctx, link.token, device)).toMatchObject({ preview: true }),
+      ],
       ["18+ confirmations", async (link, device) => () => giveConsent(t.ctx, link.token, CONSENT_YES, device)],
       ["quick sends", async (link, device) => () => submitQuick(t.ctx, link.token, device, QUICK)],
       ["interview answers", async (link, device) => () => prepareInterviewTurn(t.ctx, link.token, device)],
@@ -182,7 +185,8 @@ describe("responder rate limits", () => {
     expect(await untilRefused(() => getResponderState(t.ctx, link.token, tablet))).toEqual({ allowed: CALLS - 20, retryAfterSeconds: 40 });
 
     await fileSafetyReport(t.ctx, link.token, laptop, { category: "other" });
-    expect(await untilRefused(() => fileSafetyReport(t.ctx, link.token, tablet, { category: "other" }))).toMatchObject({ allowed: REPORTS - 1 });
+    const tabletReports = await untilRefused(() => fileSafetyReport(t.ctx, link.token, tablet, { category: "other" }));
+    expect(tabletReports).toMatchObject({ allowed: REPORTS - 1 });
   });
 
   it("shares a budget across one IPv6 /64 but not across /64s, and reads an IPv4-mapped address as IPv4", async () => {
@@ -215,7 +219,10 @@ describe("responder rate limits", () => {
     const phone = { ip: PHONE };
     for (let i = 0; i < CALLS; i += 1) expect((await getResponderState(t.ctx, link.token, phone)).state).toBe("live");
     t.clock.advance(15_000);
-    expect(await errorOf(getResponderState(t.ctx, link.token, phone))).toMatchObject({ code: "rate_limited", details: { retryAfterSeconds: 45 } });
+    expect(await errorOf(getResponderState(t.ctx, link.token, phone))).toMatchObject({
+      code: "rate_limited",
+      details: { retryAfterSeconds: 45 },
+    });
 
     t.clock.advance(45_000);
     expect((await getResponderState(t.ctx, link.token, phone)).state).toBe("live");

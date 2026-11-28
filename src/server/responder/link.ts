@@ -26,7 +26,7 @@ import type { DeviceSignals } from "./session";
  * devices shared would show whoever holds the link (usually the requester), through how many calls
  * they get and the Retry-After they're told, whether and when anyone else used it or filed a safety
  * report, and would let them lock real responders out. Devices on one network still share a budget
- * (a household's Wi-Fi, a carrier's shared IPv4 address): a documented residual (spec: Limits).
+ * (a household's Wi-Fi, a carrier's shared IPv4 address), which the spec accepts.
  * The safety limit is separate so a flood of page loads can't block a safety report.
  */
 export const RESPONDER_LIMITS = {
@@ -84,8 +84,8 @@ export async function resolveLink(ctx: AppContext, token: string, caller: Device
 
 /**
  * Counts one responder call against the caller's budget on the link (30 a minute per link and
- * network), so it never uses up, or shows, another client's budget. Malformed and unknown tokens
- * are limited the same way, so probing for tokens costs the same as using a real one.
+ * network), so it never uses up, or shows in, another network's budget. Malformed and unknown
+ * tokens are limited the same way, so probing for tokens costs the same as using a real one.
  */
 export function countResponderCall(ctx: Pick<AppContext, "rateLimiter">, tokenHash: string, caller: DeviceSignals): void {
   hitLimit(ctx, budgetKey("responder", tokenHash, caller), RESPONDER_LIMITS.callsPerLinkAndNetworkPerMinute, MINUTE_MS);

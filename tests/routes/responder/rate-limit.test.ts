@@ -4,7 +4,18 @@ import { RESPONDER_LIMITS } from "@/server/responder";
 import { createTestContext, type TestContext } from "../../helpers/context";
 import { makeUser } from "../../helpers/fixtures";
 import { useContextForRoutes } from "../../helpers/http";
-import { callResponder, CONSENT_YES, Device, makeLink, ownerCookies, QUICK, replyJson, resetAll, type RouteName, type TestLink } from "./support";
+import {
+  callResponder,
+  CONSENT_YES,
+  Device,
+  makeLink,
+  ownerCookies,
+  QUICK,
+  replyJson,
+  resetAll,
+  type RouteName,
+  type TestLink,
+} from "./support";
 
 const CALLS = RESPONDER_LIMITS.callsPerLinkAndNetworkPerMinute;
 const REPORTS = RESPONDER_LIMITS.safetyReportsPerLinkAndNetworkPerDay;
@@ -132,13 +143,9 @@ describe("responder budgets are per link and network", () => {
       const link = await makeLink(t);
       const start = t.clock.now().getTime();
       const phone = new Device(link.token, {}, PHONE);
+      const probe = () => untilRefused(() => callResponder("state", link.token, { ip: REQUESTER }));
       const events: { at: number; run: () => Promise<void> }[] = [
-        ...[0, 120, 240].map((at) => ({
-          at,
-          run: async () => {
-            expect(await untilRefused(() => callResponder("state", link.token, { ip: REQUESTER }))).toEqual({ allowed: CALLS, retryAfter: "60" });
-          },
-        })),
+        ...[0, 120, 240].map((at) => ({ at, run: async () => expect(await probe()).toEqual({ allowed: CALLS, retryAfter: "60" }) })),
         { at: offset, run: async () => expect((await phone.state()).status).toBe(200) },
         { at: offset + 5, run: async () => expect((await phone.consent()).status).toBe(200) },
         { at: offset + 25, run: async () => expect((await phone.call("quick", QUICK)).status).toBe(200) },

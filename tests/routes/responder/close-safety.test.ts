@@ -190,7 +190,9 @@ describe("close, safety and the guards every responder write shares", () => {
       const preview = await callResponder("state", link.token, { cookies: owner });
       expect(preview.json).toMatchObject({ preview: true });
       expect(preview.headers.getSetCookie()).toEqual([]);
-      for (const name of WRITES) expect((await callResponder(name, link.token, { body: VALID_BODIES[name], cookies: owner })).status, name).toBe(403);
+      for (const name of WRITES) {
+        expect((await callResponder(name, link.token, { body: VALID_BODIES[name], cookies: owner })).status, name).toBe(403);
+      }
 
       expect(await sessionExpiry(owner[SESSION_COOKIE]!)).toEqual(signedInUntil);
       // A renewing read at this moment would have moved it, so the check above isn't vacuous.

@@ -21,6 +21,8 @@ import {
   type LiveLink,
 } from "./link";
 
+// The rb cookie's format check sits in link.ts, which this module builds on, so the rate limits can
+// use it too; it is still part of this module's cookie API.
 export { isBrowserCookieValue };
 
 /**

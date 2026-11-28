@@ -21,8 +21,8 @@ export type SafetyInput = z.infer<typeof SafetyBody>;
 
 export async function fileSafetyReport(ctx: AppContext, token: string, device: ResponderDevice, body: SafetyInput): Promise<{ ok: true }> {
   // Only the safety limit applies here (5 per 24 hours per link and network, counted below): a
-  // burst of other calls on the link must never block a safety report. Keyed by network too, so
-  // nobody can learn from their own allowance that someone else reported, or use a responder's up.
+  // burst of other calls on the link must never block a safety report. Per network too, so nobody
+  // on another network can tell from their own allowance that someone reported, or use theirs up.
   const { link } = await lookupLink(ctx, token);
   if (!link) throw new AppError("not_found", "This link doesn't exist.");
   if (await isLinkOwner(ctx, link, device.ownerSessionToken)) throw ownerPreviewRefusal();

@@ -43,8 +43,9 @@ export async function ensureResponse(ctx: Ctx, request: { id: string; userId: st
 /**
  * The response a responder device writes to (spec: Edge cases > Link opened on another device).
  * The first device on a link to send anything owns the link's pooled response; any other device gets
- * its own shadow response, which works exactly the same for that device but is never pooled and is
- * deleted when it ends. So a requester who opens their own link can't tell whether anyone answered.
+ * its own shadow response, which works exactly the same for that device but is never pooled: its
+ * answers go once its chat ends, and the whole response once the link closes (retention/maintenance.ts).
+ * So a requester who opens their own link can't tell whether anyone answered.
  *
  * `isNewPooled` is true only for the call that created the pooled response (the moment a link is
  * first answered), which is when the self-answering defenses run.
