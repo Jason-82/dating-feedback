@@ -17,10 +17,10 @@ import { findResponseInterview, loadResponderSession, type ResponderDevice } fro
  * The quick option (spec: Responder: quick option, Quick-option items). Each tap becomes one theme
  * item with no model involved; the "when" answer becomes the response's quick stage.
  *
- * What a device sees never depends on whose response it writes to: the pooled response stores the
- * taps, while a shadow response (another device answered first) or an excluded one (a safety report
- * was filed on the link) keeps none of them, yet the device gets the same answer and the same next
- * screen. Answers are validated before anything is claimed, so a refused send never takes the
+ * What a device sees never depends on whose response it writes to: the pooled response, a shadow
+ * response (another device answered first) and an excluded one (a safety report was filed on the
+ * link) all store this device's taps, so its chat can refer to them, and the device gets the same
+ * answer and the same next screen. Only the pooled response is ever pooled. Answers are validated before anything is claimed, so a refused send never takes the
  * link's pooled response.
  */
 
@@ -108,7 +108,8 @@ async function saveQuickAnswers(ctx: AppContext, responseId: string, answers: Qu
 
     // Shadow and excluded responses keep this device's taps too, exactly like a pooled one, so the
     // interviewer can refer to them and the device's chat is identical either way. They are never
-    // pooled (refreshResponse never completes them) and are deleted when the link closes.
+    // pooled (refreshResponse never completes them), and the daily run deletes them once this
+    // device's chat has ended or the link has closed (retention/maintenance.ts).
     await tx.update(responses).set({ quickSubmittedAt: now, quickStage: answers.stage }).where(eq(responses.id, row.id));
     if (answers.picks.length > 0) await tx.insert(themeItems).values(answers.picks.map((pick) => quickItem(row.id, pick, now)));
     await refreshResponse({ db: tx, clock: ctx.clock }, row.id);

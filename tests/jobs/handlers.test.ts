@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { eq } from "drizzle-orm";
 import { users } from "@/server/db/schema";
 import { moderationNoticeEmail } from "@/server/email/templates";
+import { sendStaffSignInLink } from "@/server/auth/magic-link";
 import { InvalidJobPayloadError, jobHandlers } from "@/server/jobs/handlers";
 import type { JobKind, JobPayload, JobRecord } from "@/server/jobs/queue";
 import { sendNoReplyReminder } from "@/server/dates/reminders";
@@ -14,12 +15,14 @@ import { createTestContext, type TestContext } from "../helpers/context";
 import { makeDate, makeUser } from "../helpers/fixtures";
 
 // Each entry point is stubbed: these tests check what the registry dispatches, not what the
-// modules behind it do (they have their own tests).
+// modules behind it do (they have their own tests). The moderation notice runs for real, so the
+// mapping of its payload errors and its account checks are covered here too.
 vi.mock("@/server/extraction/extract", () => ({ runExtraction: vi.fn(), markExtractionFailed: vi.fn() }));
 vi.mock("@/server/dates/reminders", () => ({ queueNoReplyReminders: vi.fn(), sendNoReplyReminder: vi.fn() }));
 vi.mock("@/server/reports/release", () => ({ releaseMonthlyReports: vi.fn(), sendReportReadyEmail: vi.fn() }));
 vi.mock("@/server/interview/service", () => ({ sweepStaleInterviews: vi.fn() }));
 vi.mock("@/server/retention/maintenance", () => ({ runDailyMaintenance: vi.fn(), purgeDueTranscripts: vi.fn() }));
+vi.mock("@/server/auth/magic-link", () => ({ sendStaffSignInLink: vi.fn() }));
 
 function jobOf(kind: JobKind, payload: JobPayload): JobRecord {
   return { id: randomUUID(), kind, payload, runAt: new Date(), attempts: 1, maxAttempts: 5, dedupeKey: null };
@@ -52,13 +55,16 @@ describe("job handlers", () => {
     expect(markExtractionFailed).toHaveBeenCalledWith(t.ctx, interviewId);
   });
 
-  it("send_no_reply_reminder and send_report_ready pass their row's id on", async () => {
+  it("send_no_reply_reminder, send_report_ready and send_staff_sign_in_link pass their row's id on", async () => {
     const dateId = randomUUID();
     const reportId = randomUUID();
+    const staffUserId = randomUUID();
     await jobHandlers.send_no_reply_reminder.run(t.ctx, jobOf("send_no_reply_reminder", { dateId }));
     await jobHandlers.send_report_ready.run(t.ctx, jobOf("send_report_ready", { reportId }));
+    await jobHandlers.send_staff_sign_in_link.run(t.ctx, jobOf("send_staff_sign_in_link", { staffUserId }));
     expect(sendNoReplyReminder).toHaveBeenCalledWith(t.ctx, dateId);
     expect(sendReportReadyEmail).toHaveBeenCalledWith(t.ctx, reportId);
+    expect(sendStaffSignInLink).toHaveBeenCalledWith(t.ctx, staffUserId);
   });
 
   it("sweep_stale_interviews deletes due transcripts and ends abandoned interviews", async () => {
@@ -83,15 +89,16 @@ describe("job handlers", () => {
     ["monthly_reports", { period: "2026-13" }, "period"],
     ["send_moderation_notice", { userId: "nope", action: "warn" }, "userId"],
     ["send_moderation_notice", { userId: randomUUID(), action: "delete_everything" }, "action"],
+    ["send_moderation_notice", {}, "userId"],
+    ["send_staff_sign_in_link", { staffUserId: "mod@example.com" }, "staffUserId"],
   ];
 
   it.each(malformed)("rejects a malformed %s payload %j before anything runs", async (kind, payload, field) => {
     const error = await jobHandlers[kind].run(t.ctx, jobOf(kind, payload)).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(InvalidJobPayloadError);
     expect(error).toMatchObject({ field });
-    for (const entry of [runExtraction, sendNoReplyReminder, sendReportReadyEmail, runDailyMaintenance, releaseMonthlyReports]) {
-      expect(entry).not.toHaveBeenCalled();
-    }
+    const entries = [runExtraction, sendNoReplyReminder, sendReportReadyEmail, runDailyMaintenance, releaseMonthlyReports, sendStaffSignInLink];
+    for (const entry of entries) expect(entry).not.toHaveBeenCalled();
     expect(t.email.sent).toEqual([]);
   });
 
@@ -124,6 +131,27 @@ describe("job handlers", () => {
         jobHandlers.send_moderation_notice.run(t.ctx, jobOf("send_moderation_notice", { userId: user.id, action: "suspend" })),
       ).resolves.toBeUndefined();
       expect(t.email.sent).toEqual([]);
+    });
+
+    it("skips a warning to an account banned since, and counts as done", async () => {
+      const user = await makeUser(t.ctx, { status: "banned" });
+
+      await expect(
+        jobHandlers.send_moderation_notice.run(t.ctx, jobOf("send_moderation_notice", { userId: user.id, action: "warn" })),
+      ).resolves.toBeUndefined();
+      expect(t.email.sent).toEqual([]);
+    });
+
+    it("lets a failed send throw as an ordinary error, so the job retries", async () => {
+      const user = await makeUser(t.ctx);
+      const failing = { ...t.ctx, email: { send: async () => Promise.reject(new Error("timeout")) } };
+
+      const error = await jobHandlers.send_moderation_notice
+        .run(failing, jobOf("send_moderation_notice", { userId: user.id, action: "warn" }))
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(InvalidJobPayloadError);
     });
   });
 });

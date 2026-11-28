@@ -49,6 +49,12 @@ export const DISPLAY_OUTCOME_LABELS: Record<DisplayOutcome, string> = {
 
 /** Days after the ask before "no reply yet" can get a link (spec default; an open decision for Jason). */
 export const NO_REPLY_WAIT_DAYS = 7;
+/**
+ * A no-reply reminder that a missed, failed or skipped daily run didn't send still goes out on a
+ * later run up to this many days after the day it came due, and never after: "It's been a week since
+ * you asked" must not arrive weeks late (spec: Notifications; an open decision for Jason).
+ */
+export const NO_REPLY_REMINDER_CATCH_UP_DAYS = 2;
 /** Feedback links expire this many days after they are made. */
 export const LINK_TTL_DAYS = 7;
 /** Feedback links a requester can make per rolling 30 days. */

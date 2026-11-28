@@ -94,9 +94,10 @@ export async function createSession(ctx: AppContext, subject: SessionSubject): P
 }
 
 /**
- * Resolves a requester session token, renewing it when it is past the halfway mark. Returns null
- * for a missing, malformed, unknown, expired or staff token, and for a banned user. Expired and
- * banned sessions are deleted on the spot so dead tokens don't linger until the daily cleanup.
+ * Resolves a requester session token, renewing it when it is past the halfway mark (unless
+ * `renew: false`). Returns null for a missing, malformed, unknown, expired or staff token, and for
+ * a banned user. Expired and banned sessions are deleted on the spot so dead tokens don't linger
+ * until the daily cleanup.
  */
 export async function validateRequesterSession(
   ctx: AppContext,
@@ -118,8 +119,9 @@ export async function validateRequesterSession(
     return null;
   }
 
-  // A read that can't send a cookie (a Server Component render) must not slide the session: the
-  // browser's cookie would then expire before the server's session. Route handlers renew instead.
+  // A read whose caller doesn't send the renewed cookie (a Server Component can't) must not slide
+  // the session: the browser's cookie would then expire before the server's session. Renewing is
+  // left to requireRequesterSession, whose routes send the cookie it returns.
   if (options.renew === false) return { user: row.user, expiresAt: row.session.expiresAt, renewed: false };
 
   const renewed = row.session.expiresAt.getTime() - now.getTime() < SESSION_TIMING.requesterRenewWithinMs;
@@ -133,16 +135,20 @@ export async function validateRequesterSession(
 }
 
 /**
- * The requester for a session token without renewing it, for Server Components, which can't set the
- * renewed cookie. The GET /api/account call the app makes on load does the renewing.
+ * The requester for a session token without renewing it, for any caller that doesn't send the
+ * renewed cookie (Server Components can't). The GET /api/account call the app makes on load does
+ * the renewing.
  */
 export async function peekRequesterSession(ctx: AppContext, token: string | undefined): Promise<UserRow | null> {
   return (await validateRequesterSession(ctx, token, { renew: false }))?.user ?? null;
 }
 
-/** The signed-in requester for a session token, or null (unknown, expired, or banned user). */
+/**
+ * The signed-in requester for a session token, or null (unknown, expired, or banned user). Never
+ * renews, like peekRequesterSession: it hands back no cookie for its caller to send.
+ */
 export async function getUserForSession(ctx: AppContext, token: string | undefined): Promise<UserRow | null> {
-  return (await validateRequesterSession(ctx, token))?.user ?? null;
+  return peekRequesterSession(ctx, token);
 }
 
 /**

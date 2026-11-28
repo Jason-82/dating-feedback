@@ -12,7 +12,7 @@ import {
   STAFF_SESSION_COOKIE,
 } from "@/server/auth";
 import { hashToken } from "@/server/crypto/tokens";
-import { authSessions, jobs } from "@/server/db/schema";
+import { authSessions } from "@/server/db/schema";
 import type { EmailMessage } from "@/server/email/types";
 import { runDueJobs } from "@/server/jobs/runner";
 import { createTestContext, type TestContext } from "../../helpers/context";
@@ -100,7 +100,8 @@ describe("POST /api/auth/staff/magic-link", () => {
     await disableStaff(t, disabled.id);
 
     const staffAnswer = await askForLink("mod@example.com");
-    await t.ctx.db.delete(jobs);
+    await runDueJobs(t.ctx);
+    t.email.clear();
     const others = [await askForLink("nobody@example.com"), await askForLink("requester@example.com"), await askForLink("former@example.com")];
 
     for (const res of others) {
@@ -109,8 +110,8 @@ describe("POST /api/auth/staff/magic-link", () => {
       expect(res.headers.get("content-type")).toBe(staffAnswer.headers.get("content-type"));
       expect(res.headers.getSetCookie()).toEqual([]);
     }
-    expect(await t.ctx.db.select().from(jobs)).toEqual([]);
-    await runDueJobs(t.ctx);
+    // They queue no job, so nothing is ever sent.
+    expect(await runDueJobs(t.ctx)).toMatchObject({ claimed: 0 });
     expect(t.email.sent).toEqual([]);
   });
 

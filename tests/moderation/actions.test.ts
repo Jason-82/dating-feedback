@@ -5,6 +5,8 @@ import { addDays } from "@/server/clock";
 import type { AppContext } from "@/server/context";
 import { authSessions, jobs, moderationActions, moderationFlags, reports, requests, themeItems, users } from "@/server/db/schema";
 import { moderationNoticeEmail } from "@/server/email/templates";
+import { enqueueJob } from "@/server/jobs/queue";
+import { runDueJobs } from "@/server/jobs/runner";
 import {
   applyModerationAction,
   getUserDetail,
@@ -306,6 +308,89 @@ describe("the send_moderation_notice job", () => {
     const failing = { ...t.ctx, email: { send: async () => Promise.reject(new Error("timeout")) } };
 
     await expect(sendModerationNotice(failing, { userId: user.id, action: "warn" })).rejects.toThrow("timeout");
+  });
+
+  describe("run by the job runner on the 1st", () => {
+    const FIRST_OF_DECEMBER = "2026-12-01T15:00:00.000Z";
+
+    /** Warns the account now (the notice is queued for Dec 1, 15:00 UTC); returns the staff member who did. */
+    async function warn(userId: string) {
+      const staff = await makeStaff(t.ctx);
+      expect(await applyModerationAction(t.ctx, staff, userId, { action: "warn", reason: REASON })).toMatchObject({
+        notice: "scheduled",
+        noticeAt: FIRST_OF_DECEMBER,
+      });
+      return staff;
+    }
+
+    async function noticeJob() {
+      const [job] = await t.ctx.db.select().from(jobs).where(eq(jobs.kind, "send_moderation_notice"));
+      return job;
+    }
+
+    it("sends the warning to an account still active, and not before its time", async () => {
+      const user = await makeUser(t.ctx);
+      await warn(user.id);
+
+      t.clock.set("2026-12-01T14:59:59.000Z");
+      expect(await runDueJobs(t.ctx)).toMatchObject({ claimed: 0 });
+      t.clock.set(FIRST_OF_DECEMBER);
+      expect(await runDueJobs(t.ctx)).toMatchObject({ claimed: 1, done: 1, failed: 0 });
+
+      expect(t.email.sent).toEqual([expect.objectContaining({ to: user.email, tag: "moderation", text: moderationNoticeEmail({ to: user.email, action: "warn", appName: t.ctx.config.appName }).text })]);
+    });
+
+    it("still sends it to an account suspended since: the warning still applies", async () => {
+      const user = await makeUser(t.ctx);
+      const staff = await warn(user.id);
+      await applyModerationAction(t.ctx, staff, user.id, { action: "suspend", reason: REASON });
+      t.email.clear();
+
+      t.clock.set(FIRST_OF_DECEMBER);
+      await runDueJobs(t.ctx);
+
+      expect(t.email.sent.map((m) => m.text)).toEqual([moderationNoticeEmail({ to: user.email, action: "warn", appName: t.ctx.config.appName }).text]);
+    });
+
+    it("skips the warning for an account banned since; the job counts as done", async () => {
+      const user = await makeUser(t.ctx);
+      const staff = await warn(user.id);
+      t.clock.set("2026-11-15T12:00:00.000Z");
+      expect(await applyModerationAction(t.ctx, staff, user.id, { action: "ban", reason: REASON })).toMatchObject({ notice: "sent" });
+      const banNotice = moderationNoticeEmail({ to: user.email, action: "ban", appName: t.ctx.config.appName }).text;
+      expect(t.email.sent.map((m) => m.text)).toEqual([banNotice]);
+
+      t.clock.set(FIRST_OF_DECEMBER);
+      expect(await runDueJobs(t.ctx)).toMatchObject({ claimed: 1, done: 1, failed: 0 });
+
+      expect(t.email.sent.map((m) => m.text)).toEqual([banNotice]);
+      expect(await noticeJob()).toMatchObject({ status: "done" });
+      expect(t.logger.entries).toContainEqual(
+        expect.objectContaining({ event: "moderation_notice_skipped", fields: { user_id: user.id, action: "warn", missing: false } }),
+      );
+    });
+
+    it("sends nothing for an account deleted since", async () => {
+      const user = await makeUser(t.ctx);
+      await warn(user.id);
+      // Deleted while the job was already claimed, say: the job outlives the account's row.
+      await t.ctx.db.delete(users).where(eq(users.id, user.id));
+
+      t.clock.set(FIRST_OF_DECEMBER);
+      expect(await runDueJobs(t.ctx)).toMatchObject({ claimed: 1, done: 1, failed: 0 });
+
+      expect(t.email.sent).toEqual([]);
+      expect(await noticeJob()).toMatchObject({ status: "done" });
+    });
+
+    it("fails a malformed notice at once, without retrying or sending", async () => {
+      await enqueueJob(t.ctx, { kind: "send_moderation_notice", payload: { userId: "not-a-uuid", action: "warn" } });
+
+      expect(await runDueJobs(t.ctx)).toMatchObject({ claimed: 1, failed: 1, retried: 0 });
+
+      expect(await noticeJob()).toMatchObject({ status: "failed", lastError: "InvalidJobPayloadError" });
+      expect(t.email.sent).toEqual([]);
+    });
   });
 });
 

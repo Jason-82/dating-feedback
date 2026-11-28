@@ -13,6 +13,7 @@ import { POST as magicLinkRoute } from "@/app/api/auth/staff/magic-link/route";
 import { POST as verifyRoute } from "@/app/api/auth/staff/verify/route";
 import { getStaffForSession, requestMagicLink, SESSION_TIMING, STAFF_SESSION_COOKIE } from "@/server/auth";
 import { moderationActions, moderationFlags, users } from "@/server/db/schema";
+import { runDueJobs } from "@/server/jobs/runner";
 import { createTestContext, type TestContext } from "../../helpers/context";
 import { callRoute, useContextForRoutes, type CallOptions } from "../../helpers/http";
 import { makeUser } from "../../helpers/fixtures";
@@ -211,6 +212,7 @@ describe("cross-site requests to state-changing staff routes", () => {
   it.each(refusedOrigins)("refuses staff sign-in, verify and sign-out with %s", async (_label, origin) => {
     const staffMember = await signedInStaff(t, { email: "mod@example.com" });
     await requestMagicLink(t.ctx, { email: "mod@example.com", purpose: "staff", ip: "203.0.113.9" });
+    await runDueJobs(t.ctx);
     const token = tokenFromEmailText(t.email.sent.at(-1)?.text);
     t.email.clear();
 
@@ -223,6 +225,8 @@ describe("cross-site requests to state-changing staff routes", () => {
       expect(res.json).toMatchObject({ error: { code: "forbidden" } });
       expect(res.headers.getSetCookie()).toEqual([]);
     }
+    // The refused sign-in request queued no job.
+    expect(await runDueJobs(t.ctx)).toMatchObject({ claimed: 0 });
     expect(t.email.sent).toEqual([]);
     // The link wasn't spent and the session wasn't ended.
     expect(await getStaffForSession(t.ctx, staffMember.token)).not.toBeNull();

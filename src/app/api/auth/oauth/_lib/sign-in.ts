@@ -10,6 +10,7 @@ import {
 } from "@/server/auth";
 import type { AppContext } from "@/server/context";
 import { AppError, isAppError } from "@/server/errors";
+import { readBodyText } from "@/server/http";
 import { errorFields } from "@/server/logger";
 
 /**
@@ -79,13 +80,12 @@ export async function finishOAuthSignIn(
   }
 }
 
-/** Reads Apple's form_post body (application/x-www-form-urlencoded), refusing oversized bodies unread. */
+/**
+ * Reads Apple's form_post body (application/x-www-form-urlencoded). An oversized body is refused
+ * unread when its Content-Length says so, and otherwise as soon as the reading passes the cap.
+ */
 export async function readFormFields(request: Request): Promise<URLSearchParams> {
-  const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > MAX_FORM_BYTES) throw new AppError("payload_too_large", "Request is too large.");
-  const raw = await request.text();
-  if (Buffer.byteLength(raw, "utf8") > MAX_FORM_BYTES) throw new AppError("payload_too_large", "Request is too large.");
-  return new URLSearchParams(raw);
+  return new URLSearchParams(await readBodyText(request, MAX_FORM_BYTES));
 }
 
 function loginUrl(ctx: AppContext, code: string): string {

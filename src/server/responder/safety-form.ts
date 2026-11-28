@@ -11,8 +11,9 @@ import type { ResponderDevice } from "./session";
  * The responder's "Report a safety concern" form (spec: Safety handling, Edge cases > Safety report).
  *
  * Safety goes to us, not the requester (core rule 8): the report goes to moderation, and the link's
- * pooled response is kept out of every report (created first if nobody has sent anything yet, so
- * nothing sent later through the link is pooled either). Nothing the requester can see changes:
+ * pooled response is kept out of every report not yet released (created first if nobody has sent
+ * anything yet, so nothing sent later through the link is pooled either). A response already in a
+ * released report stays as it was, since removing it would show the requester that someone reported. Nothing the requester can see changes:
  * the link keeps its status. It works on live, expired and closed links while the token exists,
  * and needs no 18+ step, because a safety concern shouldn't wait on a consent screen.
  */
@@ -29,7 +30,8 @@ export async function fileSafetyReport(ctx: AppContext, token: string, device: R
   const report = parseSafetyReport(body);
   countSafetyReport(ctx, link.tokenHash, device);
 
-  // One transaction: a report is never filed without its exclusion, or the other way round.
+  // One transaction: a report is never filed without its exclusion, or the other way round. A
+  // released response is never excluded (excludeResponse leaves it as released).
   await ctx.db.transaction(async (tx) => {
     const txCtx = { ...ctx, db: tx };
     await keepLinkOutOfReports(txCtx, link);
@@ -46,7 +48,9 @@ export async function fileSafetyReport(ctx: AppContext, token: string, device: R
 
 /**
  * Excludes the link's pooled response, creating it if needed. A response already excluded for
- * another reason (self-harm, minor) keeps that reason; it is out of every report either way.
+ * another reason (self-harm, minor) keeps that reason; it is out of every report either way. A
+ * response already in a released report stays as it was released, and the device's own taps stay
+ * for its chat (excludeResponse).
  */
 async function keepLinkOutOfReports(ctx: Pick<AppContext, "db" | "clock">, link: LinkRecord): Promise<void> {
   const pooled = await ensureResponse(ctx, { id: link.requestId, userId: link.requesterId });

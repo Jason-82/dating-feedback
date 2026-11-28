@@ -50,4 +50,5 @@ npm run lint
 - Apply migrations with `npm run db:migrate`, then run the web app (`npm run build` then `npm start`) and the job worker (`npm run worker`) as separate processes. On hosts without long-running workers, call `POST /api/cron/tick` every minute with `Authorization: Bearer $CRON_SECRET` instead.
 - Add moderators with `npm run staff:add -- someone@example.com`; they sign in at `/staff/login`.
 - Configure the host so access logs don't keep client IP addresses (spec: IP addresses are never stored), and set `NEXT_TELEMETRY_DISABLED=1`.
+- Responder rate limits are per link and network, so the client IP must come from the host: run behind a proxy that overwrites `X-Forwarded-For` (Vercel does), or set `CLIENT_IP_HEADER` to the header your host sets. A client-controlled `X-Forwarded-For` would let a caller mint fresh budgets.
 - `npm audit` reports a moderate advisory in a development-only dependency of `drizzle-kit` (esbuild's dev server); it doesn't ship in the app.

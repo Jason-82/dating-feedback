@@ -34,12 +34,36 @@ export function errorResponse(error: unknown, ctx?: Pick<AppContext, "logger">, 
   return json({ error: { code: "internal", message: "Something went wrong. Please try again." } }, { status: 500 });
 }
 
-/** Reads and validates a JSON body. Bodies over `maxBytes` are rejected without being parsed. */
-export async function readJson<T>(request: Request, schema: z.ZodType<T>, maxBytes = 16_384): Promise<T> {
+/**
+ * The request body as UTF-8 text, refusing one over `maxBytes` (payload_too_large). The stream is
+ * read chunk by chunk and cancelled at the first chunk past the cap, so a chunked body with no
+ * Content-Length (Next.js puts no limit on route handler bodies) can't fill memory before it is
+ * refused; a declared Content-Length over the cap is refused unread.
+ */
+export async function readBodyText(request: Request, maxBytes: number): Promise<string> {
   const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > maxBytes) throw new AppError("payload_too_large", "Request is too large.");
-  const raw = await request.text();
-  if (Buffer.byteLength(raw, "utf8") > maxBytes) throw new AppError("payload_too_large", "Request is too large.");
+  if (declared > maxBytes) throw payloadTooLarge();
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw payloadTooLarge();
+    }
+    chunks.push(value);
+  }
+  // Decoded once at the end, so a character split across two chunks still decodes whole.
+  return new TextDecoder().decode(Buffer.concat(chunks, total));
+}
+
+/** Reads and validates a JSON body. Bodies over `maxBytes` are refused before they are fully read or parsed. */
+export async function readJson<T>(request: Request, schema: z.ZodType<T>, maxBytes = 16_384): Promise<T> {
+  const raw = await readBodyText(request, maxBytes);
   let parsed: unknown;
   try {
     parsed = raw.length === 0 ? {} : JSON.parse(raw);
@@ -53,6 +77,10 @@ export async function readJson<T>(request: Request, schema: z.ZodType<T>, maxByt
     throw new AppError("bad_request", `Invalid request: ${fields}.`);
   }
   return result.data;
+}
+
+function payloadTooLarge(): AppError {
+  return new AppError("payload_too_large", "Request is too large.");
 }
 
 /**
