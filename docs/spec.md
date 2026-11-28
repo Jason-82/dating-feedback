@@ -30,6 +30,18 @@ A privacy and buildability review of the new flow found that, with links now goi
 - **Re-contact guidance:** send-once wording on the explainer, the link screen and the reminder; "This wasn't me" counts toward review alongside Stop.
 - **"It ended" splits** into "They ended it" (a link is offered) and "I ended it" (no link).
 
+### Settled in the code review (Nov 28, 2026)
+
+An adversarially verified review of the built app found a few more ways a requester could learn what happened on a link. The rules below close them; each is marked where it lives in this spec.
+
+- **Rate limits count per link and network, never per link alone.** One shared counter per link let whoever holds the link (usually the requester) probe it until refused and see when other devices had used it, or filed a safety report. Now each network (an IP address; for IPv6 its /64) has its own budget on each link, held only in memory as a keyed hash. Two devices on one network still share a budget, which is accepted, as for the self-answering check. (Limits)
+- **A response's answers stay while its own device can still use them.** A second device's quick taps, and the taps of a response that a safety report keeps out of the pool, stay until that device's chat ends or the link closes. The interviewer then knows the same things whatever other devices did. (Retention, Safety report)
+- **A released response is frozen.** A safety report that arrives after a response was released stays with moderation only; the all-time view keeps the response, because removing it would show the requester that someone reported. (Safety report, Pooling and release)
+- **The no-reply reminder catches up at most 2 days late**, and is skipped after that, so a failed send can't turn into an "It's been a week" email weeks later. (Notifications)
+- **The self-answering window runs from the latest answer:** 24 hours after the most recent answer from that browser or network, not the first. (Privacy)
+- **Staff sign-in links are sent in the background**, so the answer takes the same time whether or not the address belongs to staff. (Endpoints)
+- **The next report date is shown in the requester's time zone.** 15:00 UTC on the 1st is already the 2nd in Tokyo. (Requester: results)
+
 ### Why
 
 - **The status cost mostly disappears.** Once the no has happened, there's nothing left to play cool for. One gracious "no hard feelings, would you mind giving anonymous feedback?" reads as taking it well. In workplace studies, people who ask for advice are rated as more competent, not less, especially on hard problems and when asked personally ([Brooks, Gino & Schweitzer 2015](https://ideas.repec.org/a/inm/ormnsc/v61y2015i6p1421-1435.html)). That measured competence, not attraction, but after a no the requester is no longer being judged on attraction.
@@ -232,6 +244,7 @@ POST /api/r/{token}/quick takes worked (0 to 3 codes with a positive line), didn
 - **Next report:** "Your next report comes on \[the 1st\] if enough people have answered by then." There is no running count of responses: with only a few links out, any number that moves shows who answered. On a 1st with no report, nothing changes: responses carry over to the next month.
 - **Reports:** released on the 1st of each month when the thresholds are met (see Themes, pooling and reports). Under the title: "These come from dates that didn't go further, so they lean toward what didn't work. Across all your logged dates, your yes rate is \[X\]% (last 90 days)." Under Fit: "Fit is about the match, not something to fix." Each report asks for a 1-to-5 rating and "Did this tell you something new?"
 - **All-time view:** the same rules over every response released so far; it changes only when a monthly report is released.
+- **Dates shown in the requester's time zone:** the next report date is the local date of the 15:00 UTC release instant (the 2nd in Tokyo, the 1st in Chicago).
 - **Stats:** the second-date yes rate for dates whose date of the date is in the last 90 days, overall and by how they met: (yes + ended) ÷ (yes + ended + no + no reply), shown with its counts, for example "3 of 8". A yes that later ended still counts as a yes. Waiting under 7 days, "I didn't ask" and dates with no outcome are left out. Each date's current outcome is used.
 
 ### Edge cases
@@ -244,7 +257,7 @@ POST /api/r/{token}/quick takes worked (0 to 3 codes with a positive line), didn
 - **Stop:** "Don't contact me about this" closes the link and shows "Stopped". Everything already sent stays in the pool; an interview in progress ends as if End was tapped and goes to extraction.
 - **Review rule:** 3 or more Stops and "This wasn't me" marks in 30 days, if they are also at least a third of the links sent in that time, or one safety report, puts the requester in the moderation queue. They still count after the requester deletes the date. (A default for Jason to confirm once the beta shows normal stop rates.)
 - Both buttons work from any device while the link is live, before or after the 18+ step.
-- **Safety report:** it never changes what the requester sees for that date: the link keeps reading Link sent until it expires. It keeps the link's response out of every report. Moderation messages never name a date or link or say when a report came in. Warnings go out on the next 1st, not right after a report; a suspension takes effect at once and says only that it follows a review of reports about the account.
+- **Safety report:** it never changes what the requester sees for that date: the link keeps reading Link sent until it expires. It keeps the link's response out of every report not yet released. A response already in a released report stays there and in the all-time view, since removing it would show that someone reported. A report never changes what any responder device sees either: a device's quick taps stay for its own chat whatever another device reported. Moderation messages never name a date or link or say when a report came in. Warnings go out on the next 1st, not right after a report; a suspension takes effect at once and says only that it follows a review of reports about the account.
 - **Under 18:** every link goes to someone the requester went out with, so a responder under 18 means an adult may have dated a minor. The session ends and its answers are deleted. The responder sees: "This is for adults only, so we've deleted your answers. If something about this date worried you, you can tell our safety team, or call Childhelp at 1-800-422-4453." (Jason to confirm the resource.) The requester goes to the moderation queue with only "under-18 signal" recorded. The link and the requester's view don't change.
 - **Outcome changed after a link was made:** the link and any responses stay as they are. The link keeps the context it was made with (an ending or a single date).
 - **Requester deletes a date:** its label and outcome are deleted and its link is closed (a responder on it sees the closed page). A response already received stays in the pool, no longer tied to any date, so deleting a date never changes the next report, a released report or the all-time view. Released reports are never recomputed. Link creations and stops are kept in a small per-requester event log (kind and time only), so deleting dates never frees a link slot or removes a stop. Safety reports stay with moderation.
@@ -475,7 +488,7 @@ Each code has a fixed display line. Most codes can be positive or negative; a bl
 - A line shows a stage only if at least 2 of the responders behind it gave that same stage (unspecified never counts; a tie shows no stage). Its kind, and so its section, is the one at least 2 of them gave, or else the code's group default (the quick-option rule).
 - Codes raised by only one responder are never shown individually. The report gives only their total, split into fixable and fit, for example "3 one-off comments: 2 fixable, 1 fit". One-off no-spark and own-situation comments count in the total but aren't named, since each is a single code.
 - The "where interest changed" line shows only stages chosen by at least 2 responders, and never counts unspecified.
-- An all-time view applies the same rules to every response released so far. It updates only when a monthly report is released, so a change can't be traced to fewer than 3 responses. Released reports and the all-time view are never recomputed when a date is deleted.
+- An all-time view applies the same rules to every response released so far, each as it stood at its release. It updates only when a monthly report is released, so a change can't be traced to fewer than 3 responses. Released reports and the all-time view are never recomputed when a date is deleted, and a safety report that arrives after a release never removes a released response.
 
 The two-responder rule does double duty. It hides who said what, and it filters out one-off reactions to a single pairing, which the research shows are mostly noise.
 
@@ -539,7 +552,8 @@ Phase 2 adds events, attendees and match\_cards tables (event mode's yes/no matc
 | Interview transcripts | 14 days after the interview |
 | Safety-case content (form details, the transcript copy) | Until the case closes, at most 90 days |
 | Paraphrases | 90 days, for quality checks only |
-| A second device's answers (shadow responses) | Deleted when they end, and in any case when the link closes |
+| A second device's answers (shadow responses) | Kept, never pooled, while that device can still use them (the link is live and its chat hasn't ended), so its screens and chat match a first device's; deleted once its chat ends, and in any case once the link closes (the daily run) |
+| Answers of a response kept out of the pool (safety, self-harm) | The same: kept for that device's own chat while the link is live, then deleted. A response already released is never changed |
 | Date log | Account deletion; the requester can delete any date sooner |
 | Links, responses, theme codes, reports | Account deletion. Deleting a date keeps its link record and any response pooled, with no date attached |
 | Safety reports, moderation records, staff access log | Kept after a date is deleted; open safety reports outlive an account deletion until they close |
@@ -639,7 +653,7 @@ The MVP needs 20 screens and 43 endpoints. Responders are never contacted by the
 | POST | /api/r/{token}/interview/end | Responder | End the interview |
 | POST | /api/r/{token}/close | Responder | Wrong person, or stop |
 | POST | /api/r/{token}/safety | Responder | File a safety report |
-| POST | /api/auth/staff/magic-link | Staff | Email a staff sign-in link |
+| POST | /api/auth/staff/magic-link | Staff | Email a staff sign-in link (sent by a background job, so the answer and its timing are the same whether or not the address is staff) |
 | POST | /api/auth/staff/verify | Staff | Exchange it for a staff session |
 | POST | /api/auth/staff/logout | Staff | End the staff session |
 | GET | /api/admin/safety | Staff | Safety queue and moderation flags |
@@ -666,7 +680,7 @@ The export holds the requester's own data: account details, the date log (label,
 
 ### Notifications (email, requester only)
 
-- **No-reply reminder:** once per date, from the daily job, when the outcome is still waiting, the day they asked was 7 or more days ago in the requester's time zone, the date has no link, the account is active, no reminder was sent before, and the date wasn't logged (or its day asked changed) after the offer had already opened, since then the requester already saw it. A missed run catches up the next day. Text: "It's been a week since you asked about a second date (your date on \[date of the date\]). If you'd like, you can send one closing message with a feedback link from the app. Send it once; no reply is an answer too."
+- **No-reply reminder:** once per date, from the daily job, when the outcome is still waiting, the day they asked was 7 or more days ago in the requester's time zone, the date has no link, the account is active, no reminder was sent before, and the date wasn't logged (or its day asked changed) after the offer had already opened, since then the requester already saw it. A missed or failed run catches up on the next daily run, at most 2 days after the reminder came due; after that it is skipped, so it never arrives weeks late. Text: "It's been a week since you asked about a second date (your date on \[date of the date\]). If you'd like, you can send one closing message with a feedback link from the app. Send it once; no reply is an answer too."
 - **Report ready:** on release day. It links to the app and never includes report content.
 - **Account and billing** messages, and moderation notices (which never name a date or link).
 - **Never sent:** link opened, quick answers sent, interview started or finished.
@@ -674,7 +688,7 @@ The export holds the requester's own data: account details, the date log (label,
 ### Limits
 
 - 12 feedback links per requester per 30 days.
-- Responder endpoints: 30 calls a minute per link; safety reports: 5 per link per 24 hours.
+- Responder endpoints: 30 calls a minute per link and network; safety reports: 5 per link and network per 24 hours. A network is the client's IP address (for IPv6, its /64), kept only in memory as a keyed hash. Budgets are never shared across networks, so one device's use can't show up in, or use up, another's; devices on one network share a budget (accepted, like the self-answering check).
 - Interview: 12 responder turns or 10 minutes, whichever comes first; each answer at most 1,000 characters.
 - Sign-in links: 5 per email per hour, 20 per network per day (in memory).
 
@@ -817,6 +831,7 @@ The spec picks a default for each of these so building can start; Jason confirms
 | Pilot host | None yet | A Chicago speed-dating host or matchmaker |
 | Gate targets | The proposals in Metrics (response rate is new in revision 2) | Jason's own numbers |
 | No-reply wait | 7 days from the ask, then one reminder email | 5 or 10 days; no email |
+| Reminder catch-up | A missed or failed reminder goes out on a later daily run up to 2 days late, then is skipped | No limit; or skip it once its day is missed |
 | Links after an ending | Allowed when they ended it, with the draft `after_ended` template; no link when the requester ended it | Only after a no or no reply |
 | Template length promise | Jason's wording ("takes 3 minutes"), though the quick option takes about 30 seconds | "takes 30 seconds" variants, run as extra template IDs to compare response rates |
 | Pace pattern | 2 responders tapping "Moved too fast physically" within 90 days send the requester to review | No automatic review; staff see it only through safety reports |
@@ -826,6 +841,7 @@ The spec picks a default for each of these so building can start; Jason confirms
 | "I didn't ask" outcome | Allowed: no link, and the date is left out of the yes rate | Drop it: log only dates where the requester asked |
 | Report counter | Removed: the dashboard shows only the next release date | A weekly "2 of 3" counter, accepting that with one link out it shows whether that person answered |
 | Everyone-answered rule | A report waits while every link that could feed it was answered | Release anyway, accepting that the requester then knows everyone answered |
+| Responder rate limits | Per link and network: one device's use never shows on another's, but devices on one network share a budget | Per device cookie: never shared, but clearing cookies resets it |
 | Self-answering residual risk | Owner preview and same-browser/network grouping; Jason accepts what's left | Require more responders per theme (3), at the cost of fewer lines in each report |
 | Suspension timing | At once, accepting that with few links out the timing can point at the reporter | Hold to the next 1st unless the report describes threats, harm or stalking |
 | Copying a link again | Only from the browser that made it (kept in that browser; the server stores only a hash) | Keep an encrypted copy on the server while the link is live |
