@@ -12,7 +12,9 @@ import {
   STAFF_SESSION_COOKIE,
 } from "@/server/auth";
 import { hashToken } from "@/server/crypto/tokens";
-import { authSessions } from "@/server/db/schema";
+import { authSessions, jobs } from "@/server/db/schema";
+import type { EmailMessage } from "@/server/email/types";
+import { runDueJobs } from "@/server/jobs/runner";
 import { createTestContext, type TestContext } from "../../helpers/context";
 import { makeStaff, makeUser } from "../../helpers/fixtures";
 import { callRoute, cookiesFrom, useContextForRoutes } from "../../helpers/http";
@@ -41,10 +43,11 @@ const verify = (body: unknown, extra: { cookies?: Record<string, string>; origin
 
 const signOutCall = (cookies?: Record<string, string>) => callRoute(logoutRoute, { method: "POST", path: "/api/auth/staff/logout", cookies });
 
-/** Asks for a link for a staff address and returns the token from the email. */
+/** Asks for a link for a staff address, runs the job that sends it, and returns the token from the email. */
 async function linkTokenFor(email: string): Promise<string> {
   const res = await askForLink(email);
   expect(res.status).toBe(200);
+  await runDueJobs(t.ctx);
   return tokenFromEmailText(t.email.sent.at(-1)?.text);
 }
 
@@ -58,9 +61,36 @@ describe("POST /api/auth/staff/magic-link", () => {
     expect(res.json).toEqual({ ok: true });
     expect(res.headers.get("cache-control")).toBe("no-store");
     expect(res.headers.getSetCookie()).toEqual([]);
+    // The link goes out from a background job, not from the request.
+    expect(t.email.sent).toEqual([]);
+    await runDueJobs(t.ctx);
     expect(t.email.sent).toHaveLength(1);
     expect(t.email.sent[0]).toMatchObject({ to: "mod@example.com", tag: "staff_magic_link" });
     expect(t.email.sent[0]!.text).toContain("http://localhost:3000/staff/verify#t=");
+  });
+
+  it("answers staff and non-staff addresses without calling the email provider", async () => {
+    await makeStaff(t.ctx, { email: "mod@example.com" });
+    const calls: EmailMessage[] = [];
+    const recording = {
+      ...t.ctx,
+      email: {
+        send: async (message: EmailMessage) => {
+          calls.push(message);
+          return t.email.send(message);
+        },
+      },
+    };
+    useContextForRoutes(recording);
+
+    const staffAnswer = await askForLink("mod@example.com");
+    const otherAnswer = await askForLink("guess@example.com");
+
+    expect(calls).toEqual([]);
+    expect(otherAnswer.text).toBe(staffAnswer.text);
+    expect(staffAnswer.json).toEqual({ ok: true });
+    await runDueJobs(recording);
+    expect(calls.map((m) => m.to)).toEqual(["mod@example.com"]);
   });
 
   it("answers exactly the same for unknown addresses, requester accounts and disabled staff, and emails none of them", async () => {
@@ -70,7 +100,7 @@ describe("POST /api/auth/staff/magic-link", () => {
     await disableStaff(t, disabled.id);
 
     const staffAnswer = await askForLink("mod@example.com");
-    t.email.clear();
+    await t.ctx.db.delete(jobs);
     const others = [await askForLink("nobody@example.com"), await askForLink("requester@example.com"), await askForLink("former@example.com")];
 
     for (const res of others) {
@@ -79,6 +109,8 @@ describe("POST /api/auth/staff/magic-link", () => {
       expect(res.headers.get("content-type")).toBe(staffAnswer.headers.get("content-type"));
       expect(res.headers.getSetCookie()).toEqual([]);
     }
+    expect(await t.ctx.db.select().from(jobs)).toEqual([]);
+    await runDueJobs(t.ctx);
     expect(t.email.sent).toEqual([]);
   });
 
