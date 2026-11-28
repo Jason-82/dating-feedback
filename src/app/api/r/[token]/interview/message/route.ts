@@ -3,7 +3,11 @@ import { json, readJson, route } from "@/server/http";
 import { submitAnswer } from "@/server/interview/service";
 import { prepareInterviewTurn, readResponderDevice } from "@/server/responder";
 
-/** Seconds the host lets one call run. A turn waits on the model: two attempts at most, each under LLM_INTERVIEW_TIMEOUT_MS. */
+/**
+ * Seconds the host lets one call run. A turn waits on the model for two attempts at most, each cut off
+ * at LLM_INTERVIEW_TIMEOUT_MS (25 s at most, config.ts; the SDK adds no retries of its own for a
+ * turn), so even two timeouts leave time to answer with the script's question.
+ */
 export const maxDuration = 60;
 
 /**

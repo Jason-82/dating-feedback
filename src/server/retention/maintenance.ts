@@ -2,6 +2,7 @@ import { and, eq, inArray, isNotNull, isNull, lte, ne, or, sql, type SQL } from 
 import { RETENTION } from "@/lib/domain";
 import type { AppContext } from "../context";
 import { addDays } from "../clock";
+import { isStaging } from "../config";
 import { queueNoReplyReminders } from "../dates/reminders";
 import { authMagicLinks, authSessions, interviews, jobs, requests, responses, safetyReports, themeItems } from "../db/schema";
 import { callHourOf, purgeCallCountersBefore } from "../llm/ceiling";
@@ -19,6 +20,10 @@ import { purgeExpiredGroupingSignals } from "../responder/grouping";
  * - Steps are independent: one failing (say, the reminder query) never holds back the deletions
  *   after it. The job still fails afterwards, so the runner retries it with backoff.
  * - Logs carry counts and step names only, never content.
+ * - In the test environment, whose clock can jump ahead, transcripts and paraphrases keep to real
+ *   time: a jump moves their purge times forward with it (staging/time-travel.ts). An age on that
+ *   clock says nothing about real time, so there the backstops below catch only what a purge time
+ *   can't: rows that never got one.
  */
 
 /** Retention periods for operational rows, which the spec leaves to the implementation. */
@@ -154,19 +159,16 @@ export async function purgeDueTranscripts(ctx: Ctx): Promise<number> {
 /**
  * Step 3: transcripts whose purge time has come. As a safety net for a row whose purge time was never
  * set, also any interview that ended more than 14 days ago, or never ended and started more than 14
- * days ago. Safety cases keep their own encrypted copy in safety_reports, so nothing here waits for
- * moderation.
+ * days ago. In the test environment (see the top) the net takes only an ended interview with no purge
+ * time; an open one gets its purge time when the sweep ends it. Safety cases keep their own encrypted
+ * copy in safety_reports, so nothing here waits for moderation.
  */
-export async function purgeTranscripts(ctx: Pick<AppContext, "db">, now: Date): Promise<number> {
-  const interviewedBefore = addDays(now, -RETENTION.transcriptDays);
-  return clearTranscripts(
-    ctx,
-    now,
-    anyOf(
-      lte(interviews.transcriptPurgeAfter, now),
-      lte(sql`coalesce(${interviews.endedAt}, ${interviews.startedAt})`, interviewedBefore),
-    ),
-  );
+export async function purgeTranscripts(ctx: Pick<AppContext, "db" | "config">, now: Date): Promise<number> {
+  const interviewedLongAgo = lte(sql`coalesce(${interviews.endedAt}, ${interviews.startedAt})`, addDays(now, -RETENTION.transcriptDays));
+  const safetyNet = isStaging(ctx.config)
+    ? allOf(isNull(interviews.transcriptPurgeAfter), isNotNull(interviews.endedAt), interviewedLongAgo)
+    : interviewedLongAgo;
+  return clearTranscripts(ctx, now, anyOf(lte(interviews.transcriptPurgeAfter, now), safetyNet));
 }
 
 /** Removes the transcript of every interview matching `due` that still has one, recording when. */
@@ -280,18 +282,16 @@ function ownInterviewEnded(): SQL {
 
 /**
  * Step 6: paraphrases whose purge time has come, and as a safety net any older than 90 days whatever
- * their purge time says. The theme item itself (a code) stays for reports.
+ * their purge time says (in the test environment, see the top, only those with no purge time). The
+ * theme item itself (a code) stays for reports.
  */
-export async function purgeParaphrases(ctx: Pick<AppContext, "db">, now: Date): Promise<number> {
+export async function purgeParaphrases(ctx: Pick<AppContext, "db" | "config">, now: Date): Promise<number> {
+  const madeLongAgo = lte(themeItems.createdAt, addDays(now, -RETENTION.paraphraseDays));
+  const safetyNet = isStaging(ctx.config) ? allOf(isNull(themeItems.paraphrasePurgeAfter), madeLongAgo) : madeLongAgo;
   const purged = await ctx.db
     .update(themeItems)
     .set({ paraphraseEnc: null })
-    .where(
-      allOf(
-        isNotNull(themeItems.paraphraseEnc),
-        anyOf(lte(themeItems.paraphrasePurgeAfter, now), lte(themeItems.createdAt, addDays(now, -RETENTION.paraphraseDays))),
-      ),
-    )
+    .where(allOf(isNotNull(themeItems.paraphraseEnc), anyOf(lte(themeItems.paraphrasePurgeAfter, now), safetyNet)))
     .returning({ id: themeItems.id });
   return purged.length;
 }

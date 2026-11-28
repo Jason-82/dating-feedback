@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Button, Notice } from "@/components/ui";
 import { ACCOUNT_CLOSED_MESSAGE, MAGIC_LINK_TTL_MINUTES, oauthAvailability } from "@/server/auth";
+import { isStaging } from "@/server/config";
 import { getAppContext } from "@/server/context";
 import { redirectIfSignedIn } from "../_lib/session";
 import { EmailSignInForm } from "./_components/EmailSignInForm";
@@ -43,7 +44,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       ) : null}
 
       <div className="mt-6">
-        <EmailSignInForm minutesValid={MAGIC_LINK_TTL_MINUTES} />
+        <EmailSignInForm minutesValid={MAGIC_LINK_TTL_MINUTES} testPasscode={isStaging(ctx.config)} />
       </div>
 
       {providers.google || providers.apple ? (

@@ -4,7 +4,6 @@ import type { CreateDateBody, CreateLinkBody, CreateLinkResponse, DateSummary, U
 import {
   DATE_OUTCOMES,
   LINK_TTL_DAYS,
-  LINKS_PER_30_DAYS,
   MET_VIA,
   NO_REPLY_WAIT_DAYS,
   type DateOutcome,
@@ -45,7 +44,10 @@ import { dayIn, isCalendarDay, type CalendarDay } from "./today";
 export const LABEL_MAX_CHARS = 60;
 /** The date of the date can be at most this many days before the requester's today ("12 months back"). */
 export const DATE_MAX_AGE_DAYS = 365;
-/** The rolling window of the link cap: LINKS_PER_30_DAYS links per this many days. */
+/**
+ * The rolling window of the link cap: config.linksPer30Days links (LINKS_PER_30_DAYS, or the test
+ * environment's higher cap) per this many days.
+ */
 export const LINK_WINDOW_DAYS = 30;
 
 const ENDED_ONLY_AFTER_YES = "A date can be marked as ended only after a yes.";
@@ -167,8 +169,8 @@ export async function deleteDate(ctx: AppContext, user: DateOwner, dateId: strin
  * Makes the date's one feedback link (spec: Requester: send the feedback link). The preconditions are
  * checked in a fixed order, each with its own error, so the date detail can say which one failed:
  * the account is active, onboarding is done, the date is theirs, it has no link yet (whatever that
- * link's status), the offer is open, the template fits, and the requester made fewer than 12 links in
- * the last 30 days (links of deleted dates included).
+ * link's status), the offer is open, the template fits, and the requester made fewer than the cap
+ * (12, config.linksPer30Days) links in the last 30 days (links of deleted dates included).
  *
  * The requester's row is locked first, so two links made at once can't both slip under the cap; the
  * date's row is locked next, so a second link for the same date waits and then sees the first. The
@@ -190,7 +192,7 @@ export async function createFeedbackLink(
     const offer = computeLinkOffer(outcomeStateOf(date), today, false);
     if (!offer.available) throw offerNotOpen(offer);
     const templateId = checkTemplate(body.templateId, offer);
-    await checkLinkCap(tx, owner, now);
+    await checkLinkCap(tx, owner, now, ctx.config.linksPer30Days);
 
     const token = randomToken(LINK_TOKEN_BYTES);
     const requestId = await insertLink(tx, { date, templateId, tokenHash: hashToken(token), now, expiresAt });
@@ -381,17 +383,17 @@ function offerNotOpen(offer: LinkOffer): AppError {
  * The cap counts link_created events, which outlive date deletion. When it is reached, the error says
  * when the next slot frees up: when enough of the oldest links in the window have aged out of it.
  */
-async function checkLinkCap(db: Db, owner: DateOwner, now: Date): Promise<void> {
+async function checkLinkCap(db: Db, owner: DateOwner, now: Date, cap: number): Promise<void> {
   const made = await db
     .select({ createdAt: requesterEvents.createdAt })
     .from(requesterEvents)
     .where(linksMadeSince(owner.id, linkWindowStart(now)))
     .orderBy(asc(requesterEvents.createdAt));
-  if (made.length < LINKS_PER_30_DAYS) return;
-  const freesAt = addDays(made[made.length - LINKS_PER_30_DAYS]!.createdAt, LINK_WINDOW_DAYS);
+  if (made.length < cap) return;
+  const freesAt = addDays(made[made.length - cap]!.createdAt, LINK_WINDOW_DAYS);
   throw new AppError(
     "limit_reached",
-    `You've made ${LINKS_PER_30_DAYS} feedback links in the last ${LINK_WINDOW_DAYS} days. You can make another once one of them is more than ${LINK_WINDOW_DAYS} days old.`,
+    `You've made ${cap} feedback links in the last ${LINK_WINDOW_DAYS} days. You can make another once one of them is more than ${LINK_WINDOW_DAYS} days old.`,
     {
       retryAfterSeconds: Math.max(1, Math.ceil((freesAt.getTime() - now.getTime()) / 1000)),
       availableOn: dayIn(freesAt, owner.timeZone),

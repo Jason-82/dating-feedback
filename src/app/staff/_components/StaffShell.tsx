@@ -1,15 +1,19 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { cx, PageShell } from "@/components/ui";
+import { isStagingEnv } from "@/server/config";
 import { SignOutButton } from "./SignOutButton";
 
-export type StaffSection = "queue" | "taxonomy" | "metrics";
+export type StaffSection = "queue" | "taxonomy" | "metrics" | "test";
 
 const SECTIONS: { section: StaffSection; href: string; label: string }[] = [
   { section: "queue", href: "/staff", label: "Queue" },
   { section: "taxonomy", href: "/staff/taxonomy", label: "Taxonomy" },
   { section: "metrics", href: "/staff/metrics", label: "Metrics" },
 ];
+
+/** Only in the test environment, whose panel doesn't exist anywhere else. */
+const TEST_PANEL = { section: "test", href: "/staff/test", label: "Test panel" } as const;
 
 /**
  * The signed-in console frame: the staff nav above one readable column. Links never prefetch:
@@ -28,6 +32,7 @@ export function StaffShell({
   back?: { href: string; label: string };
   children: ReactNode;
 }) {
+  const sections = isStagingEnv() ? [...SECTIONS, TEST_PANEL] : SECTIONS;
   return (
     <>
       <a
@@ -41,7 +46,7 @@ export function StaffShell({
           <p className="mr-auto py-2 text-sm font-semibold">Moderation console</p>
           <nav aria-label="Staff console">
             <ul className="flex flex-wrap items-center gap-1">
-              {SECTIONS.map((item) => (
+              {sections.map((item) => (
                 <li key={item.section}>
                   <Link
                     href={item.href}

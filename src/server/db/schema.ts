@@ -623,6 +623,34 @@ export const llmCallCounters = pgTable("llm_call_counters", {
 });
 
 // ---------------------------------------------------------------------------
+// The test environment (APP_ENV=staging) only. Nothing else writes these, and their code refuses to
+// run anywhere else (src/server/staging/); the tables exist everywhere because migrations are shared.
+// ---------------------------------------------------------------------------
+
+/**
+ * Emails the test environment keeps instead of sending (email/outbox.ts), for the test panel. They
+ * go to requesters and staff only, as everywhere, so they hold no date label or report content
+ * (CLAUDE.md invariant 8); sign-in links in them expire as usual. Emptied by a reset.
+ */
+export const testOutbox = pgTable(
+  "test_outbox",
+  {
+    id: uuid("id").primaryKey(),
+    toAddress: text("to_address").notNull(),
+    subject: text("subject").notNull(),
+    text: text("text").notNull(),
+    createdAt: ts("created_at").notNull(),
+  },
+  (t) => [index("test_outbox_created_idx").on(t.createdAt)],
+);
+
+/** The test environment's settings, one JSON value per key: the clock's offset from real time ("clock"). */
+export const testSettings = pgTable("test_settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").notNull(),
+});
+
+// ---------------------------------------------------------------------------
 // Background jobs (Postgres is the only data store, so the queue lives here too)
 // ---------------------------------------------------------------------------
 

@@ -1,17 +1,25 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { LINKS_PER_30_DAYS, TEST_ENVIRONMENT_LINKS_PER_30_DAYS } from "@/lib/domain";
 import { parseFieldKeyRing, type FieldKey } from "./crypto/fields";
 
 /**
  * Runtime configuration, read once from environment variables. See .env.example for every variable.
  * In development everything has a working default (embedded PGlite database, a scripted fake LLM,
- * emails printed to the console), so `npm run dev` works with no setup. Production refuses to start
- * without real secrets. The names the Supabase–Vercel integration sets (POSTGRES_URL,
- * POSTGRES_URL_NON_POOLING) are read when the app's own (DATABASE_URL, DATABASE_MIGRATION_URL) aren't set.
+ * emails printed to the console), so `npm run dev` works with no setup. The names the
+ * Supabase–Vercel integration sets (POSTGRES_URL, POSTGRES_URL_NON_POOLING) are read when the app's
+ * own (DATABASE_URL, DATABASE_MIGRATION_URL) aren't set.
+ *
+ * Two environments are deployed for people to use (isDeployed): production, and the test environment
+ * (APP_ENV=staging) where the founder plays every part before anyone is invited. Both refuse to start
+ * without real secrets, and every security setting treats them alike. The test environment differs
+ * only in what config.staging turns on, which production refuses: emails kept in an outbox, a passcode
+ * that signs in without email, a clock that can be moved forward, and a higher link cap.
  */
-export type AppEnv = "development" | "test" | "production";
+export type AppEnv = "development" | "test" | "staging" | "production";
 export type LlmProvider = "anthropic" | "fake";
-export type EmailProvider = "console" | "resend" | "memory";
+/** outbox: the test environment's stand-in for sending (email/outbox.ts); no other environment may use it. */
+export type EmailProvider = "console" | "resend" | "memory" | "outbox";
 export type Effort = "low" | "medium" | "high";
 
 export interface AppConfig {
@@ -31,7 +39,7 @@ export interface AppConfig {
   /** Data directory for embedded PGlite (ignored when databaseUrl is set). "memory://" keeps it in memory. */
   pgliteDataDir: string;
   fieldKeys: FieldKey[];
-  /** Bearer secret for POST /api/cron/tick. Null disables the endpoint. */
+  /** Bearer secret for /api/cron/tick, required where the app is deployed. Null (development) disables the endpoint. */
   cronSecret: string | null;
   llm: {
     provider: LlmProvider;
@@ -39,7 +47,7 @@ export interface AppConfig {
     extractionModel: string;
     interviewEffort: Effort;
     extractionEffort: Effort;
-    /** Per-call timeout for interview turns, ms. */
+    /** Per-attempt timeout for interview turns, ms (at most MAX_INTERVIEW_TIMEOUT_MS). */
     interviewTimeoutMs: number;
     /** Model calls allowed app-wide per clock hour (llm/ceiling.ts); over it, calls fail as over_budget. */
     maxCallsPerHour: number;
@@ -48,8 +56,8 @@ export interface AppConfig {
   grouping: {
     /**
      * Whether answers from one network (the IP address; for IPv6 its /64) count as one responder, as
-     * well as answers from one browser. Always on in production; a test environment where one person
-     * answers as many pretend people from one network turns it off.
+     * well as answers from one browser. Always on in production; off by default in the test
+     * environment, where one person answers as many pretend people from one network.
      */
     useNetworkSignal: boolean;
   };
@@ -69,6 +77,17 @@ export interface AppConfig {
   runJobsInProcess: boolean;
   /** Header the host sets with the client IP (see clientIp in http.ts); null uses the right-most X-Forwarded-For hop. */
   clientIpHeader: string | null;
+  /** Feedback links a requester may make per rolling 30 days (LINKS_PER_30_DAYS; higher in the test environment). */
+  linksPer30Days: number;
+  /** The test environment's own settings (APP_ENV=staging), null everywhere else. */
+  staging: StagingConfig | null;
+}
+
+export interface StagingConfig {
+  /** STAGING_PASSCODE: signs in without email, and confirms a reset of the test data (staging/passcode.ts). */
+  passcode: string;
+  /** STAFF_EMAILS, lower-cased: made active admins on each deploy when missing (scripts/migrate.ts). */
+  staffEmails: string[];
 }
 
 const optional = z
@@ -111,6 +130,8 @@ const EnvSchema = z.object({
   APPLE_PRIVATE_KEY: optional,
   RUN_JOBS_IN_PROCESS: optional,
   CLIENT_IP_HEADER: optional,
+  STAGING_PASSCODE: optional,
+  STAFF_EMAILS: optional,
   /** Set by Vercel on its build machines and functions. */
   VERCEL: optional,
 });
@@ -119,8 +140,53 @@ type Env = z.infer<typeof EnvSchema>;
 export const DEFAULT_MODEL = "claude-opus-5-5";
 /** Default ceiling on model calls app-wide per clock hour (LLM_MAX_CALLS_PER_HOUR). */
 export const DEFAULT_MAX_LLM_CALLS_PER_HOUR = 2000;
+/**
+ * Upper bound for LLM_INTERVIEW_TIMEOUT_MS: a turn makes at most two model attempts, and both must
+ * fit, with time left for the database, in the interview route's 60-second limit (its maxDuration).
+ */
+export const MAX_INTERVIEW_TIMEOUT_MS = 25_000;
+/** STAGING_PASSCODE is at least this many characters. */
+export const MIN_STAGING_PASSCODE_LENGTH = 8;
 
-/** A fixed, publicly known key for local development only. Never valid in production. */
+const APP_ENVS = ["development", "test", "staging", "production"] as const satisfies readonly AppEnv[];
+
+/**
+ * Production and the test environment: deployed for people to use, so both get production's security
+ * (real secrets, https, secure cookies, no development stand-ins). Branch on this, not on
+ * `env === "production"`, for anything about security.
+ */
+export function isDeployed(config: Pick<AppConfig, "env">): boolean {
+  return config.env === "production" || config.env === "staging";
+}
+
+/** The test environment (APP_ENV=staging), where config.staging is set. */
+export function isStaging(config: Pick<AppConfig, "env">): boolean {
+  return config.env === "staging";
+}
+
+/**
+ * Whether these variables describe the test environment, read without validating anything else, so
+ * it never throws: the banner that marks every page there must show even when the rest of the
+ * configuration is broken and the app can't start.
+ */
+export function isStagingEnv(source: Record<string, string | undefined> = process.env): boolean {
+  try {
+    return appEnvOf(EnvSchema.parse(source)) === "staging";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * For scripts/migrate.ts: the test environment's STAFF_EMAILS, read without the app's other secrets
+ * (a build machine has them, but the script needs nothing else). Null outside the test environment.
+ */
+export function loadStagingStaffEmails(source: Record<string, string | undefined> = process.env): string[] | null {
+  const e = EnvSchema.parse(source);
+  return appEnvOf(e) === "staging" ? staffEmailsFrom(e.STAFF_EMAILS) : null;
+}
+
+/** A fixed, publicly known key for local development and tests only. Never valid where the app is deployed. */
 function devFieldKeys(): FieldKey[] {
   return [{ kid: "dev", key: createHash("sha256").update("dating-feedback local development key").digest() }];
 }
@@ -139,24 +205,39 @@ function pickBoolean(value: string | undefined, fallback: boolean, name: string)
 }
 
 function appEnvOf(e: Env): AppEnv {
-  return pickEnum(e.APP_ENV ?? e.NODE_ENV, ["development", "test", "production"], "development", "APP_ENV");
+  return pickEnum(e.APP_ENV ?? e.NODE_ENV, APP_ENVS, "development", "APP_ENV");
+}
+
+const StaffEmail = z.email().max(254);
+
+/** Comma-separated, lower-cased, without repeats. The error never repeats an address. */
+function staffEmailsFrom(value: string | undefined): string[] {
+  const emails = [...new Set((value ?? "").split(",").map((part) => part.trim().toLowerCase()).filter(Boolean))];
+  if (emails.some((email) => !StaffEmail.safeParse(email).success)) {
+    throw new Error("STAFF_EMAILS must be a comma-separated list of email addresses");
+  }
+  return emails;
+}
+
+function stagingConfigFrom(e: Env): StagingConfig {
+  const passcode = e.STAGING_PASSCODE;
+  if (passcode === undefined || [...passcode].length < MIN_STAGING_PASSCODE_LENGTH) {
+    throw new Error(`STAGING_PASSCODE is required in staging, at least ${MIN_STAGING_PASSCODE_LENGTH} characters long`);
+  }
+  return { passcode, staffEmails: staffEmailsFrom(e.STAFF_EMAILS) };
 }
 
 /**
  * The first of these variables that is set, checked to be a postgres:// URL, or null. The error
- * names the variable, never its value (it holds a password).
+ * names the variable, never its value (it holds a password). Only the scheme is checked here:
+ * node-postgres accepts forms a WHATWG URL doesn't (a Unix socket with a user), and db/client.ts
+ * parses the rest.
  */
 function databaseUrlFrom(e: Env, names: readonly ("DATABASE_URL" | "POSTGRES_URL" | "DATABASE_MIGRATION_URL" | "POSTGRES_URL_NON_POOLING")[]): string | null {
   const name = names.find((candidate) => e[candidate] !== undefined);
   if (name === undefined) return null;
   const value = e[name]!;
-  let protocol: string | null = null;
-  try {
-    protocol = new URL(value).protocol;
-  } catch {
-    // Reported below without the value.
-  }
-  if (protocol !== "postgres:" && protocol !== "postgresql:") throw new Error(`${name} must be a postgres:// URL`);
+  if (!/^postgres(?:ql)?:\/\//i.test(value)) throw new Error(`${name} must be a postgres:// URL`);
   return value;
 }
 
@@ -170,8 +251,9 @@ function sslCaPem(value: string): string {
 export type DatabaseConfig = Pick<AppConfig, "env" | "databaseUrl" | "databaseMigrationUrl" | "databaseSslCa" | "pgliteDataDir">;
 
 /**
- * Only the database settings, for scripts/migrate.ts: a build machine has the database's variables
- * but needn't have the app's secrets. Validates what it reads; requires nothing.
+ * Only the database settings, for the scripts that need nothing else (migrate.ts, staff-add.ts): a
+ * build machine has the database's variables but needn't have the app's secrets. Validates what it
+ * reads; requires nothing.
  */
 export function loadDatabaseConfig(source: Record<string, string | undefined> = process.env): DatabaseConfig {
   const e = EnvSchema.parse(source);
@@ -190,17 +272,24 @@ export function loadConfig(source: Record<string, string | undefined> = process.
   const e = EnvSchema.parse(source);
   const database = loadDatabaseConfig(source);
   const env = database.env;
-  const isProd = env === "production";
+  const deployed = isDeployed({ env });
+  const staging = env === "staging";
 
   const appUrl = (e.APP_URL ?? "http://localhost:3000").replace(/\/+$/, "");
-  if (isProd && !appUrl.startsWith("https://")) throw new Error("APP_URL must be https in production");
+  if (deployed && !appUrl.startsWith("https://")) throw new Error(`APP_URL must be https in ${env}`);
 
   let fieldKeys: FieldKey[];
   if (e.FIELD_ENCRYPTION_KEYS) fieldKeys = parseFieldKeyRing(e.FIELD_ENCRYPTION_KEYS);
-  else if (isProd) throw new Error("FIELD_ENCRYPTION_KEYS is required in production (npm run keys:generate)");
+  else if (deployed) throw new Error(`FIELD_ENCRYPTION_KEYS is required in ${env} (npm run keys:generate)`);
   else fieldKeys = devFieldKeys();
 
-  if (isProd && !database.databaseUrl) throw new Error("DATABASE_URL (or POSTGRES_URL) is required in production");
+  if (deployed && !database.databaseUrl) throw new Error(`DATABASE_URL (or POSTGRES_URL) is required in ${env}`);
+  // On Vercel an embedded database would belong to one short-lived instance: each request could see
+  // a different, empty one. Whatever APP_ENV says, a deployment there must have a real database.
+  if (e.VERCEL && !database.databaseUrl) throw new Error("DATABASE_URL (or POSTGRES_URL) is required on Vercel");
+  // Background jobs (extraction, transcript deletion, reports) run only when something drives them,
+  // and on Vercel that is Vercel Cron calling the tick with this secret.
+  if (deployed && !e.CRON_SECRET) throw new Error(`CRON_SECRET is required in ${env}`);
 
   const llmProvider = pickEnum<LlmProvider>(
     e.LLM_PROVIDER,
@@ -208,16 +297,22 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     e.ANTHROPIC_API_KEY ? "anthropic" : "fake",
     "LLM_PROVIDER",
   );
-  if (isProd && llmProvider !== "anthropic") throw new Error("LLM_PROVIDER must be anthropic in production");
+  if (deployed && llmProvider !== "anthropic") throw new Error(`LLM_PROVIDER must be anthropic in ${env}`);
+  if (deployed && !e.ANTHROPIC_API_KEY) throw new Error(`ANTHROPIC_API_KEY is required in ${env}`);
 
   const emailProvider = pickEnum<EmailProvider>(
     e.EMAIL_PROVIDER,
-    ["console", "resend", "memory"],
-    env === "test" ? "memory" : "console",
+    ["console", "resend", "memory", "outbox"],
+    env === "test" ? "memory" : staging ? "outbox" : "console",
     "EMAIL_PROVIDER",
   );
   if (emailProvider === "resend" && !e.RESEND_API_KEY) throw new Error("RESEND_API_KEY is required for EMAIL_PROVIDER=resend");
-  if (isProd && emailProvider !== "resend") throw new Error("EMAIL_PROVIDER must be resend in production");
+  if (env === "production" && emailProvider !== "resend") throw new Error("EMAIL_PROVIDER must be resend in production");
+  // The test environment never sends email: its pretend people's addresses may belong to real ones,
+  // and a console sender would put sign-in links in the host's logs.
+  if (staging && emailProvider !== "outbox") throw new Error("EMAIL_PROVIDER must be outbox in staging");
+  if (!staging && emailProvider === "outbox") throw new Error("EMAIL_PROVIDER=outbox is only for the test environment (APP_ENV=staging)");
+  if (env === "production" && e.STAGING_PASSCODE) throw new Error("STAGING_PASSCODE must not be set in production");
 
   const google =
     e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET
@@ -236,14 +331,18 @@ export function loadConfig(source: Record<string, string | undefined> = process.
 
   const efforts = ["low", "medium", "high"] as const;
   const timeout = Number(e.LLM_INTERVIEW_TIMEOUT_MS ?? "15000");
-  if (!Number.isFinite(timeout) || timeout < 1000) throw new Error("LLM_INTERVIEW_TIMEOUT_MS must be a number of ms >= 1000");
+  if (!Number.isFinite(timeout) || timeout < 1000 || timeout > MAX_INTERVIEW_TIMEOUT_MS) {
+    throw new Error(`LLM_INTERVIEW_TIMEOUT_MS must be a number of ms from 1000 to ${MAX_INTERVIEW_TIMEOUT_MS}`);
+  }
   const maxCallsPerHour = Number(e.LLM_MAX_CALLS_PER_HOUR ?? DEFAULT_MAX_LLM_CALLS_PER_HOUR);
   if (!Number.isInteger(maxCallsPerHour) || maxCallsPerHour < 1) throw new Error("LLM_MAX_CALLS_PER_HOUR must be a whole number >= 1");
 
-  const useNetworkSignal = pickBoolean(e.GROUPING_USE_NETWORK, true, "GROUPING_USE_NETWORK");
+  // Off by default in the test environment, where one person answers as many pretend people from one
+  // network, each in its own private window: the browser signal still counts one window as one person.
+  const useNetworkSignal = pickBoolean(e.GROUPING_USE_NETWORK, !staging, "GROUPING_USE_NETWORK");
   // Without the network signal, one person answering from several browsers counts as several
   // responders, which production must never allow (spec: Privacy, self-answering).
-  if (isProd && !useNetworkSignal) throw new Error("GROUPING_USE_NETWORK can't be turned off in production");
+  if (env === "production" && !useNetworkSignal) throw new Error("GROUPING_USE_NETWORK can't be turned off in production");
 
   return {
     ...database,
@@ -269,5 +368,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     oauth: { google, apple },
     runJobsInProcess: !e.VERCEL && (e.RUN_JOBS_IN_PROCESS ? e.RUN_JOBS_IN_PROCESS === "true" : !database.databaseUrl && env !== "test"),
     clientIpHeader: e.CLIENT_IP_HEADER?.toLowerCase() ?? null,
+    linksPer30Days: staging ? TEST_ENVIRONMENT_LINKS_PER_30_DAYS : LINKS_PER_30_DAYS,
+    staging: staging ? stagingConfigFrom(e) : null,
   };
 }

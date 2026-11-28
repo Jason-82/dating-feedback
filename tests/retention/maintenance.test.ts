@@ -2,10 +2,29 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 import { addDays, DAY_MS, HOUR_MS, MINUTE_MS } from "@/server/clock";
-import { authMagicLinks, authSessions, dates, interviews, jobs, reports, requests, responses, safetyReports, themeItems } from "@/server/db/schema";
+import {
+  authMagicLinks,
+  authSessions,
+  dates,
+  interviews,
+  jobs,
+  llmCallCounters,
+  rateLimitBuckets,
+  reports,
+  requests,
+  responses,
+  safetyReports,
+  themeItems,
+} from "@/server/db/schema";
 import { hashToken, randomToken } from "@/server/crypto/tokens";
 import { queueNoReplyReminders } from "@/server/dates/reminders";
-import { MaintenanceIncompleteError, purgeDueTranscripts, runDailyMaintenance, type MaintenanceCounts } from "@/server/retention/maintenance";
+import {
+  MaintenanceIncompleteError,
+  purgeDueTranscripts,
+  purgeShortLivedRows,
+  runDailyMaintenance,
+  type MaintenanceCounts,
+} from "@/server/retention/maintenance";
 import { createTestContext, type TestContext } from "../helpers/context";
 import { makeDate, makeRequest, makeResponse, makeUser } from "../helpers/fixtures";
 import { interviewRow, makeInterview, makeItem, makeShadow, PARAPHRASE_TEXT, responseExists, TRANSCRIPT_TEXT } from "./support";
@@ -476,5 +495,40 @@ describe("daily maintenance", () => {
       expect(await responseExists(t.ctx, response.id)).toBe(true);
       expect(await t.ctx.db.select({ id: dates.id }).from(dates)).toHaveLength(1);
     });
+  });
+});
+
+describe("short-lived rows (every job tick)", () => {
+  let t: TestContext;
+  beforeAll(async () => {
+    t = await createTestContext();
+  });
+  beforeEach(async () => {
+    await t.reset(NOW);
+  });
+  afterAll(async () => {
+    await t.close();
+  });
+
+  it("keeps deleting the other tables when one delete fails, and logs only which one", async () => {
+    await t.ctx.db.insert(rateLimitBuckets).values({ key: "test:ended", count: 1, resetAt: t.clock.now() });
+    await t.ctx.db.insert(llmCallCounters).values({ hour: addDays(t.clock.now(), -8), calls: 1 });
+    // A database that refuses deletes from the rate-limit table only.
+    const db = new Proxy(t.ctx.db, {
+      get(target, property, receiver) {
+        if (property !== "delete") return Reflect.get(target, property, receiver);
+        return (table: unknown) => {
+          if (table === rateLimitBuckets) throw new RangeError("refused");
+          return target.delete(table as typeof llmCallCounters);
+        };
+      },
+    });
+
+    expect(await purgeShortLivedRows({ ...t.ctx, db })).toEqual({ rateLimitBuckets: 0, groupingSignals: 0, llmCallCounters: 1 });
+    expect(t.logger.entries).toEqual([
+      { level: "warn", event: "short_lived_purge_failed", fields: { table: "rateLimitBuckets", error_name: "RangeError" } },
+    ]);
+    // Left for the next tick.
+    expect(await purgeShortLivedRows(t.ctx)).toMatchObject({ rateLimitBuckets: 1 });
   });
 });

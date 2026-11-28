@@ -2,11 +2,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import type { AppContext } from "@/server/context";
 import { MINUTE_MS, HOUR_MS, DAY_MS } from "@/server/clock";
+import { createFieldCrypto } from "@/server/crypto/fields";
 import { hashToken } from "@/server/crypto/tokens";
 import { authMagicLinks, authSessions, jobs, rateLimitBuckets, staffUsers, users } from "@/server/db/schema";
 import type { EmailMessage } from "@/server/email/types";
 import { isAppError } from "@/server/errors";
 import { runDueJobs } from "@/server/jobs/runner";
+import { createRateLimiter } from "@/server/ratelimit";
 import {
   getStaffForSession,
   getUserForSession,
@@ -360,6 +362,19 @@ describe("magic links", () => {
 
       t.clock.advance(DAY_MS);
       await expect(requestMagicLink(t.ctx, { email: "next-day@example.com", purpose: "requester", ip: IP })).resolves.toBeUndefined();
+    });
+
+    it("counts an address's requests whichever app instance takes them", async () => {
+      // Another serverless instance: its own crypto and limiter, the same key ring and database.
+      const other: AppContext = {
+        ...t.ctx,
+        crypto: createFieldCrypto(t.ctx.config.fieldKeys),
+        rateLimiter: createRateLimiter({ db: t.ctx.db, clock: t.clock }),
+      };
+      for (let i = 0; i < 6; i++) {
+        await requestMagicLink(i % 2 ? other : t.ctx, { email: "busy@example.com", purpose: "requester", ip: `198.51.100.${i}` });
+      }
+      expect(t.email.sent).toHaveLength(5);
     });
 
     it("keeps no IP address or email in the rate limiter's keys", async () => {

@@ -6,6 +6,7 @@ import type { Db } from "@/server/db/client";
 import { createMemoryEmailSender } from "@/server/email/dev";
 import { createFakeLlm, type FakeLlm } from "@/server/llm/fake";
 import { createMemoryLogger } from "@/server/logger";
+import { offsetClockOf } from "@/server/staging";
 
 export interface TestContext {
   ctx: AppContext;
@@ -57,6 +58,65 @@ export async function createTestContext(options: { now?: string; env?: Record<st
       await truncateAll(ctx.db);
       clock.set(now ?? options.now ?? "2026-11-02T15:00:00.000Z");
       email.clear();
+      llm.calls.length = 0;
+      logger.entries.length = 0;
+    },
+    close: () => ctx.close(),
+  };
+}
+
+/** The test environment's (APP_ENV=staging) public origin, as on Vercel. */
+export const STAGING_URL = "https://date-feedback-test.vercel.app";
+export const STAGING_PASSCODE = "correct horse battery";
+
+/**
+ * Everything the test environment requires. The database URL is only there to satisfy config:
+ * createStagingTestContext opens an in-memory PGlite instead, and the fake LLM stands in for Anthropic.
+ */
+export const STAGING_ENV: Record<string, string> = {
+  APP_ENV: "staging",
+  APP_URL: STAGING_URL,
+  DATABASE_URL: "postgres://app:pw@db.example.com:5432/app",
+  PGLITE_DATA_DIR: "memory://",
+  FIELD_ENCRYPTION_KEYS: `staging:${Buffer.alloc(32, 7).toString("base64")}`,
+  ANTHROPIC_API_KEY: "sk-test-never-called",
+  CRON_SECRET: "test-cron-secret",
+  STAGING_PASSCODE,
+  STAFF_EMAILS: "founder@example.com",
+};
+
+export interface StagingTestContext {
+  ctx: AppContext;
+  /** Real time: what the test environment's offset clock (ctx.clock) runs ahead of. */
+  clock: FakeClock;
+  llm: FakeLlm;
+  logger: ReturnType<typeof createMemoryLogger>;
+  /** Empties every table but the taxonomy, puts the offset clock back on real time, clears calls and logs. */
+  reset(now?: string): Promise<void>;
+  close(): Promise<void>;
+}
+
+/**
+ * createTestContext for the test environment (APP_ENV=staging): its real config, the offset clock
+ * over a fake real-time clock, and the outbox as the email sender (no memory sender), over an
+ * in-memory PGlite standing in for its Postgres. The fake LLM stands in for Anthropic.
+ */
+export async function createStagingTestContext(options: { now?: string; env?: Record<string, string> } = {}): Promise<StagingTestContext> {
+  const config = { ...loadConfig({ ...STAGING_ENV, ...options.env }), databaseUrl: null, pgliteDataDir: "memory://" };
+  const start = options.now ?? "2026-11-02T15:00:00.000Z";
+  const clock = new FakeClock(start);
+  const llm = createFakeLlm();
+  const logger = createMemoryLogger();
+  const ctx = await createAppContext(config, { clock, llm, logger });
+  return {
+    ctx,
+    clock,
+    llm,
+    logger,
+    async reset(now) {
+      await truncateAll(ctx.db);
+      clock.set(now ?? start);
+      offsetClockOf(ctx).adopt(0);
       llm.calls.length = 0;
       logger.entries.length = 0;
     },

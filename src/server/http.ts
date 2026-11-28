@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isDeployed } from "./config";
 import { getAppContext, type AppContext } from "./context";
 import { AppError, isAppError } from "./errors";
 import { errorFields } from "./logger";
@@ -146,21 +147,42 @@ export function clearCookie(name: string, options: Omit<CookieOptions, "maxAgeSe
   return serializeCookie(name, "", { ...options, maxAgeSeconds: 0 });
 }
 
+/**
+ * Whether the app's cookies are Secure: wherever it is deployed (production and the test environment,
+ * which both require an https APP_URL), and whenever else it is served over https. Every cookie the
+ * app sets, sessions and the responder's alike, follows this one rule.
+ */
+export function cookiesAreSecure(ctx: Pick<AppContext, "config">): boolean {
+  return isDeployed(ctx.config) || ctx.config.appUrl.startsWith("https://");
+}
+
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
+export interface RouteOptions {
+  /** Skips the Origin check: for requests a browser page doesn't make (OAuth callbacks, cron). */
+  skipOriginCheck?: boolean;
+  /**
+   * Only in the test environment (APP_ENV=staging): anywhere else the route answers 404, before the
+   * Origin check or anything else, as if it didn't exist. Its services check again.
+   */
+  stagingOnly?: boolean;
+}
+
 /**
- * Wraps a route handler: resolves the AppContext, enforces the same-origin check on state-changing
- * methods (unless `skipOriginCheck`, e.g. for OAuth callbacks and cron), and maps errors to JSON.
+ * Wraps a route handler: resolves the AppContext (its clock up to date, see getAppContext), answers
+ * 404 outside the test environment for `stagingOnly` routes, enforces the same-origin check on
+ * state-changing methods (unless `skipOriginCheck`), and maps errors to JSON.
  */
 export function route<P = Record<string, never>>(
   name: string,
   handler: (request: Request, ctx: AppContext, params: P) => Promise<Response>,
-  options: { skipOriginCheck?: boolean } = {},
+  options: RouteOptions = {},
 ): (request: Request, routeContext: { params: Promise<P> }) => Promise<Response> {
   return async (request, routeContext) => {
     let ctx: AppContext | undefined;
     try {
       ctx = await getAppContext();
+      if (options.stagingOnly && !ctx.config.staging) throw new AppError("not_found", "Not found.");
       if (!options.skipOriginCheck && !SAFE_METHODS.has(request.method)) assertSameOrigin(request, ctx.config.appUrl);
       const params = (await routeContext?.params) ?? ({} as P);
       return await handler(request, ctx, params);

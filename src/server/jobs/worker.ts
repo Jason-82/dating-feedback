@@ -43,6 +43,8 @@ export function startJobLoop(ctx: AppContext, options: JobLoopOptions = {}): Sto
   /** Resolves true when the batch was full. Never rejects. */
   async function tick(): Promise<boolean> {
     try {
+      // The context lives as long as the loop, so the test environment's clock catches up here.
+      await ctx.clock.refresh?.();
       await scheduleDueWork(ctx);
       const result = await runDueJobs(ctx, { limit: BATCH_LIMIT, handlers: options.handlers, shouldContinue: () => !stopping });
       // Logs and swallows its own failures, so it never makes the tick fail.

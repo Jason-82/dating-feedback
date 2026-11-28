@@ -9,8 +9,8 @@ import { BusyApp, ResponderApp } from "../_components/ResponderApp";
  * /r/{token}: the page a responder opens from the requester's message. It reads this device the way
  * the responder routes do (its resume cookie, the requester session cookie only to spot the owner's
  * preview, and the rb cookie and IP, which only pick its rate-limit budget and are stored only as a
- * keyed hash) and hands the link's state to the client flow. Metadata stays the root layout's generic title: link previews
- * must never show the first name.
+ * keyed hash) and hands the link's state to the client flow. Metadata stays the root layout's
+ * generic title: link previews must never show the first name.
  */
 export default async function ResponderPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;

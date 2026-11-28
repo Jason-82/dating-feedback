@@ -1,6 +1,6 @@
 import { and, eq, gt } from "drizzle-orm";
 import type { StatsResponse } from "@/lib/contracts";
-import { LINKS_PER_30_DAYS, MET_VIA, POOLING, type MetVia } from "@/lib/domain";
+import { MET_VIA, POOLING, type MetVia } from "@/lib/domain";
 import type { AppContext } from "../context";
 import { dates } from "../db/schema";
 import { addDaysToDay, nextReleaseInstant } from "../reports/periods";
@@ -39,7 +39,7 @@ export async function getStats(ctx: AppContext, user: DateOwner): Promise<StatsR
   return {
     yesRate: { windowDays: STATS_WINDOW_DAYS, ...yesRate },
     reports: { nextReleaseOn: dayIn(nextReleaseInstant(now), user.timeZone), minResponses: POOLING.minResponsesPerReport },
-    links: { used: await countLinksInWindow(ctx, user.id), limit: LINKS_PER_30_DAYS, windowDays: LINK_WINDOW_DAYS },
+    links: { used: await countLinksInWindow(ctx, user.id), limit: ctx.config.linksPer30Days, windowDays: LINK_WINDOW_DAYS },
   };
 }
 

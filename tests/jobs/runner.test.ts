@@ -1,16 +1,22 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { jobs } from "@/server/db/schema";
-import { jobHandlers, type JobHandler } from "@/server/jobs/handlers";
+import { MINUTE_MS } from "@/server/clock";
+import { jobs, llmCallCounters, rateLimitBuckets } from "@/server/db/schema";
+import { DeferJobError, jobHandlers, type JobHandler } from "@/server/jobs/handlers";
 import { enqueueJob, JOB_KINDS, type JobKind, type JobRecord } from "@/server/jobs/queue";
 import { CRON_TICK_LIMITS, runCronTick, runDueJobs } from "@/server/jobs/runner";
 import { markExtractionFailed, runExtraction } from "@/server/extraction/extract";
 import { createTestContext, type TestContext } from "../helpers/context";
 
 // The production registry is loaded through handlers.ts; its entry points are stubbed so these tests
-// exercise only the runner (handlers.test.ts covers dispatch).
-vi.mock("@/server/extraction/extract", () => ({ runExtraction: vi.fn(), markExtractionFailed: vi.fn() }));
+// exercise only the runner (handlers.test.ts covers dispatch). Extraction keeps its real deferral
+// class, which the production handler checks for.
+vi.mock("@/server/extraction/extract", async (importOriginal) => ({
+  ExtractionDeferredError: (await importOriginal<typeof import("@/server/extraction/extract")>()).ExtractionDeferredError,
+  runExtraction: vi.fn(),
+  markExtractionFailed: vi.fn(),
+}));
 vi.mock("@/server/dates/reminders", () => ({ queueNoReplyReminders: vi.fn(), sendNoReplyReminder: vi.fn() }));
 vi.mock("@/server/reports/release", () => ({ releaseMonthlyReports: vi.fn(), sendReportReadyEmail: vi.fn() }));
 vi.mock("@/server/interview/service", () => ({ sweepStaleInterviews: vi.fn() }));
@@ -48,7 +54,7 @@ describe("job runner", () => {
       const { id } = await enqueueReportReady();
       const run = vi.fn(async (_ctx: unknown, _job: JobRecord) => {});
 
-      expect(await runDueJobs(t.ctx, { handlers: { send_report_ready: { run } } })).toEqual({ claimed: 1, done: 1, retried: 0, failed: 0 });
+      expect(await runDueJobs(t.ctx, { handlers: { send_report_ready: { run } } })).toEqual({ claimed: 1, done: 1, retried: 0, failed: 0, deferred: 0 });
       expect(run).toHaveBeenCalledTimes(1);
       expect(run.mock.calls[0]![1]).toMatchObject({ id, kind: "send_report_ready", attempts: 1 });
       expect(await jobRow(id)).toMatchObject({ status: "done", finishedAt: t.clock.now(), lockedAt: null, lastError: null });
@@ -68,7 +74,7 @@ describe("job runner", () => {
         throw new TypeError("Sam said the date felt rushed");
       };
 
-      expect(await runDueJobs(t.ctx, { handlers: { send_report_ready: { run } } })).toEqual({ claimed: 1, done: 0, retried: 1, failed: 0 });
+      expect(await runDueJobs(t.ctx, { handlers: { send_report_ready: { run } } })).toEqual({ claimed: 1, done: 0, retried: 1, failed: 0, deferred: 0 });
       const row = await jobRow(id);
       expect(row).toMatchObject({ status: "queued", attempts: 1, lastError: "TypeError", runAt: new Date(t.clock.now().getTime() + 30_000) });
       expect(JSON.stringify(row)).not.toContain("rushed");
@@ -90,7 +96,7 @@ describe("job runner", () => {
       expect(onFinalFailure).not.toHaveBeenCalled();
 
       t.clock.advance(30_000);
-      expect(await runDueJobs(t.ctx, { handlers })).toEqual({ claimed: 1, done: 0, retried: 0, failed: 1 });
+      expect(await runDueJobs(t.ctx, { handlers })).toEqual({ claimed: 1, done: 0, retried: 0, failed: 1, deferred: 0 });
       expect(onFinalFailure).toHaveBeenCalledTimes(1);
       expect(onFinalFailure.mock.calls[0]![1]).toMatchObject({ id, attempts: 2 });
       expect(await jobRow(id)).toMatchObject({ status: "failed", lastError: "RangeError", finishedAt: t.clock.now() });
@@ -122,7 +128,7 @@ describe("job runner", () => {
       // The production handler for extraction: the bad id never reaches the extraction worker.
       const { id } = await enqueueJob(t.ctx, { kind: "extract_interview", payload: { interviewId: "not-a-uuid" } });
 
-      expect(await runDueJobs(t.ctx, { handlers: jobHandlers })).toEqual({ claimed: 1, done: 0, retried: 0, failed: 1 });
+      expect(await runDueJobs(t.ctx, { handlers: jobHandlers })).toEqual({ claimed: 1, done: 0, retried: 0, failed: 1, deferred: 0 });
       expect(await jobRow(id)).toMatchObject({ status: "failed", attempts: 1, lastError: "InvalidJobPayloadError" });
       expect(runExtraction).not.toHaveBeenCalled();
       expect(markExtractionFailed).not.toHaveBeenCalled();
@@ -140,7 +146,7 @@ describe("job runner", () => {
 
     it("fails a job of a kind no handler knows at once", async () => {
       const { id } = await enqueueReportReady();
-      expect(await runDueJobs(t.ctx, { handlers: {} })).toEqual({ claimed: 1, done: 0, retried: 0, failed: 1 });
+      expect(await runDueJobs(t.ctx, { handlers: {} })).toEqual({ claimed: 1, done: 0, retried: 0, failed: 1, deferred: 0 });
       expect(await jobRow(id)).toMatchObject({ status: "failed", lastError: "UnknownJobKindError" });
     });
 
@@ -153,8 +159,49 @@ describe("job runner", () => {
         done: 0,
         retried: 1,
         failed: 0,
+        deferred: 0,
       });
       expect(await jobRow(id)).toMatchObject({ status: "queued", lastError: "JobTimeoutError" });
+    });
+
+    it("queues a deferred job again for the time it names, giving its attempt back", async () => {
+      const { id } = await enqueueReportReady(1);
+      const runAt = new Date(t.clock.now().getTime() + 45 * MINUTE_MS);
+      const run = vi.fn<() => Promise<void>>(async () => {
+        throw new DeferJobError(runAt);
+      });
+
+      expect(await runDueJobs(t.ctx, { handlers: { send_report_ready: { run } } })).toEqual({ claimed: 1, done: 0, retried: 0, failed: 0, deferred: 1 });
+      expect(await jobRow(id)).toMatchObject({ status: "queued", attempts: 0, runAt, lockedAt: null, lastError: null });
+      expect(t.logger.entries).toEqual([
+        { level: "info", event: "job_finished", fields: { job_kind: "send_report_ready", job_id: id, outcome: "deferred", attempts: 1 } },
+      ]);
+      // Deferrals never bring the job closer to failing: its one attempt is still there when it runs.
+      t.clock.set(runAt);
+      run.mockResolvedValueOnce(undefined);
+      expect((await runDueJobs(t.ctx, { handlers: { send_report_ready: { run } } })).done).toBe(1);
+      expect(await jobRow(id)).toMatchObject({ status: "done", attempts: 1 });
+    });
+
+    it("defers by a minute when the time named isn't in the future, so the run can't claim it again", async () => {
+      const { id } = await enqueueReportReady();
+      const run = vi.fn(async () => {
+        throw new DeferJobError(t.clock.now());
+      });
+      expect((await runDueJobs(t.ctx, { handlers: { send_report_ready: { run } } })).deferred).toBe(1);
+      expect(run).toHaveBeenCalledTimes(1);
+      expect((await jobRow(id)).runAt).toEqual(new Date(t.clock.now().getTime() + MINUTE_MS));
+    });
+
+    it("cuts a job's time limit to what is left before the deadline, and claims nothing after it", async () => {
+      const { id } = await enqueueReportReady();
+      const hang = () => new Promise<void>(() => {});
+      const deadlineAt = t.clock.now().getTime() + 30;
+      expect(await runDueJobs(t.ctx, { handlers: { send_report_ready: { run: hang } }, deadlineAt })).toMatchObject({ claimed: 1, retried: 1 });
+      expect(await jobRow(id)).toMatchObject({ status: "queued", lastError: "JobTimeoutError" });
+
+      await enqueueReportReady();
+      expect((await runDueJobs(t.ctx, { handlers: { send_report_ready: { run: async () => {} } }, deadlineAt: t.clock.now().getTime() })).claimed).toBe(0);
     });
 
     it("catches a handler that throws before returning a promise", async () => {
@@ -207,13 +254,34 @@ describe("job runner", () => {
       t.clock.set("2026-11-27T15:04:00.000Z");
       const handlers = succeedingHandlers();
 
-      expect(await runCronTick(t.ctx, { handlers })).toEqual({ scheduled: 3, claimed: 3, done: 3, retried: 0, failed: 0 });
+      expect(await runCronTick(t.ctx, { handlers })).toEqual({ scheduled: 3, claimed: 3, done: 3, retried: 0, failed: 0, deferred: 0 });
       expect(handlers.sweep_stale_interviews.run).toHaveBeenCalledTimes(1);
       expect(handlers.daily_maintenance.run.mock.calls[0]![1]).toMatchObject({ payload: { day: "2026-11-27" } });
       expect(handlers.monthly_reports.run.mock.calls[0]![1]).toMatchObject({ payload: { period: "2026-11" } });
 
       // Same minute: nothing new is due.
-      expect(await runCronTick(t.ctx, { handlers })).toEqual({ scheduled: 0, claimed: 0, done: 0, retried: 0, failed: 0 });
+      expect(await runCronTick(t.ctx, { handlers })).toEqual({ scheduled: 0, claimed: 0, done: 0, retried: 0, failed: 0, deferred: 0 });
+    });
+
+    it("first deletes rate-limit buckets whose window has ended and model-call counts over a week old", async () => {
+      const now = t.clock.now().getTime();
+      await t.ctx.db.insert(rateLimitBuckets).values([
+        { key: "test:ended", count: 3, resetAt: new Date(now) },
+        { key: "test:open", count: 3, resetAt: new Date(now + 1) },
+      ]);
+      await t.ctx.db.insert(llmCallCounters).values([
+        { hour: new Date("2026-11-20T11:00:00.000Z"), calls: 5 },
+        { hour: new Date("2026-11-20T12:00:00.000Z"), calls: 5 },
+      ]);
+
+      await runCronTick(t.ctx, { handlers: succeedingHandlers() });
+      expect((await t.ctx.db.select().from(rateLimitBuckets)).map((row) => row.key)).toEqual(["test:open"]);
+      expect((await t.ctx.db.select().from(llmCallCounters)).map((row) => row.hour)).toEqual([new Date("2026-11-20T12:00:00.000Z")]);
+      expect(t.logger.entries.find((entry) => entry.event === "cron_tick_done")?.fields).toMatchObject({
+        rate_limit_buckets_purged: 1,
+        grouping_signals_purged: 0,
+        llm_call_counters_purged: 1,
+      });
     });
 
     it(`stops after ${CRON_TICK_LIMITS.maxJobs} jobs`, async () => {

@@ -1,19 +1,22 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import type { z } from "zod";
 import { Button, Field, Notice, TextInput } from "@/components/ui";
 import { api, ApiError } from "@/lib/api-client";
-import type { OkResponse } from "@/lib/contracts";
+import type { MagicLinkResponse, TestSignIn } from "@/lib/contracts";
+import { TestPasscodeField, TestSignInResult } from "../../_components/TestSignIn";
 
 /**
  * Email sign-in: sends a magic link and shows "check your email". The server answers the same
- * whether or not an account exists, so this always shows the same confirmation too.
+ * whether or not an account exists, so this always shows the same confirmation too. In the test
+ * environment (`testPasscode`) it also asks for the passcode, whose answer carries the link itself.
  */
-export function EmailSignInForm({ minutesValid }: { minutesValid: number }) {
+export function EmailSignInForm({ minutesValid, testPasscode = false }: { minutesValid: number; testPasscode?: boolean }) {
   const [email, setEmail] = useState("");
+  const [passcode, setPasscode] = useState("");
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [sentAgain, setSentAgain] = useState(false);
+  const [testSignIn, setTestSignIn] = useState<TestSignIn | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -21,7 +24,9 @@ export function EmailSignInForm({ minutesValid }: { minutesValid: number }) {
     setPending(true);
     setError(null);
     try {
-      await api<z.infer<typeof OkResponse>>("/api/auth/magic-link", { body: { email: address } });
+      const body = testPasscode && passcode !== "" ? { email: address, passcode } : { email: address };
+      const answer = await api<MagicLinkResponse>("/api/auth/magic-link", { body });
+      setTestSignIn(answer.testSignIn ?? null);
       setSentTo(address);
       setSentAgain(again);
     } catch (err) {
@@ -44,7 +49,12 @@ export function EmailSignInForm({ minutesValid }: { minutesValid: number }) {
   function changeEmail() {
     setSentTo(null);
     setSentAgain(false);
+    setTestSignIn(null);
     setError(null);
+  }
+
+  if (sentTo !== null && testSignIn !== null) {
+    return <TestSignInResult result={testSignIn} minutesValid={minutesValid} onDone={changeEmail} />;
   }
 
   if (sentTo !== null) {
@@ -101,6 +111,7 @@ export function EmailSignInForm({ minutesValid }: { minutesValid: number }) {
           />
         )}
       </Field>
+      {testPasscode ? <TestPasscodeField value={passcode} onChange={setPasscode} /> : null}
       <Button type="submit" size="lg" full loading={pending}>
         Email me a sign-in link
       </Button>

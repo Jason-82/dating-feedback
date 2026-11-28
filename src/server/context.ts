@@ -1,14 +1,16 @@
-import { loadConfig, type AppConfig } from "./config";
+import { isStaging, loadConfig, type AppConfig } from "./config";
 import { systemClock, type Clock } from "./clock";
 import { createFieldCrypto, type FieldCrypto } from "./crypto/fields";
 import { migrateDatabase, openDatabase, type Db, type DbHandle } from "./db/client";
 import { createConsoleEmailSender, createMemoryEmailSender } from "./email/dev";
+import { createOutboxEmailSender } from "./email/outbox";
 import type { EmailSender } from "./email/types";
 import { withHourlyCallCeiling } from "./llm/ceiling";
 import { createFakeLlm } from "./llm/fake";
 import type { LlmClient } from "./llm/types";
 import { consoleLogger, type Logger } from "./logger";
 import { createRateLimiter, type RateLimiter } from "./ratelimit";
+import { OffsetClock } from "./staging/clock";
 
 /**
  * Everything a service needs, passed explicitly as the first argument (`ctx`).
@@ -18,6 +20,8 @@ import { createRateLimiter, type RateLimiter } from "./ratelimit";
  * No app state lives in process memory: on a serverless host each request may land on another,
  * short-lived instance. The rate limiter and the model-call ceiling around `llm` keep their counts
  * in Postgres, and `crypto.keyedHash` gives the same result on every instance with the same key ring.
+ * In the test environment (APP_ENV=staging) the clock is an OffsetClock whose offset lives in Postgres
+ * too; getAppContext() brings it up to date before handing the context out.
  */
 export interface AppContext {
   config: AppConfig;
@@ -32,6 +36,7 @@ export interface AppContext {
 }
 
 export interface ContextOverrides {
+  /** In the test environment, the real time its offset clock runs ahead of. */
   clock?: Clock;
   /** Replaces the provider; the hourly call ceiling still wraps it. */
   llm?: LlmClient;
@@ -39,12 +44,14 @@ export interface ContextOverrides {
   logger?: Logger;
 }
 
-async function createEmailSender(config: AppConfig): Promise<EmailSender> {
+async function createEmailSender(config: AppConfig, deps: { db: Db; clock: Clock }): Promise<EmailSender> {
   switch (config.email.provider) {
     case "memory":
       return createMemoryEmailSender();
     case "console":
       return createConsoleEmailSender();
+    case "outbox":
+      return createOutboxEmailSender({ config, ...deps });
     case "resend": {
       const { createResendEmailSender } = await import("./email/resend");
       return createResendEmailSender({ apiKey: config.email.resendApiKey!, from: config.email.from });
@@ -62,7 +69,11 @@ async function createLlm(config: AppConfig): Promise<LlmClient> {
   return createFakeLlm();
 }
 
-/** Builds a context from config. Opens the database and, for embedded PGlite, applies migrations. */
+/**
+ * Builds a context from config. Opens the database and, for embedded PGlite, applies migrations. In
+ * the test environment the clock is always the offset clock, over `overrides.clock` as real time when
+ * given, and its offset is read here.
+ */
 export async function createAppContext(config: AppConfig, overrides: ContextOverrides = {}): Promise<AppContext & { close(): Promise<void> }> {
   const logger = overrides.logger ?? consoleLogger;
   const handle = await openDatabase({
@@ -72,7 +83,7 @@ export async function createAppContext(config: AppConfig, overrides: ContextOver
     logger,
   });
   if (handle.kind === "pglite") await migrateDatabase(handle);
-  const clock = overrides.clock ?? systemClock;
+  const clock = await createClock(config, handle.db, overrides.clock ?? systemClock);
   const provider = overrides.llm ?? (await createLlm(config));
   return {
     config,
@@ -81,11 +92,18 @@ export async function createAppContext(config: AppConfig, overrides: ContextOver
     clock,
     crypto: createFieldCrypto(config.fieldKeys),
     llm: withHourlyCallCeiling(provider, { db: handle.db, clock, logger, maxCallsPerHour: config.llm.maxCallsPerHour }),
-    email: overrides.email ?? (await createEmailSender(config)),
+    email: overrides.email ?? (await createEmailSender(config, { db: handle.db, clock })),
     logger,
     rateLimiter: createRateLimiter({ db: handle.db, clock }),
     close: () => handle.close(),
   };
+}
+
+async function createClock(config: AppConfig, db: Db, base: Clock): Promise<Clock> {
+  if (!isStaging(config)) return base;
+  const clock = new OffsetClock(db, base);
+  await clock.refresh();
+  return clock;
 }
 
 // The process-wide context lives on globalThis so Next.js dev reloads reuse one database handle
@@ -93,7 +111,12 @@ export async function createAppContext(config: AppConfig, overrides: ContextOver
 const GLOBAL_KEY = Symbol.for("dating-feedback.app-context");
 type GlobalWithContext = typeof globalThis & { [GLOBAL_KEY]?: Promise<AppContext> };
 
-export function getAppContext(): Promise<AppContext> {
+/**
+ * The process-wide context, for route handlers (through route()) and pages. Its clock is brought up
+ * to date first: in the test environment another instance may have moved the offset (a cached read,
+ * at most one query a second); everywhere else that does nothing.
+ */
+export async function getAppContext(): Promise<AppContext> {
   const g = globalThis as GlobalWithContext;
   if (!g[GLOBAL_KEY]) {
     g[GLOBAL_KEY] = createAppContext(loadConfig()).catch((error) => {
@@ -101,7 +124,9 @@ export function getAppContext(): Promise<AppContext> {
       throw error;
     });
   }
-  return g[GLOBAL_KEY]!;
+  const ctx = await g[GLOBAL_KEY]!;
+  await ctx.clock.refresh?.();
+  return ctx;
 }
 
 /** Tests (or scripts) can install their own context for code paths that call getAppContext(). */

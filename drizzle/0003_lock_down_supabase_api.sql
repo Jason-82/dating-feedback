@@ -19,7 +19,8 @@ END $$;
 -- 2. Where Supabase's API roles exist, every privilege they hold on the public schema's tables,
 --    sequences and functions is revoked, and so is what Supabase grants them by default on objects
 --    the migrating role creates later. Plain Postgres and the embedded PGlite have no such roles,
---    so there this does nothing.
+--    so there this does nothing. A function would still be callable through PUBLIC's default
+--    EXECUTE: the app defines none, and a later one must revoke that too (the same test checks).
 DO $$
 DECLARE
   api_role text;

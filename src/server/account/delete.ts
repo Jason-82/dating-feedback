@@ -10,8 +10,10 @@ import { errorFields } from "../logger";
  *
  * One transaction deletes the user row, and foreign keys cascade to everything tied to the account:
  * identities, sessions, dates, links, responder sessions, responses, interviews and transcripts,
- * theme items, reports, the all-time view, the event log, moderation flags and actions. Safety
- * reports stay with moderation until they close: their user_id and request_id are set to null.
+ * theme items, reports, the all-time view, the event log, moderation flags and actions, and the
+ * self-answering check's signals. Safety reports stay with moderation until they close: their
+ * user_id and request_id are set to null. Rate-limit buckets belong to no account (anyone can make
+ * one for any address or network, and they hold only keyed hashes); each goes when its window ends.
  *
  * Three kinds of row refer to the account without a foreign key, so they are deleted explicitly in
  * the same transaction:

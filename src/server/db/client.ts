@@ -7,8 +7,9 @@ import * as schema from "./schema";
 
 /**
  * One database type for both drivers:
- * - Postgres (production, or local Docker) through node-postgres, when DATABASE_URL is set.
- * - Embedded PGlite (Postgres compiled to WASM) for local development and tests, when it isn't.
+ * - Postgres (production, or local Docker) through node-postgres, when a database URL is set
+ *   (DATABASE_URL, or the Supabase–Vercel integration's POSTGRES_URL; see config.ts).
+ * - Embedded PGlite (Postgres compiled to WASM) for local development and tests, when none is.
  *
  * Services take a `Db` and must only use features both drivers support (they share the
  * Postgres SQL dialect, so in practice: everything except LISTEN/NOTIFY and extensions).
@@ -90,14 +91,39 @@ export interface PgConnection {
  * verify-full against Node's default trust store, which fails for Supabase's pooler.
  */
 export function pgConnection(databaseUrl: string, sslCa: string | null): PgConnection {
-  const url = new URL(databaseUrl);
+  const { url, socketForm } = parseDatabaseUrl(databaseUrl);
   for (const name of [...url.searchParams.keys()]) {
     if (name.startsWith("ssl") || name === "uselibpqcompat") url.searchParams.delete(name);
   }
-  const connectionString = url.toString();
-  if (isLocalServer(url)) return { connectionString, ssl: false, verified: false };
+  const serialized = url.toString();
+  const connectionString = socketForm ? serialized.replace(`@${SOCKET_HOST_PLACEHOLDER}/`, "@/") : serialized;
+  if (socketForm || isLocalServer(url)) return { connectionString, ssl: false, verified: false };
   if (sslCa) return { connectionString, ssl: { ca: sslCa, rejectUnauthorized: true }, verified: true };
   return { connectionString, ssl: { rejectUnauthorized: false }, verified: false };
+}
+
+/**
+ * Stands in for the empty host of a Unix-socket URL with a user (postgres://user@/db?host=/run/pg),
+ * which node-postgres accepts but a WHATWG URL can't hold. The .invalid domain never resolves.
+ */
+const SOCKET_HOST_PLACEHOLDER = "unix-socket.invalid";
+
+/**
+ * Parses the URL. An error never carries it: it holds a password, and Node's own parse error would
+ * keep it as `input`, which a logged error object would print.
+ */
+function parseDatabaseUrl(databaseUrl: string): { url: URL; socketForm: boolean } {
+  try {
+    return { url: new URL(databaseUrl), socketForm: false };
+  } catch {
+    // Maybe the socket form; tried below.
+  }
+  try {
+    if (databaseUrl.includes("@/")) return { url: new URL(databaseUrl.replace("@/", `@${SOCKET_HOST_PLACEHOLDER}/`)), socketForm: true };
+  } catch {
+    // Reported below.
+  }
+  throw new Error("The database URL can't be parsed");
 }
 
 /** A server on this machine: a loopback host, or a Unix socket (no host, or a host that is a directory path). */

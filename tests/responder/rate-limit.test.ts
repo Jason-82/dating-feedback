@@ -2,9 +2,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createSession } from "@/server/auth/sessions";
 import { DAY_MS, HOUR_MS, MINUTE_MS } from "@/server/clock";
 import type { AppContext } from "@/server/context";
+import { createFieldCrypto } from "@/server/crypto/fields";
 import { hashToken, LINK_TOKEN_BYTES, randomToken } from "@/server/crypto/tokens";
 import { safetyReports } from "@/server/db/schema";
-import type { RateLimiter } from "@/server/ratelimit";
+import { createRateLimiter, type RateLimiter } from "@/server/ratelimit";
 import { closeLink } from "@/server/responder/close";
 import { claimForDevice, prepareInterviewStart, prepareInterviewTurn } from "@/server/responder/claim";
 import { BROWSER_COOKIE_BYTES, RESPONDER_LIMITS, resolveLink } from "@/server/responder/link";
@@ -225,6 +226,21 @@ describe("responder rate limits", () => {
 
     t.clock.advance(45_000);
     expect((await getResponderState(t.ctx, link.token, phone)).state).toBe("live");
+  });
+
+  it("counts one budget whichever app instance serves the call: the instances share the bucket and its keyed hash", async () => {
+    const link = await makeLink(t.ctx);
+    const phone = { ip: PHONE };
+    // Another serverless instance: its own context, key ring read from the same config, the same database.
+    const other: AppContext = {
+      ...t.ctx,
+      crypto: createFieldCrypto(t.ctx.config.fieldKeys),
+      rateLimiter: createRateLimiter({ db: t.ctx.db, clock: t.clock }),
+    };
+    for (let i = 0; i < CALLS; i += 1) await getResponderState(i % 2 === 0 ? t.ctx : other, link.token, phone);
+    for (const ctx of [t.ctx, other]) {
+      expect(await errorOf(getResponderState(ctx, link.token, phone))).toMatchObject({ code: "rate_limited", details: { retryAfterSeconds: 60 } });
+    }
   });
 
   it("counts every responder service except safety reports, one unit per call, against the caller's budget on the link", async () => {

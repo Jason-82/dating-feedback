@@ -29,6 +29,20 @@
       "when": 1795843452006,
       "tag": "0003_lock_down_supabase_api",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795895929026,
+      "tag": "0004_test_environment",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795895934969,
+      "tag": "0005_lock_down_test_tables",
+      "breakpoints": true
     }
   ]
 }

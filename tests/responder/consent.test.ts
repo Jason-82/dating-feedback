@@ -17,7 +17,19 @@ import {
 } from "@/server/responder/session";
 import { CONSENT_VERSION } from "@/lib/copy";
 import { createTestContext, type TestContext } from "../helpers/context";
-import { CONSENT_UNDER_18, CONSENT_YES, consent, databaseText, errorOf, linkStatus, makeLink, QUICK, resetTestState, tableCounts } from "./support";
+import {
+  CONSENT_UNDER_18,
+  CONSENT_YES,
+  consent,
+  databaseText,
+  errorOf,
+  linkStatus,
+  makeLink,
+  QUICK,
+  RATE_LIMIT_TABLE,
+  resetTestState,
+  tableCounts,
+} from "./support";
 
 // Nothing here signs in, so the owner check's session lookup is stubbed out.
 vi.mock("@/server/auth/sessions", () => ({ SESSION_COOKIE: "sid", peekRequesterSession: async () => null }));
@@ -79,11 +91,13 @@ describe("consent and the device session", () => {
 
   it("refuses an outdated consent version and stores nothing", async () => {
     const link = await makeLink(t.ctx);
-    const before = await tableCounts(t.ctx.db);
+    // The refused call still counts against the caller's budget on the link (its bucket row);
+    // nothing else may change.
+    const before = await tableCounts(t.ctx.db, { except: [RATE_LIMIT_TABLE] });
     expect(await errorOf(giveConsent(t.ctx, link.token, { ageConfirmed: true, consentVersion: "responder-consent-v0" }, {}))).toMatchObject({
       code: "bad_request",
     });
-    expect(await tableCounts(t.ctx.db)).toEqual(before);
+    expect(await tableCounts(t.ctx.db, { except: [RATE_LIMIT_TABLE] })).toEqual(before);
   });
 
   it("refuses consent on a link that isn't live", async () => {
@@ -97,14 +111,19 @@ describe("consent and the device session", () => {
   describe("under 18", () => {
     it("stores nothing about the responder, sets no cookie, leaves the link as it was, and flags the requester", async () => {
       const link = await makeLink(t.ctx);
-      const before = await databaseText(t.ctx.db);
-      const outcome = await giveConsent(t.ctx, link.token, CONSENT_UNDER_18, {});
+      const device = { ip: "203.0.113.77", rbCookie: "rb-cookie-value-123456" };
+      const before = await databaseText(t.ctx.db, { except: [RATE_LIMIT_TABLE] });
+      const outcome = await giveConsent(t.ctx, link.token, CONSENT_UNDER_18, device);
       expect(outcome).toEqual({ result: { ended: "under_18" }, resume: null, sessionEnded: false });
-      // Spec: Edge cases > Under 18. The only new row is the requester's moderation flag.
+      // Spec: Edge cases > Under 18. The only new row is the requester's moderation flag, besides the
+      // call's rate-limit bucket, which holds a keyed hash of the network, never the address.
       const flags = await t.ctx.db.select().from(moderationFlags);
       expect(flags.map((f) => [f.userId, f.reason])).toEqual([[link.requesterId, "minor_signal"]]);
       await t.ctx.db.delete(moderationFlags);
-      expect(await databaseText(t.ctx.db)).toEqual(before);
+      expect(await databaseText(t.ctx.db, { except: [RATE_LIMIT_TABLE] })).toEqual(before);
+      const everything = await databaseText(t.ctx.db);
+      expect(everything).not.toContain(device.ip);
+      expect(everything).not.toContain(device.rbCookie);
       expect(consentCookies(t.ctx, link.token, outcome, undefined)).toEqual([]);
       expect(await linkStatus(t.ctx, link.requestId)).toEqual({ status: "live", closedAt: null });
     });

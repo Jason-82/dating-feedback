@@ -4,10 +4,10 @@ import { eq } from "drizzle-orm";
 import { users } from "@/server/db/schema";
 import { moderationNoticeEmail } from "@/server/email/templates";
 import { sendStaffSignInLink } from "@/server/auth/magic-link";
-import { InvalidJobPayloadError, jobHandlers } from "@/server/jobs/handlers";
+import { DeferJobError, InvalidJobPayloadError, jobHandlers } from "@/server/jobs/handlers";
 import type { JobKind, JobPayload, JobRecord } from "@/server/jobs/queue";
 import { sendNoReplyReminder } from "@/server/dates/reminders";
-import { markExtractionFailed, runExtraction } from "@/server/extraction/extract";
+import { ExtractionDeferredError, markExtractionFailed, runExtraction } from "@/server/extraction/extract";
 import { sweepStaleInterviews } from "@/server/interview/service";
 import { releaseMonthlyReports, sendReportReadyEmail } from "@/server/reports/release";
 import { purgeDueTranscripts, runDailyMaintenance } from "@/server/retention/maintenance";
@@ -16,8 +16,13 @@ import { makeDate, makeUser } from "../helpers/fixtures";
 
 // Each entry point is stubbed: these tests check what the registry dispatches, not what the
 // modules behind it do (they have their own tests). The moderation notice runs for real, so the
-// mapping of its payload errors and its account checks are covered here too.
-vi.mock("@/server/extraction/extract", () => ({ runExtraction: vi.fn(), markExtractionFailed: vi.fn() }));
+// mapping of its payload errors and its account checks are covered here too. Extraction keeps its
+// real deferral class, which the handler maps to a job deferral.
+vi.mock("@/server/extraction/extract", async (importOriginal) => ({
+  ExtractionDeferredError: (await importOriginal<typeof import("@/server/extraction/extract")>()).ExtractionDeferredError,
+  runExtraction: vi.fn(),
+  markExtractionFailed: vi.fn(),
+}));
 vi.mock("@/server/dates/reminders", () => ({ queueNoReplyReminders: vi.fn(), sendNoReplyReminder: vi.fn() }));
 vi.mock("@/server/reports/release", () => ({ releaseMonthlyReports: vi.fn(), sendReportReadyEmail: vi.fn() }));
 vi.mock("@/server/interview/service", () => ({ sweepStaleInterviews: vi.fn() }));
@@ -53,6 +58,22 @@ describe("job handlers", () => {
     expect(runExtraction).toHaveBeenCalledWith(t.ctx, interviewId);
     await jobHandlers.extract_interview.onFinalFailure!(t.ctx, job);
     expect(markExtractionFailed).toHaveBeenCalledWith(t.ctx, interviewId);
+  });
+
+  it("extract_interview defers its job to the hour extraction names when the model-call ceiling is reached", async () => {
+    const retryAt = new Date("2026-11-02T16:00:00.000Z");
+    vi.mocked(runExtraction).mockRejectedValueOnce(new ExtractionDeferredError(retryAt));
+    const error = await jobHandlers.extract_interview.run(t.ctx, jobOf("extract_interview", { interviewId: randomUUID() })).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(DeferJobError);
+    expect(error).toMatchObject({ runAt: retryAt });
+  });
+
+  it("extract_interview passes any other extraction error on as it is, for the runner to retry", async () => {
+    const failure = new RangeError("unusable reply");
+    vi.mocked(runExtraction).mockRejectedValueOnce(failure);
+    expect(await jobHandlers.extract_interview.run(t.ctx, jobOf("extract_interview", { interviewId: randomUUID() })).catch((e: unknown) => e)).toBe(
+      failure,
+    );
   });
 
   it("send_no_reply_reminder, send_report_ready and send_staff_sign_in_link pass their row's id on", async () => {

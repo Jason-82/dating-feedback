@@ -192,3 +192,10 @@ export function reportContextLine(yesRatePercent: number | null): string {
 
 /** Spec: under a report's Fit section. */
 export const FIT_NOTE = "Fit is about the match, not something to fix.";
+
+// ---------------------------------------------------------------------------
+// The test environment (APP_ENV=staging only)
+// ---------------------------------------------------------------------------
+
+/** The banner on every page of the test environment, the same on every device. */
+export const TEST_ENVIRONMENT_BANNER = "Test environment: don't send these links to real people.";

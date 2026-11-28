@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { TestEnvironmentBanner } from "./_components/TestEnvironmentBanner";
 import "./globals.css";
 
 // Every page is rendered per request: pages are private or per-link, and the CSP nonce set in
@@ -22,10 +23,17 @@ export const viewport: Viewport = {
   ],
 };
 
+/**
+ * Page errors are caught inside this layout (app/error.tsx and each section's error.tsx), so the test
+ * environment's banner sits above every page, error and not-found pages included.
+ */
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className="h-full antialiased">
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        <TestEnvironmentBanner />
+        {children}
+      </body>
     </html>
   );
 }

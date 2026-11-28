@@ -12,6 +12,10 @@ import type { LlmClient, LlmJsonRequest, LlmJsonResult } from "./types";
  *   the API retries on Anthropic's recommended fallback model in the same call. A final
  *   `stop_reason: "refusal"` means the whole chain declined; the caller then uses its fixed path.
  * - Prompt caching on the system prompt: interview turns repeat the same system prompt.
+ * - No SDK retries for interview turns. The interview service retries once itself, and a turn must
+ *   answer inside the interview route's 60-second limit (its maxDuration): the SDK's own retry, and
+ *   the wait it takes first (backoff, or as long as the API's Retry-After asks), could overrun it.
+ *   Each turn's call then takes at most its timeout. Extraction runs in the background and keeps them.
  *
  * Never log prompts or outputs: they contain responder content.
  */
@@ -40,7 +44,7 @@ export function createAnthropicLlm(options: { apiKey?: string; maxRetries?: numb
               format: { type: "json_schema", schema: request.jsonSchema },
             },
           },
-          { timeout: request.timeoutMs },
+          { timeout: request.timeoutMs, ...(request.purpose === "interview_turn" ? { maxRetries: 0 } : {}) },
         );
         const latencyMs = Date.now() - started;
 

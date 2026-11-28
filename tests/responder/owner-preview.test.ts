@@ -9,7 +9,7 @@ import { getResponderState } from "@/server/responder/state";
 import { submitQuick } from "@/server/responder/quick";
 import { makeUser } from "../helpers/fixtures";
 import { createTestContext, type TestContext } from "../helpers/context";
-import { CONSENT_UNDER_18, CONSENT_YES, consent, databaseText, errorOf, makeLink, QUICK, resetTestState } from "./support";
+import { CONSENT_UNDER_18, CONSENT_YES, consent, databaseText, errorOf, makeLink, QUICK, RATE_LIMIT_TABLE, resetTestState } from "./support";
 
 // Stub the owner check's session lookup with a token -> requester map.
 const owners = vi.hoisted(() => new Map<string, string>());
@@ -57,7 +57,9 @@ describe("owner preview", () => {
   it("refuses every write from the owner's browser and stores nothing", async () => {
     const link = await ownedLink();
     const device = { ownerSessionToken: OWNER_SID };
-    const before = await databaseText(t.ctx.db);
+    // Each refused call still counts against the owner's budget on the link, as any caller's does
+    // (rate-limit buckets); nothing else may change.
+    const before = await databaseText(t.ctx.db, { except: [RATE_LIMIT_TABLE] });
 
     expect(await errorOf(giveConsent(t.ctx, link.token, CONSENT_YES, device))).toEqual(refused);
     expect(await errorOf(giveConsent(t.ctx, link.token, CONSENT_UNDER_18, device))).toEqual(refused);
@@ -69,7 +71,8 @@ describe("owner preview", () => {
     expect(await errorOf(closeLink(t.ctx, link.token, device, "wrong_person"))).toEqual(refused);
     expect(await errorOf(fileSafetyReport(t.ctx, link.token, device, { category: "other", details: "test" }))).toEqual(refused);
 
-    expect(await databaseText(t.ctx.db)).toEqual(before);
+    expect(await databaseText(t.ctx.db, { except: [RATE_LIMIT_TABLE] })).toEqual(before);
+    expect(await databaseText(t.ctx.db)).not.toContain(OWNER_SID);
   });
 
   it("refuses the owner even with a resume cookie from before they signed in", async () => {

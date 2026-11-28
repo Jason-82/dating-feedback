@@ -7,7 +7,7 @@ import { hashToken, isWellFormedToken, randomToken, SECRET_TOKEN_BYTES } from ".
 import { interviews, responderSessions, responses } from "../db/schema";
 import { AppError } from "../errors";
 import { raiseMinorSignal } from "../moderation/rules";
-import { clearCookie, clientIp, getCookie, serializeCookie, type CookieOptions } from "../http";
+import { clearCookie, clientIp, cookiesAreSecure, getCookie, serializeCookie, type CookieOptions } from "../http";
 import { SESSION_COOKIE } from "../auth/sessions";
 import type { InterviewParticipants } from "../interview/service";
 import type { ConsentBody } from "@/lib/contracts";
@@ -256,7 +256,8 @@ export function consentCookies(
 
 /**
  * Reads what a responder route passes to these services: the link's resume cookie, the requester
- * session cookie (owner preview only), the rb cookie and the client IP. The IP stays in memory.
+ * session cookie (owner preview only), the rb cookie and the client IP. The IP itself stays in
+ * memory: the rate limits and the self-answering check store only keyed hashes of its network.
  * `trustedIpHeader` is ctx.config.clientIpHeader (see clientIp in http.ts).
  */
 export function readResponderDevice(request: Request, token: string, trustedIpHeader: string | null = null): ResponderDevice {
@@ -277,9 +278,9 @@ export function readResponderDeviceFromHeaders(headers: Headers, token: string, 
   return readResponderDevice(new Request("http://localhost/", { headers }), token, trustedIpHeader);
 }
 
-/** HttpOnly (set by serializeCookie), SameSite=Lax, Path=/, Secure whenever the app is served over https. */
+/** HttpOnly (set by serializeCookie), SameSite=Lax, Path=/, Secure as the session cookies are (cookiesAreSecure). */
 function cookieAttributes(ctx: Pick<AppContext, "config">): Omit<CookieOptions, "maxAgeSeconds"> {
-  return { path: "/", sameSite: "Lax", secure: ctx.config.appUrl.startsWith("https://") };
+  return { path: "/", sameSite: "Lax", secure: cookiesAreSecure(ctx) };
 }
 
 /** A garbled cookie (bad percent-encoding) reads as absent rather than failing the request. */

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, gt, isNotNull, isNull, lte, or } from "drizzle-orm";
-import { MagicLinkBody } from "@/lib/contracts";
+import { MagicLinkBody, type TestSignIn } from "@/lib/contracts";
 import type { AppContext } from "../context";
 import { addMs, DAY_MS, HOUR_MS, MINUTE_MS } from "../clock";
 import { hashToken, isWellFormedToken, randomToken, SECRET_TOKEN_BYTES } from "../crypto/tokens";
@@ -9,6 +9,7 @@ import { magicLinkEmail, staffMagicLinkEmail } from "../email/templates";
 import { AppError } from "../errors";
 import { enqueueJob } from "../jobs/queue";
 import { errorFields } from "../logger";
+import { passcodeMatches } from "../staging/environment";
 import {
   findOrCreateRequesterByEmail,
   normalizeEmail,
@@ -34,6 +35,9 @@ import {
  * - Only the token's hash is stored. Links work once and expire after 15 minutes.
  * - Rate limits are kept in Postgres, shared by every app instance, under keyed hashes
  *   (ctx.crypto.keyedHash): no IP address or email is stored for them.
+ * - Test environment only (APP_ENV=staging): a request carrying STAGING_PASSCODE also gets the link
+ *   itself back, so the founder can sign in as many pretend people without their inboxes. Its limits
+ *   are the same, and a request without the right passcode takes exactly the normal path.
  */
 
 export type MagicLinkPurpose = "requester" | "staff";
@@ -58,26 +62,33 @@ const VERIFY_PATHS: Record<MagicLinkPurpose, string> = {
  * Sends a requester link, or queues a staff link, if limits allow. Resolves the same way whether or
  * not an account exists. Throws only for an invalid email, the per-IP limit, or (requester purpose)
  * an email provider failure.
+ *
+ * Resolves to nothing, unless this is the test environment and `passcode` is its passcode: then to
+ * the link itself (a requester's is emailed to the outbox as well; a staff link is issued here instead
+ * of by the job), or why none was made. The route adds that to its answer.
  */
 export async function requestMagicLink(
   ctx: AppContext,
-  input: { email: string; purpose: MagicLinkPurpose; ip: string },
-): Promise<void> {
+  input: { email: string; purpose: MagicLinkPurpose; ip: string; passcode?: string },
+): Promise<TestSignIn | undefined> {
   const email = normalizeEmail(input.email);
   if (!MagicLinkBody.shape.email.safeParse(email).success) {
     throw new AppError("bad_request", "Enter a valid email address.");
   }
+  const testSignIn = passcodeMatches(ctx.config, input.passcode);
   await enforceIpLimit(ctx, input.ip, input.purpose);
   if (!(await withinEmailLimit(ctx, email, input.purpose))) {
     ctx.logger.warn("magic_link_rate_limited", { purpose: input.purpose, scope: "email" });
-    return;
+    return testSignIn ? { url: null, reason: "email_limit" } : undefined;
   }
 
   if (input.purpose === "staff") {
+    if (testSignIn) return issueStaffSignInLinkNow(ctx, email);
     await queueStaffSignInLink(ctx, email);
-    return;
+    return undefined;
   }
-  await deliverMagicLink(ctx, email, input.purpose);
+  const url = await deliverMagicLink(ctx, email, input.purpose);
+  return testSignIn ? { url } : undefined;
 }
 
 /**
@@ -167,11 +178,24 @@ async function queueStaffSignInLink(ctx: AppContext, email: string): Promise<voi
 }
 
 /**
- * Stores the link and emails it. An undelivered link is discarded and the failure thrown: a
- * requester request always reaches this point, so its caller can be told without revealing anything,
- * and a staff link is sent by a job, which retries.
+ * The test environment's staff sign-in with the passcode: the link is issued here and handed back
+ * instead of emailed by the job. The job keeps the answer and its timing the same for every address,
+ * which doesn't matter to whoever holds the passcode. Production never comes here.
  */
-async function deliverMagicLink(ctx: AppContext, email: string, purpose: MagicLinkPurpose): Promise<void> {
+async function issueStaffSignInLinkNow(ctx: AppContext, email: string): Promise<TestSignIn> {
+  const staff = await findActiveStaffByEmail(ctx, email);
+  if (!staff) return { url: null, reason: "not_staff" };
+  const link = await issueMagicLink(ctx, staff.email, "staff");
+  ctx.logger.info("magic_link_issued", { purpose: "staff", via: "test_passcode" });
+  return { url: link.url };
+}
+
+/**
+ * Stores the link and emails it; returns its URL. An undelivered link is discarded and the failure
+ * thrown: a requester request always reaches this point, so its caller can be told without revealing
+ * anything, and a staff link is sent by a job, which retries.
+ */
+async function deliverMagicLink(ctx: AppContext, email: string, purpose: MagicLinkPurpose): Promise<string> {
   const link = await issueMagicLink(ctx, email, purpose);
   const template = purpose === "staff" ? staffMagicLinkEmail : magicLinkEmail;
   try {
@@ -182,6 +206,7 @@ async function deliverMagicLink(ctx: AppContext, email: string, purpose: MagicLi
     throw new AppError("unavailable", "We couldn't send the email just now. Please try again.");
   }
   ctx.logger.info("magic_link_sent", { purpose });
+  return link.url;
 }
 
 async function issueMagicLink(ctx: AppContext, email: string, purpose: MagicLinkPurpose): Promise<{ id: string; url: string }> {

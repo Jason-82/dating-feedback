@@ -160,6 +160,33 @@ describe("in-process job loop (Next.js server)", () => {
     expect(startLoop).toHaveBeenCalledTimes(1);
   });
 
+  it("stays off with a database URL unless RUN_JOBS_IN_PROCESS says otherwise, the integration's POSTGRES_URL included", async () => {
+    const getContext = vi.fn(async () => ctx);
+    const startLoop = vi.fn(() => fakeLoop);
+    for (const env of [
+      { APP_ENV: "development", DATABASE_URL: "postgres://app:pw@db.example.com:5432/app" },
+      { APP_ENV: "development", POSTGRES_URL: "postgres://app:pw@pooler.example.com:6543/postgres" },
+    ]) {
+      expect(await startInProcessJobLoop({ env, getContext, startLoop, holder: {} })).toBeNull();
+    }
+    expect(getContext).not.toHaveBeenCalled();
+  });
+
+  it("never starts on Vercel, whose instances don't outlive their requests, whatever RUN_JOBS_IN_PROCESS says", async () => {
+    const getContext = vi.fn(async () => ctx);
+    const startLoop = vi.fn(() => fakeLoop);
+    const vercel = { APP_ENV: "development", VERCEL: "1", POSTGRES_URL: "postgres://app:pw@pooler.example.com:6543/postgres" };
+
+    expect(await startInProcessJobLoop({ env: vercel, getContext, startLoop, holder: {} })).toBeNull();
+    expect(await startInProcessJobLoop({ env: { ...vercel, RUN_JOBS_IN_PROCESS: "true" }, getContext, startLoop, holder: {} })).toBeNull();
+    expect(getContext).not.toHaveBeenCalled();
+    expect(startLoop).not.toHaveBeenCalled();
+    // And there is no embedded database to fall back to: a deployment without a URL fails at once.
+    await expect(startInProcessJobLoop({ env: { APP_ENV: "development", VERCEL: "1" }, getContext, startLoop, holder: {} })).rejects.toThrow(
+      "required on Vercel",
+    );
+  });
+
   it("forgets a start that failed, so a later call can try again", async () => {
     const holder = {};
     const getContext = vi.fn<() => Promise<AppContext>>().mockRejectedValueOnce(new Error("database did not open")).mockResolvedValue(ctx);

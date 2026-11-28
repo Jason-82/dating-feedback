@@ -68,9 +68,11 @@ export class InvalidJobPayloadError extends PermanentJobError {
 export const jobHandlers: JobHandlers = {
   extract_interview: {
     async run(ctx, job) {
+      const interviewId = uuidField(job, "interviewId");
       try {
-        await runExtraction(ctx, uuidField(job, "interviewId"));
+        await runExtraction(ctx, interviewId);
       } catch (error) {
+        // Over the hourly model-call ceiling: wait for the next hour, which isn't a failed attempt.
         if (error instanceof ExtractionDeferredError) throw new DeferJobError(error.retryAt);
         throw error;
       }

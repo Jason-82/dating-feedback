@@ -1,0 +1,49 @@
+import { is, sql } from "drizzle-orm";
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import type { TestClockState } from "@/lib/contracts";
+import { createSession, type CreatedSession } from "../auth/sessions";
+import type { AppContext } from "../context";
+import * as schema from "../db/schema";
+import { AppError } from "../errors";
+import { assertStaging, passcodeMatches } from "./environment";
+import { offsetClockOf, testClockState } from "./time-travel";
+
+/**
+ * The test panel's reset: every table emptied but the staff accounts (so the founder can sign straight
+ * back in) and the taxonomy (a migration's seed), and the clock back on real time. The migration
+ * history lives in the "drizzle" schema, which this never touches.
+ *
+ * The tables come from the schema itself, so a table added later is emptied too. One TRUNCATE takes
+ * them all at once, which their foreign keys require; the two kept tables reference none of them.
+ * Sessions go with everything else, since they were dated by the clock that is going back, so the
+ * staff member who reset gets a fresh one.
+ */
+
+const KEPT_TABLES = new Set([getTableConfig(schema.staffUsers).name, getTableConfig(schema.taxonomy).name]);
+
+/** Every table a reset empties. */
+export const RESET_TABLES: readonly string[] = Object.values(schema as Record<string, unknown>)
+  .filter((value): value is PgTable => is(value, PgTable))
+  .map((table) => getTableConfig(table).name)
+  .filter((name) => !KEPT_TABLES.has(name))
+  .sort();
+
+export const WRONG_PASSCODE_MESSAGE = "That isn't the test environment's passcode.";
+
+export async function resetTestEnvironment(
+  ctx: AppContext,
+  input: { passcode: string; staffId: string },
+): Promise<{ session: CreatedSession; clock: TestClockState }> {
+  assertStaging(ctx);
+  if (!passcodeMatches(ctx.config, input.passcode)) throw new AppError("forbidden", WRONG_PASSCODE_MESSAGE);
+  const clock = offsetClockOf(ctx);
+  await ctx.db.execute(sql.raw(`truncate table ${RESET_TABLES.map(quoteIdentifier).join(", ")}`));
+  clock.adopt(0);
+  const session = await createSession(ctx, { staffId: input.staffId });
+  ctx.logger.info("test_environment_reset", { staff_id: input.staffId, tables: RESET_TABLES.length });
+  return { session, clock: testClockState(ctx) };
+}
+
+function quoteIdentifier(name: string): string {
+  return `"${name.replace(/"/g, '""')}"`;
+}

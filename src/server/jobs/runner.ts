@@ -100,12 +100,14 @@ export async function runDueJobs(ctx: AppContext, options: RunDueJobsOptions = {
 /**
  * One cron tick (POST /api/cron/tick, every minute on Vercel): delete expired short-lived rows,
  * schedule due periodic work, then run jobs until none is due, 100 have run, or 25 seconds have
- * passed, with every job over by 50 seconds (CRON_TICK_LIMITS).
+ * passed, with every job over by 50 seconds (CRON_TICK_LIMITS). The clock is brought up to date
+ * first, so a tick in the test environment works at the time the panel last set.
  */
 export async function runCronTick(
   ctx: AppContext,
   options: Pick<RunDueJobsOptions, "handlers"> = {},
 ): Promise<RunResult & { scheduled: number }> {
+  await ctx.clock.refresh?.();
   const startedAt = ctx.clock.now().getTime();
   const purged = await purgeShortLivedRows(ctx);
   const scheduled = await scheduleDueWork(ctx);

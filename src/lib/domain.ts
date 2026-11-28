@@ -59,6 +59,11 @@ export const NO_REPLY_REMINDER_CATCH_UP_DAYS = 2;
 export const LINK_TTL_DAYS = 7;
 /** Feedback links a requester can make per rolling 30 days. */
 export const LINKS_PER_30_DAYS = 12;
+/**
+ * The same cap in the test environment (APP_ENV=staging), where one person makes every link for many
+ * pretend dates. Config picks it there (config.linksPer30Days); everywhere else the cap is the one above.
+ */
+export const TEST_ENVIRONMENT_LINKS_PER_30_DAYS = 1000;
 
 /**
  * Link statuses shown to the requester. "expired" is also derived on read once expires_at has passed.

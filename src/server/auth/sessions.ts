@@ -5,7 +5,7 @@ import { addMs, DAY_MS, HOUR_MS } from "../clock";
 import { hashToken, isWellFormedToken, randomToken, SECRET_TOKEN_BYTES } from "../crypto/tokens";
 import { authSessions, staffUsers, users } from "../db/schema";
 import { AppError } from "../errors";
-import { clearCookie, getCookie, serializeCookie } from "../http";
+import { clearCookie, cookiesAreSecure, getCookie, serializeCookie } from "../http";
 
 /**
  * Signed-in sessions for requesters and staff, plus the sign-in plumbing that magic links and
@@ -212,10 +212,8 @@ export async function purgeExpiredSessions(ctx: AppContext): Promise<number> {
 // Cookies
 // ---------------------------------------------------------------------------
 
-/** Cookies are Secure whenever the app is served over https (always in production). */
-export function cookiesAreSecure(ctx: Pick<AppContext, "config">): boolean {
-  return ctx.config.appUrl.startsWith("https://");
-}
+/** Secure wherever the app is deployed, or served over https (the rule lives with the cookie helpers). */
+export { cookiesAreSecure };
 
 /**
  * The Set-Cookie value for a session. HttpOnly so page scripts can't read it; SameSite=Lax so it

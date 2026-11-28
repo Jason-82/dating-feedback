@@ -1,6 +1,12 @@
 /** All business logic reads time through a Clock so tests can control it. Never call `new Date()` in services. */
 export interface Clock {
   now(): Date;
+  /**
+   * Catches up with time kept outside this process: the test environment's clock (staging/clock.ts)
+   * re-reads the offset any app instance may have moved. getAppContext() and the job loops call it
+   * before each request, page or tick; other clocks have nothing to do. Call it outside transactions.
+   */
+  refresh?(): Promise<void>;
 }
 
 export const systemClock: Clock = {
