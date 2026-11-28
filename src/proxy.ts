@@ -22,7 +22,8 @@ export function proxy(request: NextRequest) {
     // so allow the OAuth providers in case a sign-in button is a form that redirects to them.
     "form-action 'self' https://appleid.apple.com https://accounts.google.com",
     "frame-ancestors 'none'",
-    ...(isDev ? [] : ["upgrade-insecure-requests"]),
+    // Only when the app is served over https: on plain-http localhost it would break every asset load.
+    ...(!isDev && (process.env.APP_URL ?? "").startsWith("https://") ? ["upgrade-insecure-requests"] : []),
   ].join("; ");
 
   const requestHeaders = new Headers(request.headers);
