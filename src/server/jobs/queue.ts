@@ -29,6 +29,11 @@ export const JOB_KINDS = [
    * after a review, so their timing can't point at whoever filed a report. Payload: { userId, action }.
    */
   "send_moderation_notice",
+  /**
+   * A console sign-in link for a staff member, issued and emailed here rather than in the request, so
+   * the request answers as fast for a staff address as for any other. Payload: { staffUserId }.
+   */
+  "send_staff_sign_in_link",
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 

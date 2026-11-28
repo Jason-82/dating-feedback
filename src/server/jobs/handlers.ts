@@ -1,11 +1,9 @@
-import { eq } from "drizzle-orm";
-import { MODERATION_ACTIONS, type ModerationAction } from "@/lib/domain";
 import type { AppContext } from "../context";
+import { sendStaffSignInLink } from "../auth/magic-link";
 import { sendNoReplyReminder } from "../dates/reminders";
-import { users } from "../db/schema";
-import { moderationNoticeEmail } from "../email/templates";
 import { markExtractionFailed, runExtraction } from "../extraction/extract";
 import { sweepStaleInterviews } from "../interview/service";
+import { InvalidNoticePayloadError, sendModerationNotice } from "../moderation/actions";
 import { isPeriod } from "../reports/periods";
 import { releaseMonthlyReports, sendReportReadyEmail } from "../reports/release";
 import { purgeDueTranscripts, runDailyMaintenance } from "../retention/maintenance";
@@ -17,13 +15,15 @@ import { isUtcDay } from "./scheduler";
  * job, calls `run`, and completes or fails it; a handler only does the work.
  *
  * - Returning means done. A job whose subject row is gone (a deleted date, report, interview or
- *   account) returns quietly: there is nothing left to do, and retrying would never change that.
+ *   account, or a removed staff member) returns quietly: there is nothing left to do, and retrying
+ *   would never change that.
  * - Throwing an ordinary error retries the job with backoff; after its last attempt the runner calls
  *   `onFinalFailure`, so the subject can be left in a terminal state.
  * - Throwing a PermanentJobError (a malformed payload) fails the job at once: no retry could succeed.
  *
- * Payloads hold ids only (CLAUDE.md: Jobs). Every id is checked before it reaches a query, so a
- * malformed one is a recorded failure rather than a database error retried five times.
+ * Payloads hold ids only (CLAUDE.md: Jobs). Every id is checked before it reaches a query (here, or
+ * by the moderation module's own payload schema), so a malformed one is a recorded failure rather
+ * than a database error retried five times.
  */
 export interface JobHandler {
   run(ctx: AppContext, job: JobRecord): Promise<void>;
@@ -92,24 +92,23 @@ export const jobHandlers: JobHandlers = {
     },
   },
   send_moderation_notice: {
+    // The moderation module's handler reads the account when the job runs, so a notice its status no
+    // longer matches (a warning queued for the 1st to an account banned since) is skipped.
     async run(ctx, job) {
-      await sendModerationNotice(ctx, uuidField(job, "userId"), actionField(job));
+      try {
+        await sendModerationNotice(ctx, job.payload);
+      } catch (error) {
+        if (error instanceof InvalidNoticePayloadError) throw new InvalidJobPayloadError(error.field);
+        throw error;
+      }
+    },
+  },
+  send_staff_sign_in_link: {
+    async run(ctx, job) {
+      await sendStaffSignInLink(ctx, uuidField(job, "staffUserId"));
     },
   },
 };
-
-/**
- * The notice names no date or link, and its timing is set by whoever enqueued it (warnings wait for
- * the next 1st), so it can't point at whoever filed a report. An account deleted since gets nothing.
- */
-async function sendModerationNotice(ctx: AppContext, userId: string, action: ModerationAction): Promise<void> {
-  const [user] = await ctx.db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
-  if (!user) {
-    ctx.logger.info("moderation_notice_skipped", { reason: "account_gone" });
-    return;
-  }
-  await ctx.email.send(moderationNoticeEmail({ to: user.email, action, appName: ctx.config.appName }));
-}
 
 // ---------------------------------------------------------------------------
 // Payload fields
@@ -133,12 +132,4 @@ function periodField(job: JobRecord): string {
   const value = job.payload.period;
   if (typeof value !== "string" || !isPeriod(value)) throw new InvalidJobPayloadError("period");
   return value;
-}
-
-function actionField(job: JobRecord): ModerationAction {
-  const value = job.payload.action;
-  if (typeof value !== "string" || !(MODERATION_ACTIONS as readonly string[]).includes(value)) {
-    throw new InvalidJobPayloadError("action");
-  }
-  return value as ModerationAction;
 }

@@ -7,6 +7,7 @@ import { hashToken, isWellFormedToken, randomToken, SECRET_TOKEN_BYTES } from ".
 import { authMagicLinks, staffUsers } from "../db/schema";
 import { magicLinkEmail, staffMagicLinkEmail } from "../email/templates";
 import { AppError } from "../errors";
+import { enqueueJob } from "../jobs/queue";
 import { errorFields } from "../logger";
 import {
   findOrCreateRequesterByEmail,
@@ -24,7 +25,9 @@ import {
  * Email magic links for requesters (sign-up and sign-in are the same flow) and for staff.
  *
  * - No enumeration: a requester request always sends a link, account or not (the account is created
- *   when the link is used), and a staff request looks the same whether or not the address is staff.
+ *   when the link is used). A staff request only looks the address up and, for active staff, queues
+ *   a job that sends the link, so its answer, and how long the answer takes, are the same whether or
+ *   not the address is staff (awaiting the email provider would add its round trip for staff only).
  * - The token travels in the URL fragment (`#t=`), which browsers never send to servers: it stays
  *   out of access logs and Referer headers, and email scanners that prefetch links can't use it up.
  *   The verify page reads the fragment and POSTs it after a tap.
@@ -51,8 +54,9 @@ const VERIFY_PATHS: Record<MagicLinkPurpose, string> = {
 };
 
 /**
- * Sends a sign-in link if limits allow. Resolves the same way whether or not an account exists.
- * Throws only for an invalid email, the per-IP limit, or (requester purpose) an email provider failure.
+ * Sends a requester link, or queues a staff link, if limits allow. Resolves the same way whether or
+ * not an account exists. Throws only for an invalid email, the per-IP limit, or (requester purpose)
+ * an email provider failure.
  */
 export async function requestMagicLink(
   ctx: AppContext,
@@ -68,11 +72,26 @@ export async function requestMagicLink(
     return;
   }
 
-  if (input.purpose === "staff" && !(await findActiveStaffByEmail(ctx, email))) {
-    ctx.logger.info("magic_link_not_sent", { purpose: "staff", reason: "not_active_staff" });
+  if (input.purpose === "staff") {
+    await queueStaffSignInLink(ctx, email);
     return;
   }
   await deliverMagicLink(ctx, email, input.purpose);
+}
+
+/**
+ * Job handler for `send_staff_sign_in_link`: issues the link and emails it. Staff access can be
+ * removed between the request and the job, so the account is read again by id, and its current
+ * address is the one used; a staff member who is gone or disabled gets nothing. A failed send throws,
+ * so the job retries with a fresh link.
+ */
+export async function sendStaffSignInLink(ctx: AppContext, staffUserId: string): Promise<void> {
+  const staff = await findActiveStaffById(ctx, staffUserId);
+  if (!staff) {
+    ctx.logger.info("magic_link_not_sent", { purpose: "staff", reason: "not_active_staff" });
+    return;
+  }
+  await deliverMagicLink(ctx, staff.email, "staff");
 }
 
 /**
@@ -134,9 +153,22 @@ function withinEmailLimit(ctx: AppContext, email: string, purpose: MagicLinkPurp
 }
 
 /**
- * Stores the link and emails it. A requester request always reaches this point, so a provider failure
- * can be reported without revealing anything. A staff request only gets here for a real staff address,
- * so its failure is logged and swallowed to keep every staff request looking the same.
+ * The staff request's only work: the lookup every address gets, then for active staff one job row
+ * holding the staff id (never the address). Neither branch waits on the email provider.
+ */
+async function queueStaffSignInLink(ctx: AppContext, email: string): Promise<void> {
+  const staff = await findActiveStaffByEmail(ctx, email);
+  if (!staff) {
+    ctx.logger.info("magic_link_not_sent", { purpose: "staff", reason: "not_active_staff" });
+    return;
+  }
+  await enqueueJob(ctx, { kind: "send_staff_sign_in_link", payload: { staffUserId: staff.id } });
+}
+
+/**
+ * Stores the link and emails it. An undelivered link is discarded and the failure thrown: a
+ * requester request always reaches this point, so its caller can be told without revealing anything,
+ * and a staff link is sent by a job, which retries.
  */
 async function deliverMagicLink(ctx: AppContext, email: string, purpose: MagicLinkPurpose): Promise<void> {
   const link = await issueMagicLink(ctx, email, purpose);
@@ -146,8 +178,7 @@ async function deliverMagicLink(ctx: AppContext, email: string, purpose: MagicLi
   } catch (error) {
     ctx.logger.error("magic_link_send_failed", { purpose, ...errorFields(error) });
     await discardMagicLink(ctx, link.id);
-    if (purpose === "requester") throw new AppError("unavailable", "We couldn't send the email just now. Please try again.");
-    return;
+    throw new AppError("unavailable", "We couldn't send the email just now. Please try again.");
   }
   ctx.logger.info("magic_link_sent", { purpose });
 }
@@ -215,6 +246,15 @@ async function findActiveStaffByEmail(ctx: AppContext, email: string): Promise<S
     .select()
     .from(staffUsers)
     .where(and(eq(staffUsers.email, email), isNull(staffUsers.disabledAt)))
+    .limit(1);
+  return row ?? null;
+}
+
+async function findActiveStaffById(ctx: AppContext, staffUserId: string): Promise<StaffRow | null> {
+  const [row] = await ctx.db
+    .select()
+    .from(staffUsers)
+    .where(and(eq(staffUsers.id, staffUserId), isNull(staffUsers.disabledAt)))
     .limit(1);
   return row ?? null;
 }

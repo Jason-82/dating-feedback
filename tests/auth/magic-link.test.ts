@@ -3,8 +3,10 @@ import { eq } from "drizzle-orm";
 import type { AppContext } from "@/server/context";
 import { MINUTE_MS, HOUR_MS, DAY_MS } from "@/server/clock";
 import { hashToken } from "@/server/crypto/tokens";
-import { authMagicLinks, authSessions, staffUsers, users } from "@/server/db/schema";
+import { authMagicLinks, authSessions, jobs, staffUsers, users } from "@/server/db/schema";
+import type { EmailMessage } from "@/server/email/types";
 import { isAppError } from "@/server/errors";
+import { runDueJobs } from "@/server/jobs/runner";
 import {
   getStaffForSession,
   getUserForSession,
@@ -18,6 +20,23 @@ import { makeStaff, makeUser } from "../helpers/fixtures";
 import { resetDatabase, tokenFromEmail } from "./helpers";
 
 const IP = "203.0.113.7";
+
+/** The test context with an email provider that records each call, made during the request or not. */
+function recordingProvider(t: TestContext): { ctx: AppContext; calls: EmailMessage[] } {
+  const calls: EmailMessage[] = [];
+  return {
+    calls,
+    ctx: {
+      ...t.ctx,
+      email: {
+        send: async (message) => {
+          calls.push(message);
+          return t.email.send(message);
+        },
+      },
+    },
+  };
+}
 
 describe("magic links", () => {
   let t: TestContext;
@@ -34,6 +53,12 @@ describe("magic links", () => {
   async function requestRequesterLink(email: string, ip = IP): Promise<string> {
     await requestMagicLink(t.ctx, { email, purpose: "requester", ip });
     return tokenFromEmail(t.email.sent.at(-1));
+  }
+
+  /** A staff request, then the job that sends its link (the request itself never sends). */
+  async function requestStaffLink(email: string, ip = IP): Promise<void> {
+    await requestMagicLink(t.ctx, { email, purpose: "staff", ip });
+    await runDueJobs(t.ctx);
   }
 
   async function expectExpiredLinkError(promise: Promise<unknown>): Promise<void> {
@@ -159,7 +184,7 @@ describe("magic links", () => {
 
     it("rejects a staff link verified as a requester link", async () => {
       const staff = await makeStaff(t.ctx, { email: "mod@example.com" });
-      await requestMagicLink(t.ctx, { email: staff.email, purpose: "staff", ip: IP });
+      await requestStaffLink(staff.email);
       const token = tokenFromEmail(t.email.sent.at(-1));
 
       await expectExpiredLinkError(verifyMagicLink(t.ctx, token, "requester"));
@@ -192,7 +217,7 @@ describe("magic links", () => {
     });
 
     it("sends staff links only to active staff, and resolves the same way for everyone else", async () => {
-      await makeStaff(t.ctx, { email: "mod@example.com" });
+      const staff = await makeStaff(t.ctx, { email: "mod@example.com" });
       const disabled = await makeStaff(t.ctx, { email: "former@example.com" });
       await t.ctx.db.update(staffUsers).set({ disabledAt: t.clock.now() }).where(eq(staffUsers.id, disabled.id));
       await makeUser(t.ctx, { email: "requester@example.com" });
@@ -200,20 +225,73 @@ describe("magic links", () => {
       for (const email of ["nobody@example.com", "former@example.com", "requester@example.com"]) {
         await expect(requestMagicLink(t.ctx, { email, purpose: "staff", ip: IP })).resolves.toBeUndefined();
       }
+      // Anything but an active staff address gets the lookup and nothing else: no job, link or email.
+      expect(await t.ctx.db.select().from(jobs)).toEqual([]);
+      await runDueJobs(t.ctx);
       expect(t.email.sent).toHaveLength(0);
       expect(await t.ctx.db.select().from(authMagicLinks)).toHaveLength(0);
 
       await expect(requestMagicLink(t.ctx, { email: "MOD@example.com", purpose: "staff", ip: IP })).resolves.toBeUndefined();
+      // The job holds the staff id only, never the address.
+      expect(await t.ctx.db.select({ kind: jobs.kind, payload: jobs.payload, dedupeKey: jobs.dedupeKey }).from(jobs)).toEqual([
+        { kind: "send_staff_sign_in_link", payload: { staffUserId: staff.id }, dedupeKey: null },
+      ]);
+      expect(await runDueJobs(t.ctx)).toMatchObject({ claimed: 1, done: 1 });
       expect(t.email.sent).toHaveLength(1);
       expect(t.email.sent[0]).toMatchObject({ to: "mod@example.com", tag: "staff_magic_link" });
       expect(t.email.sent[0]!.text).toContain("http://localhost:3000/staff/verify#t=");
     });
   });
 
+  describe("staff links are sent by a job", () => {
+    it("neither a staff nor a non-staff request calls the email provider during the request", async () => {
+      await makeStaff(t.ctx, { email: "mod@example.com" });
+      const provider = recordingProvider(t);
+
+      await requestMagicLink(provider.ctx, { email: "mod@example.com", purpose: "staff", ip: IP });
+      await requestMagicLink(provider.ctx, { email: "guess@example.com", purpose: "staff", ip: IP });
+
+      expect(provider.calls).toEqual([]);
+      expect(await t.ctx.db.select().from(authMagicLinks)).toEqual([]);
+      // Only the job sends, and only to the staff address.
+      await runDueJobs(provider.ctx);
+      expect(provider.calls.map((m) => ({ to: m.to, tag: m.tag }))).toEqual([{ to: "mod@example.com", tag: "staff_magic_link" }]);
+    });
+
+    it("sends nothing for a staff member removed or disabled between the request and the job", async () => {
+      const removed = await makeStaff(t.ctx, { email: "removed@example.com" });
+      const disabled = await makeStaff(t.ctx, { email: "disabled@example.com" });
+      await requestMagicLink(t.ctx, { email: removed.email, purpose: "staff", ip: IP });
+      await requestMagicLink(t.ctx, { email: disabled.email, purpose: "staff", ip: IP });
+      await t.ctx.db.delete(staffUsers).where(eq(staffUsers.id, removed.id));
+      await t.ctx.db.update(staffUsers).set({ disabledAt: t.clock.now() }).where(eq(staffUsers.id, disabled.id));
+
+      expect(await runDueJobs(t.ctx)).toMatchObject({ claimed: 2, done: 2, failed: 0 });
+
+      expect(t.email.sent).toEqual([]);
+      expect(await t.ctx.db.select().from(authMagicLinks)).toEqual([]);
+      const skips = t.logger.entries.filter((e) => e.event === "magic_link_not_sent");
+      expect(skips.map((e) => e.fields)).toEqual([
+        { purpose: "staff", reason: "not_active_staff" },
+        { purpose: "staff", reason: "not_active_staff" },
+      ]);
+    });
+
+    it("emails the address the staff member has when the job runs", async () => {
+      const staff = await makeStaff(t.ctx, { email: "old.mod@example.com" });
+      await requestMagicLink(t.ctx, { email: staff.email, purpose: "staff", ip: IP });
+      await t.ctx.db.update(staffUsers).set({ email: "new.mod@example.com" }).where(eq(staffUsers.id, staff.id));
+
+      await runDueJobs(t.ctx);
+
+      expect(t.email.sent.map((m) => m.to)).toEqual(["new.mod@example.com"]);
+    });
+  });
+
   describe("staff sign-in", () => {
     it("signs active staff in to a staff session", async () => {
       const staff = await makeStaff(t.ctx, { email: "mod@example.com" });
-      await requestMagicLink(t.ctx, { email: "mod@example.com", purpose: "staff", ip: IP });
+      await requestStaffLink("mod@example.com");
 
       const result = await verifyMagicLink(t.ctx, tokenFromEmail(t.email.sent[0]), "staff");
 
@@ -226,7 +304,7 @@ describe("magic links", () => {
 
     it("refuses a staff link once that staff member has been disabled", async () => {
       const staff = await makeStaff(t.ctx, { email: "mod@example.com" });
-      await requestMagicLink(t.ctx, { email: "mod@example.com", purpose: "staff", ip: IP });
+      await requestStaffLink("mod@example.com");
       await t.ctx.db.update(staffUsers).set({ disabledAt: t.clock.now() }).where(eq(staffUsers.id, staff.id));
 
       await expectExpiredLinkError(verifyMagicLink(t.ctx, tokenFromEmail(t.email.sent[0]), "staff"));
@@ -259,7 +337,7 @@ describe("magic links", () => {
       }
       expect(t.email.sent).toHaveLength(5);
 
-      await requestMagicLink(t.ctx, { email: "mod@example.com", purpose: "staff", ip: "198.51.100.50" });
+      await requestStaffLink("mod@example.com", "198.51.100.50");
       expect(t.email.sent.at(-1)?.tag).toBe("staff_magic_link");
     });
 
@@ -332,20 +410,28 @@ describe("magic links", () => {
       expect(await t.ctx.db.select().from(authMagicLinks)).toHaveLength(0);
     });
 
-    it("swallows a failed send for staff links so staff requests all look alike", async () => {
+    it("answers a staff request while the provider is down; the job discards the undelivered link and retries", async () => {
       await makeStaff(t.ctx, { email: "mod@example.com" });
       const failing: AppContext = {
         ...t.ctx,
         email: {
           send: async () => {
-            throw new Error("provider down");
+            throw new Error("provider rejected mod@example.com");
           },
         },
       };
 
       await expect(requestMagicLink(failing, { email: "mod@example.com", purpose: "staff", ip: IP })).resolves.toBeUndefined();
+      expect(await runDueJobs(failing)).toMatchObject({ claimed: 1, retried: 1 });
       expect(await t.ctx.db.select().from(authMagicLinks)).toHaveLength(0);
       expect(t.logger.entries.some((e) => e.event === "magic_link_send_failed")).toBe(true);
+      expect(JSON.stringify(t.logger.entries)).not.toContain("mod@example.com");
+
+      // The retry, 30 seconds later, sends a fresh link that works.
+      t.clock.advance(30_000);
+      expect(await runDueJobs(t.ctx)).toMatchObject({ claimed: 1, done: 1 });
+      expect(t.email.sent).toHaveLength(1);
+      await expect(verifyMagicLink(t.ctx, tokenFromEmail(t.email.sent[0]), "staff")).resolves.toMatchObject({ kind: "staff" });
     });
   });
 
@@ -353,13 +439,14 @@ describe("magic links", () => {
     await makeStaff(t.ctx, { email: "mod@example.com" });
     const token = await requestRequesterLink("logged@example.com");
     const result = await verifyMagicLink(t.ctx, token, "requester");
-    await requestMagicLink(t.ctx, { email: "mod@example.com", purpose: "staff", ip: IP });
+    await requestStaffLink("mod@example.com");
+    await requestStaffLink("not-staff@example.com");
     const staffToken = tokenFromEmail(t.email.sent.at(-1));
     await verifyMagicLink(t.ctx, staffToken, "staff");
     await verifyMagicLink(t.ctx, token, "requester").catch(() => undefined);
 
     const logged = JSON.stringify(t.logger.entries);
-    for (const secret of ["logged@example.com", "mod@example.com", token, staffToken, result.sessionToken, IP]) {
+    for (const secret of ["logged@example.com", "mod@example.com", "not-staff@example.com", token, staffToken, result.sessionToken, IP]) {
       expect(logged).not.toContain(secret);
     }
     // The ids and codes that make the logs useful survive the scrubber.

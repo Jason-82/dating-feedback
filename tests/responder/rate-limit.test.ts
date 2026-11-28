@@ -176,7 +176,7 @@ describe("responder rate limits", () => {
     });
   });
 
-  it("shares one budget among devices on the same network (the documented residual)", async () => {
+  it("shares one budget among devices on the same network, which the spec accepts", async () => {
     const link = await makeLink(t.ctx);
     const laptop = { ip: PHONE, rbCookie: randomToken(BROWSER_COOKIE_BYTES) };
     const tablet = { ip: PHONE, rbCookie: randomToken(BROWSER_COOKIE_BYTES) };

@@ -195,7 +195,7 @@ describe("responder budgets are per link and network", () => {
     }
   });
 
-  it("shares one budget among browsers on the same network (the documented residual)", async () => {
+  it("shares one budget among browsers on the same network, which the spec accepts", async () => {
     const link = await makeLink(t);
     const laptop = new Device(link.token, {}, PHONE);
     for (let i = 0; i < 20; i += 1) expect((await laptop.state()).status).toBe(200);

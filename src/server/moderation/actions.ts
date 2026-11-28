@@ -179,10 +179,25 @@ export const ModerationNoticePayload = z.object({ userId: z.uuid(), action: z.en
 export type ModerationNoticePayload = z.infer<typeof ModerationNoticePayload>;
 
 /**
- * Job handler for `send_moderation_notice` (warnings scheduled for the next 1st). The address is
- * read when the job runs, so a changed email is honored and a deleted account gets nothing. A notice
- * that no longer matches the account (a warning to an account banned since) is skipped. A send
- * failure throws, so the queue retries it with backoff.
+ * A malformed notice payload. The job registry (jobs/handlers.ts) turns it into the runner's
+ * permanent invalid-payload failure, since no retry could fix it. Names the field (a fixed key),
+ * never its value.
+ */
+export class InvalidNoticePayloadError extends AppError {
+  readonly field: string;
+
+  constructor(field: string) {
+    super("bad_request", "Invalid moderation notice payload.");
+    this.name = "InvalidNoticePayloadError";
+    this.field = field;
+  }
+}
+
+/**
+ * Job handler for `send_moderation_notice` (warnings scheduled for the next 1st), registered in
+ * jobs/handlers.ts. The address is read when the job runs, so a changed email is honored and a
+ * deleted account gets nothing. A notice that no longer matches the account (a warning to an
+ * account banned since) is skipped. A send failure throws, so the queue retries it with backoff.
  */
 export async function sendModerationNotice(
   ctx: Pick<AppContext, "db" | "email" | "config" | "logger">,
@@ -308,8 +323,10 @@ function noticeStillApplies(action: ModerationAction, status: UserStatus): boole
 
 function parseNoticePayload(payload: unknown): ModerationNoticePayload {
   const parsed = ModerationNoticePayload.safeParse(payload);
-  if (!parsed.success) throw new AppError("bad_request", "Invalid moderation notice payload.");
-  return parsed.data;
+  if (parsed.success) return parsed.data;
+  // The first bad field is one of the schema's keys; a payload that isn't an object has none.
+  const field = parsed.error.issues[0]?.path[0];
+  throw new InvalidNoticePayloadError(typeof field === "string" && field in ModerationNoticePayload.shape ? field : "payload");
 }
 
 // ---------------------------------------------------------------------------
