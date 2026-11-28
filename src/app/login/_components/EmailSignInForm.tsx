@@ -1,0 +1,121 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import type { z } from "zod";
+import { Button, Field, Notice, TextInput } from "@/components/ui";
+import { api, ApiError } from "@/lib/api-client";
+import type { OkResponse } from "@/lib/contracts";
+
+/**
+ * Email sign-in: sends a magic link and shows "check your email". The server answers the same
+ * whether or not an account exists, so this always shows the same confirmation too.
+ */
+export function EmailSignInForm({ minutesValid }: { minutesValid: number }) {
+  const [email, setEmail] = useState("");
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [sentAgain, setSentAgain] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function send(address: string, again: boolean) {
+    setPending(true);
+    setError(null);
+    try {
+      await api<z.infer<typeof OkResponse>>("/api/auth/magic-link", { body: { email: address } });
+      setSentTo(address);
+      setSentAgain(again);
+    } catch (err) {
+      setError(messageFor(err));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const address = email.trim();
+    if (!address.includes("@")) {
+      setError(address ? INVALID_EMAIL : "Enter your email address.");
+      return;
+    }
+    void send(address, false);
+  }
+
+  function changeEmail() {
+    setSentTo(null);
+    setSentAgain(false);
+    setError(null);
+  }
+
+  if (sentTo !== null) {
+    return (
+      <div className="flex flex-col gap-4">
+        <div>
+          <h2 ref={focusOnMount} tabIndex={-1} className="text-lg font-semibold outline-none">
+            Check your email
+          </h2>
+          <p className="mt-2">
+            We sent a sign-in link to <span className="font-medium break-all">{sentTo}</span>. It works once, for {minutesValid}{" "}
+            minutes.
+          </p>
+          <p className="mt-2 text-sm text-muted">
+            You can open it on this device or another one. If it hasn&apos;t arrived in a couple of minutes, check your spam
+            folder.
+          </p>
+        </div>
+        <p aria-live="polite" className="text-sm text-positive">
+          {sentAgain ? "We sent another link." : ""}
+        </p>
+        {error ? <Notice tone="error">{error}</Notice> : null}
+        <div className="flex flex-col gap-2">
+          <Button variant="secondary" full loading={pending} onClick={() => void send(sentTo, true)}>
+            Send another link
+          </Button>
+          <Button variant="ghost" full disabled={pending} onClick={changeEmail}>
+            Use a different email
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+      <Field label="Email" error={error}>
+        {({ id, describedBy, invalid }) => (
+          <TextInput
+            id={id}
+            name="email"
+            type="email"
+            inputMode="email"
+            autoComplete="email"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            required
+            maxLength={254}
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            aria-describedby={describedBy}
+            aria-invalid={invalid || undefined}
+          />
+        )}
+      </Field>
+      <Button type="submit" size="lg" full loading={pending}>
+        Email me a sign-in link
+      </Button>
+    </form>
+  );
+}
+
+const INVALID_EMAIL = "Enter a valid email address, like name@example.com.";
+
+/** Moves focus to the confirmation when it replaces the form, so it is announced and nobody is left on a vanished field. */
+function focusOnMount(node: HTMLElement | null) {
+  node?.focus();
+}
+
+function messageFor(error: unknown): string {
+  if (error instanceof ApiError) return error.code === "bad_request" ? INVALID_EMAIL : error.message;
+  return "Something went wrong. Please try again.";
+}

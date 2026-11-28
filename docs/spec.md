@@ -596,7 +596,7 @@ Any mainstream stack works; these are defaults the developer can swap.
 
 ## Screens and API
 
-The MVP needs 20 screens and 42 endpoints. Responders are never contacted by the app; only requesters get emails.
+The MVP needs 20 screens and 43 endpoints. Responders are never contacted by the app; only requesters get emails.
 
 ### Screens
 
@@ -630,7 +630,7 @@ The MVP needs 20 screens and 42 endpoints. Responders are never contacted by the
 | POST | /api/auth/verify | Anyone | Exchange a sign-in link for a session |
 | GET | /api/auth/oauth/{provider} | Anyone | Start Sign in with Google or Apple |
 | GET, POST | /api/auth/oauth/{provider}/callback | Provider | Finish Google or Apple sign-in |
-| POST | /api/auth/logout | Requester or staff | End the session |
+| POST | /api/auth/logout | Requester | End the session |
 | GET | /api/r/{token} | Responder | The landing page's fields; the same whatever has happened on the link (see below) |
 | POST | /api/r/{token}/consent | Responder | Record 18+ and the consent version for this device |
 | POST | /api/r/{token}/quick | Responder | Send the quick option |
@@ -641,6 +641,7 @@ The MVP needs 20 screens and 42 endpoints. Responders are never contacted by the
 | POST | /api/r/{token}/safety | Responder | File a safety report |
 | POST | /api/auth/staff/magic-link | Staff | Email a staff sign-in link |
 | POST | /api/auth/staff/verify | Staff | Exchange it for a staff session |
+| POST | /api/auth/staff/logout | Staff | End the staff session |
 | GET | /api/admin/safety | Staff | Safety queue and moderation flags |
 | POST | /api/admin/safety/{id}/view | Staff | Read a safety report and its transcript copy, with a reason (logged) |
 | POST | /api/admin/safety/{id}/close | Staff | Close a case and delete its content |

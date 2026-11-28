@@ -30,6 +30,12 @@ export function StaffShell({
 }) {
   return (
     <>
+      <a
+        href="#staff-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-10 focus:rounded-lg focus:bg-surface focus:px-4 focus:py-3 focus:text-sm focus:font-medium"
+      >
+        Skip to content
+      </a>
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-x-4 gap-y-1 px-4 py-1">
           <p className="mr-auto py-2 text-sm font-semibold">Moderation console</p>
@@ -57,9 +63,11 @@ export function StaffShell({
           </nav>
         </div>
       </header>
-      <PageShell title={title} subtitle={subtitle} back={back} width="lg">
-        {children}
-      </PageShell>
+      <div id="staff-content" tabIndex={-1} className="flex flex-1 flex-col outline-none">
+        <PageShell title={title} subtitle={subtitle} back={back} width="lg">
+          {children}
+        </PageShell>
+      </div>
     </>
   );
 }

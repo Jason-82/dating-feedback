@@ -5,6 +5,8 @@
  * Components use the Tailwind theme names below (bg-surface, text-muted, border-line, bg-accent...).
  */
 :root {
+  /* Native controls (date pickers, selects, scrollbars) follow the theme. */
+  color-scheme: light dark;
   --background: #fbfaf8;
   --surface: #ffffff;
   --surface-2: #f3f1ed;

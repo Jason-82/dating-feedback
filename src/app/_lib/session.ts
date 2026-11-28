@@ -2,7 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { SESSION_COOKIE, validateRequesterSession, type UserRow } from "@/server/auth";
+import { SESSION_COOKIE, peekRequesterSession, type UserRow } from "@/server/auth";
 import { getAppContext } from "@/server/context";
 
 /**
@@ -15,12 +15,15 @@ import { getAppContext } from "@/server/context";
  * render, so a layout and its page share one database read.
  */
 
-/** The signed-in requester for this request, or null. */
+/**
+ * The signed-in requester for this request, or null. Reads without renewing (a render can't send the
+ * renewed cookie); the GET /api/account call from SessionKeepAlive slides the session and its cookie.
+ */
 export const getPageRequester = cache(async (): Promise<UserRow | null> => {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return null;
   const ctx = await getAppContext();
-  return (await validateRequesterSession(ctx, token))?.user ?? null;
+  return peekRequesterSession(ctx, token);
 });
 
 /**

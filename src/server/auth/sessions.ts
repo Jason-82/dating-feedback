@@ -98,7 +98,11 @@ export async function createSession(ctx: AppContext, subject: SessionSubject): P
  * for a missing, malformed, unknown, expired or staff token, and for a banned user. Expired and
  * banned sessions are deleted on the spot so dead tokens don't linger until the daily cleanup.
  */
-export async function validateRequesterSession(ctx: AppContext, token: string | undefined): Promise<RequesterSession | null> {
+export async function validateRequesterSession(
+  ctx: AppContext,
+  token: string | undefined,
+  options: { renew?: boolean } = {},
+): Promise<RequesterSession | null> {
   if (!isPlausibleToken(token)) return null;
   const [row] = await ctx.db
     .select({ session: authSessions, user: users })
@@ -114,6 +118,10 @@ export async function validateRequesterSession(ctx: AppContext, token: string | 
     return null;
   }
 
+  // A read that can't send a cookie (a Server Component render) must not slide the session: the
+  // browser's cookie would then expire before the server's session. Route handlers renew instead.
+  if (options.renew === false) return { user: row.user, expiresAt: row.session.expiresAt, renewed: false };
+
   const renewed = row.session.expiresAt.getTime() - now.getTime() < SESSION_TIMING.requesterRenewWithinMs;
   const expiresAt = renewed ? addMs(now, SESSION_TIMING.requesterLifetimeMs) : row.session.expiresAt;
   if (renewed) {
@@ -122,6 +130,14 @@ export async function validateRequesterSession(ctx: AppContext, token: string | 
     await ctx.db.update(authSessions).set({ lastUsedAt: now }).where(eq(authSessions.id, row.session.id));
   }
   return { user: row.user, expiresAt, renewed };
+}
+
+/**
+ * The requester for a session token without renewing it, for Server Components, which can't set the
+ * renewed cookie. The GET /api/account call the app makes on load does the renewing.
+ */
+export async function peekRequesterSession(ctx: AppContext, token: string | undefined): Promise<UserRow | null> {
+  return (await validateRequesterSession(ctx, token, { renew: false }))?.user ?? null;
 }
 
 /** The signed-in requester for a session token, or null (unknown, expired, or banned user). */

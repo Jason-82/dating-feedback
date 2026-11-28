@@ -8,7 +8,7 @@ const securityHeaders = [
   { key: "X-Frame-Options", value: "DENY" },
   {
     key: "Permissions-Policy",
-    value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
+    value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
   },
   { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
@@ -16,6 +16,8 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Next 16 writes an AGENTS.md on `next dev`; this repo keeps its agent guidance in CLAUDE.md.
+  agentRules: false,
   // PGlite ships WASM and data files; pg has optional native bindings. Load both from node_modules at runtime.
   serverExternalPackages: ["@electric-sql/pglite", "pg"],
   turbopack: {

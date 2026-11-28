@@ -28,6 +28,7 @@ export {
   sessionCookie,
   STAFF_SESSION_COOKIE,
   validateRequesterSession,
+  peekRequesterSession,
   type CreatedSession,
   type RequesterSession,
   type RequesterSignIn,
