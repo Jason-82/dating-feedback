@@ -1,4 +1,3 @@
-import { createHmac, randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import type { AppContext } from "../context";
 import { DAY_MS, MINUTE_MS } from "../clock";
@@ -28,6 +27,7 @@ import type { DeviceSignals } from "./session";
  * report, and would let them lock real responders out. Devices on one network still share a budget
  * (a household's Wi-Fi, a carrier's shared IPv4 address), which the spec accepts.
  * The safety limit is separate so a flood of page loads can't block a safety report.
+ * Budgets are kept in Postgres (ratelimit.ts), so every app instance counts against the same ones.
  */
 export const RESPONDER_LIMITS = {
   callsPerLinkAndNetworkPerMinute: 30,
@@ -36,6 +36,12 @@ export const RESPONDER_LIMITS = {
 
 /** The rb browser cookie's size (session.ts sets it). Checked here because a budget falls back to the cookie. */
 export const BROWSER_COOKIE_BYTES = 16;
+
+/** What counting a call needs: the shared limiter and the keyed hash for the caller's part of the key. */
+type LimitCtx = Pick<AppContext, "rateLimiter" | "crypto">;
+
+/** Keyed-hash namespace of the caller part of a responder budget key (both the call and the safety budget). */
+const BUDGET_KEY_NAMESPACE = "responder-budget";
 
 /** Shown when the link's owner tries to send anything from their signed-in browser. */
 export const OWNER_PREVIEW_MESSAGE = "This is your own link: answers aren't saved in preview.";
@@ -73,7 +79,7 @@ const CLOSED_STATUSES = new Set(["stopped", "wrong_person", "withdrawn"]);
  * caller's budget on the link.
  */
 export async function resolveLink(ctx: AppContext, token: string, caller: DeviceSignals = {}): Promise<ResolvedLink> {
-  countResponderCall(ctx, hashToken(token), caller);
+  await countResponderCall(ctx, hashToken(token), caller);
   return lookupLink(ctx, token);
 }
 
@@ -87,13 +93,13 @@ export async function resolveLink(ctx: AppContext, token: string, caller: Device
  * network), so it never uses up, or shows in, another network's budget. Malformed and unknown
  * tokens are limited the same way, so probing for tokens costs the same as using a real one.
  */
-export function countResponderCall(ctx: Pick<AppContext, "rateLimiter">, tokenHash: string, caller: DeviceSignals): void {
-  hitLimit(ctx, budgetKey("responder", tokenHash, caller), RESPONDER_LIMITS.callsPerLinkAndNetworkPerMinute, MINUTE_MS);
+export async function countResponderCall(ctx: LimitCtx, tokenHash: string, caller: DeviceSignals): Promise<void> {
+  await hitLimit(ctx, budgetKey(ctx, "responder", tokenHash, caller), RESPONDER_LIMITS.callsPerLinkAndNetworkPerMinute, MINUTE_MS);
 }
 
 /** Counts one safety report against the caller's daily budget on the link (5 per 24 hours per link and network). */
-export function countSafetyReport(ctx: Pick<AppContext, "rateLimiter">, tokenHash: string, caller: DeviceSignals): void {
-  hitLimit(ctx, budgetKey("responder-safety", tokenHash, caller), RESPONDER_LIMITS.safetyReportsPerLinkAndNetworkPerDay, DAY_MS);
+export async function countSafetyReport(ctx: LimitCtx, tokenHash: string, caller: DeviceSignals): Promise<void> {
+  await hitLimit(ctx, budgetKey(ctx, "responder-safety", tokenHash, caller), RESPONDER_LIMITS.safetyReportsPerLinkAndNetworkPerDay, DAY_MS);
 }
 
 /** True for a value this app could have issued as the rb cookie; anything else is ignored. */
@@ -184,37 +190,23 @@ export function ownerPreviewRefusal(): AppError {
  * The bucket for one link and one caller: the caller's network, else (no usable IP: a deployment
  * missing its proxy header, or tests) its rb cookie, else one bucket the link's other such callers
  * share. The key holds the token's hash, never the raw token, and only a keyed hash of the network
- * or cookie. That hash also covers the token's hash, so the same network's keys on two links can't
- * be linked to each other.
+ * or cookie (ctx.crypto.keyedHash: the same on every app instance, and not reversible by hashing
+ * guesses, as a bare hash of an IPv4 address would be). That hash also covers the token's hash, so
+ * the same network's keys on two links can't be linked to each other.
  */
-function budgetKey(namespace: string, tokenHash: string, caller: DeviceSignals): string {
-  return `${namespace}:${tokenHash}:${callerKey(tokenHash, caller)}`;
+function budgetKey(ctx: LimitCtx, namespace: string, tokenHash: string, caller: DeviceSignals): string {
+  return `${namespace}:${tokenHash}:${callerKey(ctx, tokenHash, caller)}`;
 }
 
-function callerKey(tokenHash: string, caller: DeviceSignals): string {
+function callerKey(ctx: LimitCtx, tokenHash: string, caller: DeviceSignals): string {
   const network = networkOf(caller.ip);
-  if (network !== null) return keyedHash(`${tokenHash}:net:${network}`);
-  if (isBrowserCookieValue(caller.rbCookie)) return keyedHash(`${tokenHash}:browser:${caller.rbCookie}`);
+  if (network !== null) return ctx.crypto.keyedHash(BUDGET_KEY_NAMESPACE, `${tokenHash}:net:${network}`);
+  if (isBrowserCookieValue(caller.rbCookie)) return ctx.crypto.keyedHash(BUDGET_KEY_NAMESPACE, `${tokenHash}:browser:${caller.rbCookie}`);
   return "no-network";
 }
 
-const BUDGET_KEY_SECRET = Symbol.for("dating-feedback.responder-budget-key-secret");
-type GlobalWithBudgetKeySecret = typeof globalThis & { [BUDGET_KEY_SECRET]?: Buffer };
-
-/**
- * HMAC-SHA-256 under a random, process-only secret, so the limiter's memory never holds an IP
- * address or cookie and its keys can't be reversed by hashing guesses (a bare hash of an IPv4
- * address falls to a 2^32 search). The secret lives on globalThis so dev reloads and duplicated
- * module copies share one keying.
- */
-function keyedHash(value: string): string {
-  const g = globalThis as GlobalWithBudgetKeySecret;
-  g[BUDGET_KEY_SECRET] ??= randomBytes(32);
-  return createHmac("sha256", g[BUDGET_KEY_SECRET]).update(value, "utf8").digest("base64url");
-}
-
-function hitLimit(ctx: Pick<AppContext, "rateLimiter">, key: string, limit: number, windowMs: number): void {
-  const result = ctx.rateLimiter.hit(key, limit, windowMs);
+async function hitLimit(ctx: LimitCtx, key: string, limit: number, windowMs: number): Promise<void> {
+  const result = await ctx.rateLimiter.hit(key, limit, windowMs);
   if (result.allowed) return;
   throw new AppError("rate_limited", "Too many requests. Please wait a moment and try again.", {
     retryAfterSeconds: Math.max(1, Math.ceil(result.retryAfterMs / 1000)),

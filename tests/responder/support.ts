@@ -5,7 +5,6 @@ import { rowsOf, type Db } from "@/server/db/client";
 import { interviews, requests } from "@/server/db/schema";
 import { isAppError } from "@/server/errors";
 import { EMPTY_TRANSCRIPT, encryptTranscript, type Transcript } from "@/server/interview/transcript";
-import { resetGrouping } from "@/server/responder/grouping";
 import { giveConsent, type ResponderDevice } from "@/server/responder/session";
 import type { QuickBody } from "@/lib/contracts";
 import { CONSENT_VERSION } from "@/lib/copy";
@@ -29,23 +28,11 @@ export const QUICK: QuickBody = {
 };
 
 /**
- * Resets everything between tests: t.reset() (clock, rate limits, logs), then empties every table
- * except the seeded taxonomy, then forgets the in-memory grouping. The table step works around
- * tests/helpers/context.ts, whose truncateAll currently truncates nothing: in its template literal
- * '\_\_%' loses its backslashes, so "not like '__%'" excludes every table name.
+ * Resets everything between tests: t.reset() empties every table except the seeded taxonomy
+ * (rate-limit buckets and self-answering signals included) and resets the clock and logs.
  */
 export async function resetTestState(t: TestContext): Promise<void> {
   await t.reset();
-  const tables = rowsOf<{ tablename: string }>(
-    await t.ctx.db.execute(
-      sql`select tablename from pg_tables where schemaname = 'public' and left(tablename, 2) <> '__' and tablename <> 'taxonomy'`,
-    ),
-  );
-  if (tables.length > 0) {
-    const list = tables.map(({ tablename }) => `"${tablename}"`).join(", ");
-    await t.ctx.db.execute(sql.raw(`truncate table ${list} restart identity cascade`));
-  }
-  resetGrouping();
 }
 
 export interface TestLink {
@@ -151,22 +138,33 @@ export async function linkStatus(ctx: AppContext, requestId: string): Promise<{ 
   return row;
 }
 
-/** Every row of every table as JSON text, to check that something is stored nowhere at all. */
-export async function databaseText(db: Db): Promise<string> {
+/**
+ * The rate limiter's table. Every counted responder call writes its bucket there, whatever else it
+ * does, so a check that a refused call stored nothing leaves this table out (and checks it separately).
+ */
+export const RATE_LIMIT_TABLE = "rate_limit_buckets";
+
+/**
+ * Every row of every table as JSON text, to check that something is stored nowhere at all. `except`
+ * leaves tables out, for checks that a call changed nothing but its own rate-limit count.
+ */
+export async function databaseText(db: Db, options: { except?: string[] } = {}): Promise<string> {
   const tables = rowsOf<{ tablename: string }>(await db.execute(sql`select tablename from pg_tables where schemaname = 'public'`));
   const parts: string[] = [];
   for (const { tablename } of tables) {
+    if (options.except?.includes(tablename)) continue;
     const rows = rowsOf<{ row: string }>(await db.execute(sql.raw(`select row_to_json(t)::text as row from "${tablename}" t`)));
     parts.push(...rows.map((r) => r.row));
   }
   return parts.join("\n");
 }
 
-/** Row counts per table, to show a call changed nothing. */
-export async function tableCounts(db: Db): Promise<Record<string, number>> {
+/** Row counts per table, to show a call changed nothing. `except` leaves tables out, as for databaseText. */
+export async function tableCounts(db: Db, options: { except?: string[] } = {}): Promise<Record<string, number>> {
   const tables = rowsOf<{ tablename: string }>(await db.execute(sql`select tablename from pg_tables where schemaname = 'public'`));
   const counts: Record<string, number> = {};
   for (const { tablename } of tables) {
+    if (options.except?.includes(tablename)) continue;
     const [row] = rowsOf<{ n: number }>(await db.execute(sql.raw(`select count(*)::int as n from "${tablename}"`)));
     counts[tablename] = row?.n ?? 0;
   }

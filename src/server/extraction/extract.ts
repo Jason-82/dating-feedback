@@ -5,6 +5,7 @@ import { addDays } from "../clock";
 import type { Db } from "../db/client";
 import { interviews, requests, responses, themeItems, users } from "../db/schema";
 import { decryptTranscript, responderAnswers, visibleMessages, type Transcript } from "../interview/transcript";
+import { nextCallHour } from "../llm/ceiling";
 import type { LlmJsonRequest, LlmJsonResult } from "../llm/types";
 import { errorFields } from "../logger";
 import { createSafetyReport } from "../moderation/safety";
@@ -31,6 +32,8 @@ import {
  *   change together or not at all.
  * - A reply that can't be used is retried once with a note saying why; a second failure throws, and
  *   the job runner retries with backoff and calls markExtractionFailed after the last attempt.
+ * - When the app-wide hourly ceiling on model calls is reached (llm/ceiling.ts), the run throws
+ *   ExtractionDeferredError instead: the job waits for the next hour without using up an attempt.
  * - A safety flag from the model stores nothing: the interview is flagged, the response leaves
  *   every report, and moderation gets a safety report with its own copy of the chat.
  *
@@ -52,6 +55,20 @@ export class ExtractionError extends Error {
     super(message);
     this.name = "ExtractionError";
     this.code = code;
+  }
+}
+
+/**
+ * The hourly ceiling on model calls is reached. Not a failure: the job runner queues the job again
+ * for `retryAt`, the start of the next hour, and gives back the attempt.
+ */
+export class ExtractionDeferredError extends Error {
+  readonly retryAt: Date;
+
+  constructor(retryAt: Date) {
+    super("The hourly model-call ceiling has been reached.");
+    this.name = "ExtractionDeferredError";
+    this.retryAt = retryAt;
   }
 }
 
@@ -95,7 +112,8 @@ interface ModelResult {
 /**
  * Job handler for `extract_interview`. Idempotent: an interview whose extraction is done or skipped
  * returns that status untouched. Returns "done" or "skipped"; throws ExtractionError on a retryable
- * failure (the job runner retries with backoff, then calls markExtractionFailed).
+ * failure (the job runner retries with backoff, then calls markExtractionFailed), and
+ * ExtractionDeferredError when the hourly model-call ceiling is reached.
  */
 export async function runExtraction(ctx: AppContext, interviewId: string): Promise<FinishedStatus> {
   const subject = await loadSubject(ctx.db, interviewId, { lock: false });
@@ -203,13 +221,18 @@ type Verdict =
   | { ok: true; result: Omit<ModelResult, "attempts"> }
   | { ok: false; problem: RejectionProblem; note: string };
 
-/** Asks the model, retrying once with a note on why the first reply couldn't be used. */
+/**
+ * Asks the model, retrying once with a note on why the first reply couldn't be used. Over the
+ * hourly ceiling it defers instead: no call can get through before the next hour.
+ */
 async function extractThemes(ctx: AppContext, subject: ExtractionSubject, transcript: Transcript): Promise<ModelResult> {
   const context = contextOf(subject.interview);
   let retryNote: string | null = null;
   for (let attempt = 1; attempt <= EXTRACTION_ATTEMPTS; attempt += 1) {
     const request = buildExtractionRequest(ctx.config, { context, entries: transcript.entries, retryNote });
-    const verdict = judgeResult(await callModel(ctx, subject.interview.id, request), subject, context);
+    const result = await callModel(ctx, subject.interview.id, request);
+    if (!result.ok && result.reason === "over_budget") throw new ExtractionDeferredError(nextCallHour(ctx.clock.now()));
+    const verdict = judgeResult(result, subject, context);
     if (verdict.ok) return { ...verdict.result, attempts: attempt };
     ctx.logger.warn("extraction_reply_rejected", { interview_id: subject.interview.id, attempt, problem: verdict.problem });
     retryNote = verdict.note;
@@ -233,6 +256,8 @@ const FAILURE_NOTES: Record<LlmFailureReason, string> = {
   max_tokens: "it was cut off before the end, so keep paraphrases short",
   provider_error: "the request failed",
   empty: "it was empty",
+  // Never used for a note: an over-budget call defers the job before a retry (extractThemes).
+  over_budget: "the request was not sent",
 };
 
 function retryNote(reason: string): string {

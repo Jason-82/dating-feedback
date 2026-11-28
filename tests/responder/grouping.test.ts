@@ -1,15 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
+import { deleteAccount } from "@/server/account/delete";
 import { HOUR_MS, MINUTE_MS } from "@/server/clock";
+import type { AppContext } from "@/server/context";
+import { createFieldCrypto } from "@/server/crypto/fields";
 import { randomToken } from "@/server/crypto/tokens";
-import { reports, responses } from "@/server/db/schema";
+import { groupingSignals, reports, responses } from "@/server/db/schema";
+import { runCronTick } from "@/server/jobs/runner";
 import { closeLink } from "@/server/responder/close";
 import { prepareInterviewStart } from "@/server/responder/claim";
-import { GROUPING_MAX_ENTRIES, groupResponse, resetGrouping } from "@/server/responder/grouping";
+import { GROUPING_WINDOW_MS } from "@/server/responder/grouping";
+import { giveConsent } from "@/server/responder/session";
 import { submitQuick } from "@/server/responder/quick";
 import { createTestContext, type TestContext } from "../helpers/context";
-import { consent, databaseText, makeLink, QUICK, resetTestState, type TestLink } from "./support";
+import { consent, CONSENT_UNDER_18, databaseText, makeLink, QUICK, resetTestState, type TestLink } from "./support";
 
 // Nothing here signs in, so the owner check's session lookup is stubbed out.
 vi.mock("@/server/auth/sessions", () => ({ SESSION_COOKIE: "sid", peekRequesterSession: async () => null }));
@@ -28,11 +33,29 @@ describe("grouping: the same browser or network answering several of one request
     await t.close();
   });
 
-  /** A fresh device answers the link (quick option) with these signals; returns its response's group id. */
-  async function answer(link: TestLink, signals: { rbCookie?: string; ip?: string }): Promise<string | null> {
+  /**
+   * A fresh device answers the link (quick option) with these signals; returns its response's group
+   * id. `ctx` stands for the app instance that serves it.
+   */
+  async function answer(link: TestLink, signals: { rbCookie?: string; ip?: string }, ctx: AppContext = t.ctx): Promise<string | null> {
+    const resumeToken = await consent(ctx, link.token);
+    await submitQuick(ctx, link.token, { resumeToken, ...signals }, QUICK);
+    return groupOf(link);
+  }
+
+  /** Like `answer`, but returns the device's resume token, for "This wasn't me" or under-18 later. */
+  async function answerKeepingDevice(link: TestLink, signals: { rbCookie?: string; ip?: string }): Promise<string> {
     const resumeToken = await consent(t.ctx, link.token);
     await submitQuick(t.ctx, link.token, { resumeToken, ...signals }, QUICK);
-    return groupOf(link);
+    return resumeToken;
+  }
+
+  async function pooledResponse(link: TestLink): Promise<{ id: string; groupId: string | null } | null> {
+    const [row] = await t.ctx.db
+      .select({ id: responses.id, groupId: responses.responderGroupId })
+      .from(responses)
+      .where(and(eq(responses.requestId, link.requestId), eq(responses.isShadow, false)));
+    return row ?? null;
   }
 
   async function groupOf(link: TestLink, isShadow = false): Promise<string | null> {
@@ -190,7 +213,7 @@ describe("grouping: the same browser or network answering several of one request
     expect(await groupOf(third)).toMatch(UUID);
   });
 
-  it("stores only the random group id: never the cookie, the address or a key", async () => {
+  it("stores the cookie and the address only as keyed hashes, besides the random group id", async () => {
     const first = await makeLink(t.ctx);
     const second = await makeLink(t.ctx, { requesterId: first.requesterId });
     const browser = rb();
@@ -206,6 +229,15 @@ describe("grouping: the same browser or network answering several of one request
     expect(JSON.stringify(t.logger.entries)).not.toContain(browser);
     expect(JSON.stringify(t.logger.entries)).not.toContain(ip);
     expect(await groupOf(first)).toMatch(UUID);
+
+    // Two rows per answer (cookie and network), each a keyed hash scoped to the requester.
+    const signals = await t.ctx.db.select().from(groupingSignals);
+    expect(signals).toHaveLength(4);
+    expect(new Set(signals.map((row) => row.key)).size).toBe(2);
+    for (const row of signals) {
+      expect(row.key).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(row).toMatchObject({ userId: first.requesterId, expiresAt: new Date(t.clock.now().getTime() + GROUPING_WINDOW_MS) });
+    }
   });
 
   it("ignores a malformed browser cookie", async () => {
@@ -215,13 +247,50 @@ describe("grouping: the same browser or network answering several of one request
     expect(await answer(second, { rbCookie: "short" })).toBeNull();
   });
 
-  it("forgets everything on reset, as a restart would", async () => {
+  it("remembers across app instances with the same keys, and only forgets when the newest key changes", async () => {
     const first = await makeLink(t.ctx);
     const browser = rb();
     await answer(first, { rbCookie: browser });
-    resetGrouping();
+
+    // Another instance: its own crypto, made from the same key ring.
+    const sameKeys: AppContext = { ...t.ctx, crypto: createFieldCrypto(t.ctx.config.fieldKeys) };
     const second = await makeLink(t.ctx, { requesterId: first.requesterId });
-    expect(await answer(second, { rbCookie: browser })).toBeNull();
+    expect(await answer(second, { rbCookie: browser }, sameKeys)).toMatch(UUID);
+    expect(await groupOf(first)).toBe(await groupOf(second));
+
+    // A rotated ring (a new key first) keys everything afresh: an earlier answer is no longer matched.
+    const rotated: AppContext = {
+      ...t.ctx,
+      crypto: createFieldCrypto([{ kid: "next", key: Buffer.alloc(32, 9) }, ...t.ctx.config.fieldKeys]),
+    };
+    const third = await makeLink(t.ctx, { requesterId: first.requesterId });
+    expect(await answer(third, { rbCookie: browser }, rotated)).toBeNull();
+  });
+
+  it("uses only the browser cookie when the network signal is switched off", async () => {
+    const browserOnly = await createTestContext({ env: { GROUPING_USE_NETWORK: "false" } });
+    try {
+      const ip = "198.51.100.88";
+      const first = await makeLink(browserOnly.ctx);
+      const answerOn = async (link: TestLink, rbCookie: string) => {
+        const resumeToken = await consent(browserOnly.ctx, link.token);
+        await submitQuick(browserOnly.ctx, link.token, { resumeToken, rbCookie, ip }, QUICK);
+        const [row] = await browserOnly.ctx.db
+          .select({ groupId: responses.responderGroupId })
+          .from(responses)
+          .where(and(eq(responses.requestId, link.requestId), eq(responses.isShadow, false)));
+        return row?.groupId ?? null;
+      };
+      const browser = rb();
+      await answerOn(first, browser);
+      // Same network, new browser: a separate responder, as one person's pretend responders need.
+      expect(await answerOn(await makeLink(browserOnly.ctx, { requesterId: first.requesterId }), rb())).toBeNull();
+      // Same browser: still one responder.
+      expect(await answerOn(await makeLink(browserOnly.ctx, { requesterId: first.requesterId }), browser)).toMatch(UUID);
+      expect(await browserOnly.ctx.db.select().from(groupingSignals)).toHaveLength(3);
+    } finally {
+      await browserOnly.close();
+    }
   });
 
   it("counts an IPv6 /64 as one network, an IPv4-mapped address as its IPv4 one, and a malformed address as none", async () => {
@@ -285,25 +354,118 @@ describe("grouping: the same browser or network answering several of one request
       expect(await responderCount(first!.requesterId)).toBe(2);
     });
 
-    it("still drops the oldest entry first when memory is full, and an answer makes its signals the newest", async () => {
+    it("keeps the window from the latest answer even when the earliest one's has closed", async () => {
+      const browser = rb();
+      const [first, second] = await chain([20 * HOUR_MS], () => ({ rbCookie: browser }));
+      // 25 hours after the first answer and 5 after the second: only the second's window is open.
+      t.clock.advance(5 * HOUR_MS);
+      const third = await answerNewLink(first!.requesterId, { rbCookie: browser });
+      expect(await groupOf(third)).toMatch(UUID);
+      expect(new Set([await groupOf(first!), await groupOf(second!), await groupOf(third)]).size).toBe(1);
+    });
+  });
+
+  /**
+   * A verifier's finding on the in-memory version: it remembered only each signal's latest answer,
+   * so deleting that answer cut the link back to the earlier ones and the next answer counted as a
+   * new responder. Each answer now keeps its own rows (spec: "a browser or network that answered
+   * another of this requester's links in the last 24 hours counts as the same responder").
+   */
+  describe("an answer deleted in between ('This wasn't me', under 18) doesn't break the chain", () => {
+    it("one browser and network: A at 0 h, B at 1 h, 'This wasn't me' on B, C at 2 h: C is the same responder as A", async () => {
+      const signals = { rbCookie: rb(), ip: "198.51.100.50" };
+      const a = await makeLink(t.ctx);
+      const b = await makeLink(t.ctx, { requesterId: a.requesterId });
+      const c = await makeLink(t.ctx, { requesterId: a.requesterId });
+
+      await answerKeepingDevice(a, signals);
+      t.clock.advance(HOUR_MS);
+      const bDevice = await answerKeepingDevice(b, signals);
+      expect((await pooledResponse(a))?.groupId).toMatch(UUID);
+      t.clock.advance(MINUTE_MS);
+      await closeLink(t.ctx, b.token, { resumeToken: bDevice, ...signals }, "wrong_person");
+      expect(await pooledResponse(b)).toBeNull();
+      t.clock.advance(HOUR_MS);
+      await answerKeepingDevice(c, signals);
+
+      expect((await pooledResponse(c))?.groupId).toBe((await pooledResponse(a))?.groupId);
+      expect(await responderCount(a.requesterId)).toBe(1);
+    });
+
+    it("repeated: A, B, burn B, C, D, burn D, E within 5 hours from one browser and network stay one responder", async () => {
+      const signals = { rbCookie: rb(), ip: "198.51.100.51" };
       const first = await makeLink(t.ctx);
-      const [browserA, browserB] = [rb(), rb()];
-      await answer(first, { rbCookie: browserA });
-      await answerNewLink(first.requesterId, { rbCookie: browserB });
-      // Fill the memory to the cap with other browsers' answers. None of them matches, so none
-      // touches the database, and their response ids don't need to exist.
-      for (let entries = 2; entries < GROUPING_MAX_ENTRIES; entries += 1) {
-        await groupResponse(t.ctx, { requesterId: first.requesterId, responseId: randomUUID(), rbCookie: rb() });
+      const [b, c, d, e] = [
+        await makeLink(t.ctx, { requesterId: first.requesterId }),
+        await makeLink(t.ctx, { requesterId: first.requesterId }),
+        await makeLink(t.ctx, { requesterId: first.requesterId }),
+        await makeLink(t.ctx, { requesterId: first.requesterId }),
+      ];
+      await answerKeepingDevice(first, signals);
+      for (const [burn, keep] of [
+        [b, c],
+        [d, e],
+      ] as const) {
+        t.clock.advance(HOUR_MS);
+        const device = await answerKeepingDevice(burn!, signals);
+        await closeLink(t.ctx, burn!.token, { resumeToken: device, ...signals }, "wrong_person");
+        t.clock.advance(HOUR_MS);
+        await answerKeepingDevice(keep!, signals);
       }
+      expect(await responderCount(first.requesterId)).toBe(1);
+      expect(new Set(await Promise.all([first, c!, e!].map(async (link) => (await pooledResponse(link))?.groupId))).size).toBe(1);
+    });
 
-      // Browser A answers again: its entry is refreshed, which leaves B's as the oldest.
-      const again = await answerNewLink(first.requesterId, { rbCookie: browserA });
-      expect(await groupOf(again)).toBe(await groupOf(first));
-      // One more signal is one too many: B's entry goes, A's stays.
-      await groupResponse(t.ctx, { requesterId: first.requesterId, responseId: randomUUID(), rbCookie: rb() });
+    it("the same when the answer in between is deleted because its device said it is under 18", async () => {
+      const signals = { rbCookie: rb(), ip: "198.51.100.52" };
+      const a = await makeLink(t.ctx);
+      const b = await makeLink(t.ctx, { requesterId: a.requesterId });
+      const c = await makeLink(t.ctx, { requesterId: a.requesterId });
+      await answerKeepingDevice(a, signals);
+      t.clock.advance(HOUR_MS);
+      const bDevice = await answerKeepingDevice(b, signals);
+      await giveConsent(t.ctx, b.token, CONSENT_UNDER_18, { resumeToken: bDevice, ...signals });
+      expect(await pooledResponse(b)).toBeNull();
+      t.clock.advance(HOUR_MS);
+      await answerKeepingDevice(c, signals);
+      expect(await responderCount(a.requesterId)).toBe(1);
+    });
+  });
 
-      expect(await groupOf(await answerNewLink(first.requesterId, { rbCookie: browserB }))).toBeNull();
-      expect(await groupOf(await answerNewLink(first.requesterId, { rbCookie: browserA }))).toBe(await groupOf(first));
+  describe("what it keeps, and for how long", () => {
+    it("is deleted by the job tick once its 24 hours are up, and not before", async () => {
+      const first = await makeLink(t.ctx);
+      await answer(first, { rbCookie: rb(), ip: "203.0.113.30" });
+      t.clock.advance(GROUPING_WINDOW_MS - 1);
+      await runCronTick(t.ctx, { handlers: {} });
+      expect(await t.ctx.db.select().from(groupingSignals)).toHaveLength(2);
+
+      t.clock.advance(1);
+      await runCronTick(t.ctx, { handlers: {} });
+      expect(await t.ctx.db.select().from(groupingSignals)).toHaveLength(0);
+      // The group id stays on the responses; only the keyed hashes go.
+      expect(await pooledResponse(first)).not.toBeNull();
+    });
+
+    it("goes with the account", async () => {
+      const first = await makeLink(t.ctx);
+      const other = await makeLink(t.ctx);
+      const browser = rb();
+      await answer(first, { rbCookie: browser });
+      await answerNewLink(first.requesterId, { rbCookie: browser });
+      await answer(other, { rbCookie: browser });
+
+      expect(await deleteAccount(t.ctx, first.requesterId)).toEqual({ deleted: true });
+      const left = await t.ctx.db.select().from(groupingSignals);
+      expect(left.map((row) => row.userId)).toEqual([other.requesterId]);
+    });
+
+    it("goes with its response", async () => {
+      const first = await makeLink(t.ctx);
+      const device = await answerKeepingDevice(first, { rbCookie: rb(), ip: "203.0.113.31" });
+      expect(await t.ctx.db.select().from(groupingSignals)).toHaveLength(2);
+      await closeLink(t.ctx, first.token, { resumeToken: device }, "wrong_person");
+      expect(await t.ctx.db.select().from(groupingSignals)).toHaveLength(0);
     });
   });
 

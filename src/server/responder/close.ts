@@ -23,7 +23,7 @@ import { deleteDeviceData, findDeviceSession, type ResponderDevice, type Respond
 export type CloseReason = z.infer<typeof CloseBody>["reason"];
 
 export async function closeLink(ctx: AppContext, token: string, device: ResponderDevice, reason: CloseReason): Promise<{ ok: true }> {
-  countResponderCall(ctx, hashToken(token), device);
+  await countResponderCall(ctx, hashToken(token), device);
   if (reason !== "wrong_person" && reason !== "stop") throw new AppError("bad_request", "Invalid request: reason.");
   const link = await requireLiveLink(ctx, token, device.ownerSessionToken);
   if (reason === "wrong_person") {

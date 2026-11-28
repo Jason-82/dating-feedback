@@ -3,8 +3,9 @@
  *
  * With the embedded database (development), background jobs (extraction, reminders, transcript
  * deletion, monthly reports) run inside the web server, because a separate worker can't share
- * PGlite's data directory. In production they run in `npm run worker` (RUN_JOBS_IN_PROCESS=false),
- * and this does nothing.
+ * PGlite's data directory. With a database URL they run elsewhere and this does nothing: on Vercel,
+ * whose instances don't outlive their requests, Vercel Cron calls /api/cron/tick every minute; on
+ * other hosts, `npm run worker` runs them.
  *
  * Only the Node.js runtime may start it: the loop needs database drivers and long-lived timers. The
  * import sits inside the runtime check, as the Next.js docs show, so the Edge bundle never includes

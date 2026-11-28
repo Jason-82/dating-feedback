@@ -1,13 +1,16 @@
 import { loadConfig, type AppConfig } from "../config";
 import { getAppContext, type AppContext } from "../context";
 import { errorFields } from "../logger";
+import { purgeShortLivedRows } from "../retention/maintenance";
 import { runDueJobs, type RunDueJobsOptions } from "./runner";
 import { scheduleDueWork } from "./scheduler";
 
 /**
- * The job loop: every few seconds, schedule due periodic work and run due jobs. It runs in the
- * worker process (scripts/worker.ts) or, in development with the embedded database, inside the
- * Next.js server (src/instrumentation.ts), where it is started at most once per process.
+ * The job loop: every few seconds, schedule due periodic work, run due jobs and delete expired
+ * short-lived rows. It runs in the worker process (scripts/worker.ts) or, in development with the
+ * embedded database, inside the Next.js server (src/instrumentation.ts), where it is started at most
+ * once per process. Never on Vercel, whose instances don't live between requests: there the cron
+ * endpoint runs the same work every minute (runCronTick).
  */
 
 export const DEFAULT_LOOP_INTERVAL_MS = 5000;
@@ -42,6 +45,8 @@ export function startJobLoop(ctx: AppContext, options: JobLoopOptions = {}): Sto
     try {
       await scheduleDueWork(ctx);
       const result = await runDueJobs(ctx, { limit: BATCH_LIMIT, handlers: options.handlers, shouldContinue: () => !stopping });
+      // Logs and swallows its own failures, so it never makes the tick fail.
+      await purgeShortLivedRows(ctx);
       return result.claimed >= BATCH_LIMIT;
     } catch (error) {
       ctx.logger.error("job_loop_tick_failed", errorFields(error));
@@ -95,7 +100,8 @@ export interface InProcessLoopOptions {
 
 /**
  * Starts the job loop inside this server process when the config says jobs run in-process (the
- * default with the embedded database, which a separate worker can't share) and this isn't a build.
+ * default with the embedded database, which a separate worker can't share; never with a database
+ * URL unless RUN_JOBS_IN_PROCESS says so, and never on Vercel) and this isn't a build.
  * The loop uses the process-wide context, so it shares the server's one database handle (two PGlite
  * instances on one data directory would corrupt it). Returns the running loop's stop function, or null
  * if jobs don't run here. A failed start (the database didn't open) is not remembered, so a later

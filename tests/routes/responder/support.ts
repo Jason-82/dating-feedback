@@ -1,5 +1,4 @@
 import { createSession, SESSION_COOKIE } from "@/server/auth";
-import { resetGrouping } from "@/server/responder/grouping";
 import { BROWSER_COOKIE, resumeCookieName } from "@/server/responder";
 import { GET as getState } from "@/app/api/r/[token]/route";
 import { POST as postClose } from "@/app/api/r/[token]/close/route";
@@ -158,10 +157,9 @@ export function setCookies(headers: Headers): ParsedSetCookie[] {
   return headers.getSetCookie().map(parseSetCookie);
 }
 
-/** t.reset() (tables, clock, rate limits, logs) plus the in-memory self-answering check. */
+/** t.reset(): every table (rate-limit buckets and self-answering signals included), the clock and logs. */
 export async function resetAll(t: TestContext): Promise<void> {
   await t.reset();
-  resetGrouping();
 }
 
 export interface TestLink {

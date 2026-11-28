@@ -24,7 +24,7 @@ type DeviceProgress = NonNullable<LiveState["session"]>;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
 export async function getResponderState(ctx: AppContext, token: string, device: ResponderDevice = {}): Promise<ResponderState> {
-  countResponderCall(ctx, hashToken(token), device);
+  await countResponderCall(ctx, hashToken(token), device);
   const resolved = await lookupLink(ctx, token);
   if (resolved.status !== "live") return resolved.status === "expired" ? { state: "expired" } : { state: "closed" };
 

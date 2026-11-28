@@ -5,6 +5,7 @@
  * Implementations:
  * - `anthropic.ts`: Claude through the official Anthropic SDK, with structured JSON output.
  * - `fake.ts`: deterministic, scripted responses for tests and for running locally without an API key.
+ * - `ceiling.ts`: wraps either one (ctx.llm always has it) to cap model calls app-wide per hour.
  *
  * Callers own validation: an `ok` result only means the provider returned text. Parse it and
  * validate it against the schema yourself, then retry or fall back as the spec says.
@@ -28,7 +29,8 @@ export type LlmJsonResult =
   | { ok: true; text: string; model: string; latencyMs: number }
   | {
       ok: false;
-      reason: "refusal" | "timeout" | "max_tokens" | "provider_error" | "empty";
+      /** over_budget: the hourly ceiling on model calls was reached, so the provider wasn't called (ceiling.ts). */
+      reason: "refusal" | "timeout" | "max_tokens" | "provider_error" | "empty" | "over_budget";
       latencyMs: number;
       /** Non-sensitive detail for logs (an error class or stop reason). Never includes prompt or output text. */
       detail?: string;

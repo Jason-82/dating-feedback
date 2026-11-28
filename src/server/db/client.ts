@@ -1,6 +1,8 @@
 import path from "node:path";
 import { mkdirSync } from "node:fs";
+import type { ConnectionOptions } from "node:tls";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import { errorFields, silentLogger, type Logger } from "../logger";
 import * as schema from "./schema";
 
 /**
@@ -10,6 +12,12 @@ import * as schema from "./schema";
  *
  * Services take a `Db` and must only use features both drivers support (they share the
  * Postgres SQL dialect, so in practice: everything except LISTEN/NOTIFY and extensions).
+ *
+ * In production the runtime URL is Supabase's transaction pooler, which hands each transaction (or
+ * each statement outside one) to whichever server connection is free. So nothing may rely on a
+ * session outlasting a transaction: no session-level advisory locks, LISTEN/NOTIFY, SET outside a
+ * transaction or named prepared statements. The app uses none (drizzle sends unnamed statements,
+ * and row locks are taken inside transactions); keep it that way.
  */
 export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
 
@@ -19,13 +27,38 @@ export interface DbHandle {
   close(): Promise<void>;
 }
 
+export interface OpenDatabaseOptions {
+  databaseUrl: string | null;
+  pgliteDataDir: string;
+  /** PEM certificate(s) to verify a remote server against (config.databaseSslCa). */
+  sslCa?: string | null;
+  /** Gets the one warning about an unverified TLS connection, and idle-connection errors. */
+  logger?: Logger;
+}
+
 export const MIGRATIONS_FOLDER = path.join(process.cwd(), "drizzle");
 
-export async function openDatabase(options: { databaseUrl: string | null; pgliteDataDir: string }): Promise<DbHandle> {
+/**
+ * Pool settings for serverless functions: each instance keeps at most a few connections and drops
+ * idle ones quickly, because instances are many and short-lived and the pooler in front of the
+ * database does the sharing. A connection that can't be made within the timeout fails the request
+ * instead of holding it until the host kills it.
+ */
+export const POOL_LIMITS = { max: 3, idleTimeoutMillis: 5_000, connectionTimeoutMillis: 10_000 } as const;
+
+export async function openDatabase(options: OpenDatabaseOptions): Promise<DbHandle> {
+  const logger = options.logger ?? silentLogger;
   if (options.databaseUrl) {
     const { Pool } = await import("pg");
     const { drizzle } = await import("drizzle-orm/node-postgres");
-    const pool = new Pool({ connectionString: options.databaseUrl, max: 10 });
+    const connection = pgConnection(options.databaseUrl, options.sslCa ?? null);
+    // Supabase's pooler certificate isn't in Node's default trust store, so without the CA the
+    // connection is encrypted but the server isn't verified.
+    if (connection.ssl && !connection.verified) logger.warn("database_tls_unverified");
+    const pool = new Pool({ connectionString: connection.connectionString, ssl: connection.ssl, ...POOL_LIMITS });
+    // An idle connection the server or pooler closes emits an error on the pool; unhandled, it
+    // would crash the process. The pool drops that connection and opens a new one when needed.
+    pool.on("error", (error) => logger.warn("database_idle_connection_error", errorFields(error)));
     const db = drizzle({ client: pool, schema }) as unknown as Db;
     return { db, kind: "pg", close: () => pool.end() };
   }
@@ -38,6 +71,41 @@ export async function openDatabase(options: { databaseUrl: string | null; pglite
   await client.waitReady;
   const db = drizzle({ client, schema }) as unknown as Db;
   return { db, kind: "pglite", close: () => client.close() };
+}
+
+export interface PgConnection {
+  /** The URL without its ssl* parameters. */
+  connectionString: string;
+  /** node-postgres's `ssl` option: false for a local server, TLS options otherwise. */
+  ssl: false | ConnectionOptions;
+  /** Whether the server's certificate is checked (against `sslCa`). */
+  verified: boolean;
+}
+
+/**
+ * How node-postgres connects to `databaseUrl`: TLS for every server that isn't on this machine,
+ * verified against `sslCa` when it is given, otherwise encrypted without verification. The URL's
+ * own ssl parameters (sslmode, sslrootcert, ...) are removed first: node-postgres lets them override
+ * the `ssl` option, and it reads sslmode=require, which Supabase's connection strings carry, as
+ * verify-full against Node's default trust store, which fails for Supabase's pooler.
+ */
+export function pgConnection(databaseUrl: string, sslCa: string | null): PgConnection {
+  const url = new URL(databaseUrl);
+  for (const name of [...url.searchParams.keys()]) {
+    if (name.startsWith("ssl") || name === "uselibpqcompat") url.searchParams.delete(name);
+  }
+  const connectionString = url.toString();
+  if (isLocalServer(url)) return { connectionString, ssl: false, verified: false };
+  if (sslCa) return { connectionString, ssl: { ca: sslCa, rejectUnauthorized: true }, verified: true };
+  return { connectionString, ssl: { rejectUnauthorized: false }, verified: false };
+}
+
+/** A server on this machine: a loopback host, or a Unix socket (no host, or a host that is a directory path). */
+function isLocalServer(url: URL): boolean {
+  const host = url.searchParams.get("host") ?? decodeURIComponent(url.hostname);
+  if (host === "" || host.startsWith("/")) return true;
+  const bare = host.replace(/^\[(.*)\]$/, "$1").toLowerCase();
+  return bare === "localhost" || bare === "::1" || /^127(?:\.\d{1,3}){3}$/.test(bare);
 }
 
 /** Applies committed SQL migrations from ./drizzle. Safe to run repeatedly. */

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { loadConfig } from "../src/server/config";
 import { migrateDatabase, openDatabase } from "../src/server/db/client";
 import { staffUsers } from "../src/server/db/schema";
+import { consoleLogger } from "../src/server/logger";
 
 // Adds a staff member (moderation console access): npm run staff:add -- someone@example.com [admin]
 // They sign in at /staff/login with an email link.
@@ -13,7 +14,12 @@ async function main() {
     process.exit(1);
   }
   const config = loadConfig();
-  const handle = await openDatabase({ databaseUrl: config.databaseUrl, pgliteDataDir: config.pgliteDataDir });
+  const handle = await openDatabase({
+    databaseUrl: config.databaseUrl,
+    pgliteDataDir: config.pgliteDataDir,
+    sslCa: config.databaseSslCa,
+    logger: consoleLogger,
+  });
   try {
     if (handle.kind === "pglite") await migrateDatabase(handle);
     await handle.db

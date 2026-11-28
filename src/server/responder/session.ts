@@ -33,9 +33,9 @@ export { isBrowserCookieValue };
  * random token; the database keeps only its hash, the consent version and the time. Nothing here
  * identifies the device or the person.
  *
- * The "rb" browser cookie is a separate random value that only in-memory checks read: the
- * self-answering check (grouping.ts), and the rate limits when a request has no usable IP address
- * (link.ts). It is never stored server-side.
+ * The "rb" browser cookie is a separate random value that only two checks read: the self-answering
+ * check (grouping.ts), and the rate limits when a request has no usable IP address (link.ts). The
+ * server keeps it only as a keyed hash inside their short-lived rows, never the value itself.
  */
 
 export type ResponderSessionRow = typeof responderSessions.$inferSelect;
@@ -52,8 +52,8 @@ export interface DeviceCookies {
 }
 
 /**
- * What tells clients apart in memory: the rate limits' key (link.ts) and the self-answering check
- * (grouping.ts). Never stored or logged.
+ * What tells clients apart, for the rate limits' key (link.ts) and the self-answering check
+ * (grouping.ts). Used in memory only, to make keyed hashes: never stored or logged as they are.
  */
 export interface DeviceSignals {
   rbCookie?: string;
@@ -103,7 +103,7 @@ export async function giveConsent(
   body: ConsentInput,
   device: ResponderDevice = {},
 ): Promise<ConsentOutcome> {
-  countResponderCall(ctx, hashToken(token), device);
+  await countResponderCall(ctx, hashToken(token), device);
   const link = await requireLiveLink(ctx, token, device.ownerSessionToken);
   if (body.consentVersion !== CONSENT_VERSION) {
     throw new AppError("bad_request", "This page is out of date. Please reload it and try again.");
@@ -133,7 +133,7 @@ export async function requireResponderSession(
   token: string,
   device: ResponderDevice = {},
 ): Promise<ResponderSessionContext> {
-  countResponderCall(ctx, hashToken(token), device);
+  await countResponderCall(ctx, hashToken(token), device);
   return loadResponderSession(ctx, token, device);
 }
 
@@ -226,9 +226,9 @@ export function clearResumeCookie(ctx: Pick<AppContext, "config">, token: string
 }
 
 /**
- * Set-Cookie for the "rb" browser cookie: a random value, 30 days. Read only to pick in-memory keys:
- * the self-answering check (grouping.ts), and the rate-limit budget when a request has no usable IP
- * (link.ts). Never stored.
+ * Set-Cookie for the "rb" browser cookie: a random value, 30 days. Read only to make keyed hashes:
+ * for the self-answering check (grouping.ts), and for the rate-limit budget when a request has no
+ * usable IP (link.ts). The value itself is never stored.
  */
 export function browserCookie(ctx: Pick<AppContext, "config">, value: string = randomToken(BROWSER_COOKIE_BYTES)): string {
   return serializeCookie(BROWSER_COOKIE, value, {

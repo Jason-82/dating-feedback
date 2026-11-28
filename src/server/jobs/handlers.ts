@@ -1,7 +1,7 @@
 import type { AppContext } from "../context";
 import { sendStaffSignInLink } from "../auth/magic-link";
 import { sendNoReplyReminder } from "../dates/reminders";
-import { markExtractionFailed, runExtraction } from "../extraction/extract";
+import { ExtractionDeferredError, markExtractionFailed, runExtraction } from "../extraction/extract";
 import { sweepStaleInterviews } from "../interview/service";
 import { InvalidNoticePayloadError, sendModerationNotice } from "../moderation/actions";
 import { isPeriod } from "../reports/periods";
@@ -20,6 +20,8 @@ import { isUtcDay } from "./scheduler";
  * - Throwing an ordinary error retries the job with backoff; after its last attempt the runner calls
  *   `onFinalFailure`, so the subject can be left in a terminal state.
  * - Throwing a PermanentJobError (a malformed payload) fails the job at once: no retry could succeed.
+ * - Throwing a DeferJobError queues the job again for a later time and gives back its attempt: the
+ *   work can't run yet, but nothing failed (extraction while the hourly model-call ceiling is reached).
  *
  * Payloads hold ids only (CLAUDE.md: Jobs). Every id is checked before it reaches a query (here, or
  * by the moderation module's own payload schema), so a malformed one is a recorded failure rather
@@ -41,6 +43,17 @@ export class PermanentJobError extends Error {
   }
 }
 
+/** The job can't run until `runAt`. The runner queues it again for then, without using up an attempt. */
+export class DeferJobError extends Error {
+  readonly runAt: Date;
+
+  constructor(runAt: Date) {
+    super("The job was deferred.");
+    this.name = "DeferJobError";
+    this.runAt = runAt;
+  }
+}
+
 /** A payload field is missing or malformed. Names the field (a fixed key), never its value. */
 export class InvalidJobPayloadError extends PermanentJobError {
   readonly field: string;
@@ -55,7 +68,12 @@ export class InvalidJobPayloadError extends PermanentJobError {
 export const jobHandlers: JobHandlers = {
   extract_interview: {
     async run(ctx, job) {
-      await runExtraction(ctx, uuidField(job, "interviewId"));
+      try {
+        await runExtraction(ctx, uuidField(job, "interviewId"));
+      } catch (error) {
+        if (error instanceof ExtractionDeferredError) throw new DeferJobError(error.retryAt);
+        throw error;
+      }
     },
     // The interview adds no theme items, its response can complete through its quick part, and its
     // transcript gets its normal purge time.

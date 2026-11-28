@@ -1,10 +1,24 @@
+import { lte, sql } from "drizzle-orm";
 import type { Clock } from "./clock";
+import type { Db } from "./db/client";
+import { rateLimitBuckets } from "./db/schema";
 
 /**
- * In-memory fixed-window rate limiter (spec: "IP addresses: never stored; rate limiting uses a
- * 24-hour in-memory window"). Keys live only in process memory and expire with their window,
- * so nothing (including IP addresses) is ever written to disk. Per-instance only: acceptable for
- * the MVP. Callers should hash or prefix keys so a key never contains a raw token.
+ * Fixed-window rate limits, kept in Postgres (rate_limit_buckets) so every app instance counts
+ * against the same windows: on a serverless host each request may run on a different, short-lived
+ * instance, and a count kept in process memory would neither survive nor be shared.
+ *
+ * - A hit is one atomic upsert: it counts the call, or starts a new window when the stored one has
+ *   ended (reset_at <= now), and returns the count and the window's end. Concurrent hits on one key
+ *   queue on its row lock, so none is lost, and keys never share rows, so one client's hits never
+ *   wait on, or show in, another key's window.
+ * - "Now" is ctx.clock, never the database's now(), so tests (and a test environment's clock) set it.
+ * - Keys are a purpose prefix plus keyed hashes (ctx.crypto.keyedHash): no IP address, cookie, email
+ *   or link token is ever stored (spec: IP addresses are never stored). Callers build them.
+ * - Expired buckets are deleted on every job tick (purgeExpiredRateLimits).
+ *
+ * Call hit() outside any transaction: it writes through the app's own connection, which on embedded
+ * PGlite an open transaction holds.
  */
 export interface RateLimitResult {
   allowed: boolean;
@@ -13,44 +27,47 @@ export interface RateLimitResult {
 }
 
 export interface RateLimiter {
-  hit(key: string, limit: number, windowMs: number): RateLimitResult;
-  reset(): void;
+  hit(key: string, limit: number, windowMs: number): Promise<RateLimitResult>;
 }
 
 const MAX_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-export function createRateLimiter(clock: Clock): RateLimiter {
-  const buckets = new Map<string, { count: number; resetAt: number }>();
-  let lastSweep = 0;
-
-  function sweep(now: number) {
-    if (now - lastSweep < 60_000) return;
-    lastSweep = now;
-    for (const [key, bucket] of buckets) {
-      if (bucket.resetAt <= now) buckets.delete(key);
-    }
-  }
-
+export function createRateLimiter(deps: { db: Db; clock: Clock }): RateLimiter {
   return {
-    hit(key, limit, windowMs) {
+    async hit(key, limit, windowMs) {
       if (windowMs > MAX_WINDOW_MS) throw new Error("Rate-limit windows are capped at 24 hours");
-      const now = clock.now().getTime();
-      sweep(now);
-      let bucket = buckets.get(key);
-      if (!bucket || bucket.resetAt <= now) {
-        bucket = { count: 0, resetAt: now + windowMs };
-        buckets.set(key, bucket);
-      }
-      bucket.count += 1;
+      const now = deps.clock.now();
+      const resetAt = new Date(now.getTime() + windowMs);
+      const windowOver = sql`${rateLimitBuckets.resetAt} <= ${now}`;
+      const [bucket] = await deps.db
+        .insert(rateLimitBuckets)
+        .values({ key, count: 1, resetAt })
+        .onConflictDoUpdate({
+          target: rateLimitBuckets.key,
+          set: {
+            // Counting stops one past the limit: every later hit is refused all the same, and a flood
+            // of hits can't overflow the column.
+            count: sql`case when ${windowOver} then 1 else least(${rateLimitBuckets.count} + 1, ${limit + 1}) end`,
+            resetAt: sql`case when ${windowOver} then ${resetAt} else ${rateLimitBuckets.resetAt} end`,
+          },
+        })
+        .returning({ count: rateLimitBuckets.count, resetAt: rateLimitBuckets.resetAt });
+      if (!bucket) throw new Error("rate-limit upsert returned no row");
       const allowed = bucket.count <= limit;
       return {
         allowed,
         remaining: Math.max(0, limit - bucket.count),
-        retryAfterMs: allowed ? 0 : bucket.resetAt - now,
+        retryAfterMs: allowed ? 0 : bucket.resetAt.getTime() - now.getTime(),
       };
     },
-    reset() {
-      buckets.clear();
-    },
   };
+}
+
+/** Deletes buckets whose window has ended (a hit on one would start a new window anyway). Returns how many. */
+export async function purgeExpiredRateLimits(ctx: { db: Db; clock: Clock }): Promise<number> {
+  const deleted = await ctx.db
+    .delete(rateLimitBuckets)
+    .where(lte(rateLimitBuckets.resetAt, ctx.clock.now()))
+    .returning({ key: rateLimitBuckets.key });
+  return deleted.length;
 }

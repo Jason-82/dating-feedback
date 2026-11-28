@@ -28,7 +28,7 @@ export async function fileSafetyReport(ctx: AppContext, token: string, device: R
   if (!link) throw new AppError("not_found", "This link doesn't exist.");
   if (await isLinkOwner(ctx, link, device.ownerSessionToken)) throw ownerPreviewRefusal();
   const report = parseSafetyReport(body);
-  countSafetyReport(ctx, link.tokenHash, device);
+  await countSafetyReport(ctx, link.tokenHash, device);
 
   // One transaction: a report is never filed without its exclusion, or the other way round. A
   // released response is never excluded (excludeResponse leaves it as released).

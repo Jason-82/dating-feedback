@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import type { AppContext } from "@/server/context";
 import { MINUTE_MS, HOUR_MS, DAY_MS } from "@/server/clock";
 import { hashToken } from "@/server/crypto/tokens";
-import { authMagicLinks, authSessions, jobs, staffUsers, users } from "@/server/db/schema";
+import { authMagicLinks, authSessions, jobs, rateLimitBuckets, staffUsers, users } from "@/server/db/schema";
 import type { EmailMessage } from "@/server/email/types";
 import { isAppError } from "@/server/errors";
 import { runDueJobs } from "@/server/jobs/runner";
@@ -371,7 +371,6 @@ describe("magic links", () => {
             keys.push(key);
             return t.ctx.rateLimiter.hit(key, limit, windowMs);
           },
-          reset: () => t.ctx.rateLimiter.reset(),
         },
       };
       await requestMagicLink(spyCtx, { email: "private@example.com", purpose: "requester", ip: IP });
@@ -382,6 +381,10 @@ describe("magic links", () => {
         expect(key).not.toContain("private@example.com");
         expect(key).not.toContain(hashToken(IP));
       }
+      // The shared bucket table holds exactly those keys: a purpose and a keyed hash, nothing else.
+      const stored = await t.ctx.db.select({ key: rateLimitBuckets.key }).from(rateLimitBuckets);
+      expect(stored.map((row) => row.key).sort()).toEqual([...keys].sort());
+      expect(keys.map((key) => key.slice(0, key.lastIndexOf(":"))).sort()).toEqual(["magic-link:email:requester", "magic-link:ip"]);
     });
   });
 

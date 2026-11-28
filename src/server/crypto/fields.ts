@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from "node:crypto";
 
 /**
  * Field-level encryption for sensitive columns (date labels, transcripts, paraphrases,
@@ -10,6 +10,9 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
  *
  * Envelope format (all parts base64url): `v1.<kid>.<iv>.<ciphertext>.<tag>`.
  * The key ring's first key encrypts; any key in the ring can decrypt, which allows rotation.
+ *
+ * The same ring also keys `keyedHash`, which rate limits and the self-answering check use to match
+ * an IP address, cookie or email across app instances without storing it.
  */
 
 export interface FieldAad {
@@ -28,12 +31,29 @@ export interface FieldCrypto {
   decrypt(envelope: string, aad: FieldAad): string;
   encryptJson(value: unknown, aad: FieldAad): string;
   decryptJson<T>(envelope: string, aad: FieldAad): T;
+  /**
+   * HMAC-SHA-256 of `value` under a secret derived from the newest key, as base64url. Every app
+   * instance with the same key ring gets the same result, so it can key shared state (rate-limit
+   * buckets, the self-answering check) by an IP address, cookie or email without storing it, and
+   * without the key the result can't be reversed by hashing guesses (a bare hash of an IPv4 address
+   * falls to a 2^32 search). `namespace` (lower case, digits, "-" and ":") separates purposes: the
+   * same value hashes differently in each.
+   */
+  keyedHash(namespace: string, value: string): string;
   /** The kid new values are encrypted with. */
   readonly activeKid: string;
 }
 
 const VERSION = "v1";
 const KID_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
+
+/**
+ * HKDF info for the keyed-hash secret. Deriving a separate secret keeps the HMAC and AES-GCM from
+ * ever sharing key material. Rotating the newest key (or changing this label) changes every keyed
+ * hash: rate-limit windows and the self-answering memory start over, which only forgets.
+ */
+const KEYED_HASH_LABEL = "dating-feedback/keyed-hash/v1";
+const NAMESPACE_PATTERN = /^[a-z][a-z0-9-]*(?::[a-z0-9-]+)*$/;
 
 export class FieldDecryptError extends Error {
   constructor(reason: string) {
@@ -97,12 +117,21 @@ export function createFieldCrypto(keys: FieldKey[]): FieldCrypto {
     }
   }
 
+  const keyedHashSecret = Buffer.from(hkdfSync("sha256", active.key, Buffer.alloc(0), KEYED_HASH_LABEL, 32));
+
+  function keyedHash(namespace: string, value: string): string {
+    if (!NAMESPACE_PATTERN.test(namespace)) throw new Error("Invalid keyed-hash namespace");
+    // The namespace can't contain NUL, so the NUL after it keeps every (namespace, value) pair distinct.
+    return createHmac("sha256", keyedHashSecret).update(`${namespace}\u0000`, "utf8").update(value, "utf8").digest("base64url");
+  }
+
   return {
     activeKid: active.kid,
     encrypt,
     decrypt,
     encryptJson: (value, aad) => encrypt(JSON.stringify(value), aad),
     decryptJson: <T>(envelope: string, aad: FieldAad) => JSON.parse(decrypt(envelope, aad)) as T,
+    keyedHash,
   };
 }
 

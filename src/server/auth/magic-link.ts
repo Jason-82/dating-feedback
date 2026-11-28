@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { and, eq, gt, isNotNull, isNull, lte, or } from "drizzle-orm";
 import { MagicLinkBody } from "@/lib/contracts";
 import type { AppContext } from "../context";
@@ -32,7 +32,8 @@ import {
  *   out of access logs and Referer headers, and email scanners that prefetch links can't use it up.
  *   The verify page reads the fragment and POSTs it after a tap.
  * - Only the token's hash is stored. Links work once and expire after 15 minutes.
- * - Rate limits are in memory only, keyed by keyed hashes: no IP address or email is kept for them.
+ * - Rate limits are kept in Postgres, shared by every app instance, under keyed hashes
+ *   (ctx.crypto.keyedHash): no IP address or email is stored for them.
  */
 
 export type MagicLinkPurpose = "requester" | "staff";
@@ -66,8 +67,8 @@ export async function requestMagicLink(
   if (!MagicLinkBody.shape.email.safeParse(email).success) {
     throw new AppError("bad_request", "Enter a valid email address.");
   }
-  enforceIpLimit(ctx, input.ip, input.purpose);
-  if (!withinEmailLimit(ctx, email, input.purpose)) {
+  await enforceIpLimit(ctx, input.ip, input.purpose);
+  if (!(await withinEmailLimit(ctx, email, input.purpose))) {
     ctx.logger.warn("magic_link_rate_limited", { purpose: input.purpose, scope: "email" });
     return;
   }
@@ -136,9 +137,9 @@ export async function purgeSpentMagicLinks(ctx: AppContext): Promise<number> {
  * Per-IP limit, shared by requester and staff requests. Checked before the per-email limit, so a
  * caller who is already over doesn't also use up the target address's allowance.
  */
-function enforceIpLimit(ctx: AppContext, ip: string, purpose: MagicLinkPurpose): void {
+async function enforceIpLimit(ctx: AppContext, ip: string, purpose: MagicLinkPurpose): Promise<void> {
   const { limit, windowMs } = MAGIC_LINK_LIMITS.perIp;
-  const result = ctx.rateLimiter.hit(rateLimitKey("magic-link:ip", ip), limit, windowMs);
+  const result = await ctx.rateLimiter.hit(rateLimitKey(ctx, "magic-link:ip", ip), limit, windowMs);
   if (result.allowed) return;
   ctx.logger.warn("magic_link_rate_limited", { purpose, scope: "ip" });
   throw new AppError("rate_limited", "Too many sign-in requests. Please try again later.", {
@@ -147,9 +148,9 @@ function enforceIpLimit(ctx: AppContext, ip: string, purpose: MagicLinkPurpose):
 }
 
 /** Per-address limit, counted separately per purpose so requester traffic can't lock a moderator out. */
-function withinEmailLimit(ctx: AppContext, email: string, purpose: MagicLinkPurpose): boolean {
+async function withinEmailLimit(ctx: AppContext, email: string, purpose: MagicLinkPurpose): Promise<boolean> {
   const { limit, windowMs } = MAGIC_LINK_LIMITS.perEmail;
-  return ctx.rateLimiter.hit(rateLimitKey(`magic-link:email:${purpose}`, email), limit, windowMs).allowed;
+  return (await ctx.rateLimiter.hit(rateLimitKey(ctx, `magic-link:email:${purpose}`, email), limit, windowMs)).allowed;
 }
 
 /**
@@ -267,17 +268,12 @@ function linkExpiredError(): AppError {
 // Rate-limit keys
 // ---------------------------------------------------------------------------
 
-const RATE_KEY_SECRET = Symbol.for("dating-feedback.auth-rate-key-secret");
-type GlobalWithRateKeySecret = typeof globalThis & { [RATE_KEY_SECRET]?: Buffer };
-
 /**
- * Rate-limit buckets are keyed by an HMAC-SHA-256 of the IP address or email under a random,
- * process-only secret, so the limiter's memory never holds either value and the keys can't be
- * reversed by hashing guesses (a bare SHA-256 of an IPv4 address falls to a 2^32 search).
- * The secret lives on globalThis so dev reloads and duplicated module copies share one keying.
+ * A rate-limit bucket's key: the purpose, then a keyed hash of the IP address or email
+ * (ctx.crypto.keyedHash), so the shared bucket table never holds either value, every app instance
+ * computes the same key, and the keys can't be reversed by hashing guesses (a bare SHA-256 of an
+ * IPv4 address falls to a 2^32 search).
  */
-function rateLimitKey(namespace: string, value: string): string {
-  const g = globalThis as GlobalWithRateKeySecret;
-  g[RATE_KEY_SECRET] ??= randomBytes(32);
-  return `${namespace}:${createHmac("sha256", g[RATE_KEY_SECRET]).update(value, "utf8").digest("base64url")}`;
+function rateLimitKey(ctx: AppContext, namespace: string, value: string): string {
+  return `${namespace}:${ctx.crypto.keyedHash(namespace, value)}`;
 }

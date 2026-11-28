@@ -46,7 +46,6 @@ describe("responder rate limits", () => {
         keys.push(key);
         return inner.hit(key, limit, windowMs);
       },
-      reset: () => inner.reset(),
     };
     return { ctx: { ...t.ctx, rateLimiter }, keys };
   }

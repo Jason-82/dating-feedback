@@ -27,7 +27,8 @@ import {
  *   AAD `table:column:id` where column is the name without `_enc` (e.g. `dates:label:<id>`).
  * - Enumerations are text columns with CHECK constraints (vocabulary in src/lib/domain.ts).
  * - Nothing about responders is stored beyond what each table documents: no name, contact,
- *   IP address or device id, anywhere.
+ *   IP address or device id, anywhere. The rate limits and the self-answering check key their
+ *   short-lived rows by keyed hashes (HMACs under a server secret), never by the IP or cookie itself.
  */
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
@@ -571,6 +572,55 @@ export const staffAccessLog = pgTable(
     check("staff_access_log_object_type_check", sql`${t.objectType} in ('safety_report','interview_transcript','user','taxonomy_other')`),
   ],
 );
+
+// ---------------------------------------------------------------------------
+// Short-lived state every app instance shares: on a serverless host each request may run on a
+// different instance, so nothing kept in process memory survives or is seen by the others.
+// ---------------------------------------------------------------------------
+
+/**
+ * Fixed-window rate-limit counters (ratelimit.ts). A key is a purpose prefix plus keyed hashes
+ * (ctx.crypto.keyedHash), never a raw IP address, cookie, email or link token. A row is deleted on
+ * the first job tick after its window ends.
+ */
+export const rateLimitBuckets = pgTable(
+  "rate_limit_buckets",
+  {
+    key: text("key").primaryKey(),
+    count: integer("count").notNull(),
+    resetAt: ts("reset_at").notNull(),
+  },
+  (t) => [index("rate_limit_buckets_reset_idx").on(t.resetAt)],
+);
+
+/**
+ * What the self-answering check remembers (responder/grouping.ts): one row per signal (the rb
+ * browser cookie, the network) of each pooled answer, for 24 hours. `key` is a keyed hash of the
+ * requester and that signal; the cookie and the IP address themselves are never stored. Rows go with
+ * their response or account, and on the first job tick after they expire.
+ */
+export const groupingSignals = pgTable(
+  "grouping_signals",
+  {
+    id: uuid("id").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    responseId: uuid("response_id")
+      .notNull()
+      .references(() => responses.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    expiresAt: ts("expires_at").notNull(),
+  },
+  (t) => [index("grouping_signals_key_expires_idx").on(t.key, t.expiresAt)],
+);
+
+/** Model calls made app-wide in each clock hour (llm/ceiling.ts). A count per hour and nothing else. */
+export const llmCallCounters = pgTable("llm_call_counters", {
+  /** The start of the UTC hour. */
+  hour: ts("hour").primaryKey(),
+  calls: integer("calls").notNull(),
+});
 
 // ---------------------------------------------------------------------------
 // Background jobs (Postgres is the only data store, so the queue lives here too)

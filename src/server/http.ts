@@ -171,7 +171,8 @@ export function route<P = Record<string, never>>(
 }
 
 /**
- * The client IP, for in-memory rate limiting and the self-answering check only. Never store or log it.
+ * The client IP, only for keying the rate limits and the self-answering check, which store nothing but
+ * keyed hashes of it. Never store or log it.
  *
  * Which header to trust depends on the host. Set CLIENT_IP_HEADER to the header your platform sets and
  * overwrites (for example "x-real-ip", "fly-client-ip", "cf-connecting-ip"). Without it, the right-most

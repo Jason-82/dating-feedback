@@ -1,8 +1,9 @@
 import { isIPv4, isIPv6 } from "node:net";
 
 /**
- * The client network behind an IP address, for in-memory checks only (rate limits, the 24-hour
- * self-answering check). What this returns is as identifying as the address: never store or log it.
+ * The client network behind an IP address, for the rate limits and the 24-hour self-answering check,
+ * which store only keyed hashes of it (ctx.crypto.keyedHash). What this returns is as identifying as
+ * the address: never store or log it as it is.
  *
  * - IPv4: the address itself.
  * - IPv6: its /64 prefix. A subscriber is usually handed a whole /64, so keying on single addresses

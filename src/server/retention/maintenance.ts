@@ -4,7 +4,10 @@ import type { AppContext } from "../context";
 import { addDays } from "../clock";
 import { queueNoReplyReminders } from "../dates/reminders";
 import { authMagicLinks, authSessions, interviews, jobs, requests, responses, safetyReports, themeItems } from "../db/schema";
+import { callHourOf, purgeCallCountersBefore } from "../llm/ceiling";
 import { errorFields } from "../logger";
+import { purgeExpiredRateLimits } from "../ratelimit";
+import { purgeExpiredGroupingSignals } from "../responder/grouping";
 
 /**
  * Daily maintenance (spec: Data model and retention > Retention; Architecture > Scheduled jobs):
@@ -27,6 +30,8 @@ export const OPERATIONAL_RETENTION = {
    * (and its dedupe key) outlives the whole month in which the scheduler could enqueue it again.
    */
   finishedJobDays: 45,
+  /** Hourly model-call counts stay a week, enough to look back at a spike, then go. */
+  llmCallCounterDays: 7,
 } as const;
 
 export interface MaintenanceCounts {
@@ -351,6 +356,40 @@ export async function deleteFinishedJobs(ctx: Pick<AppContext, "db">, now: Date)
     )
     .returning({ id: jobs.id });
   return deleted.length;
+}
+
+// ---------------------------------------------------------------------------
+// Short-lived shared state (every job tick, not daily)
+// ---------------------------------------------------------------------------
+
+export interface ShortLivedPurgeCounts {
+  rateLimitBuckets: number;
+  groupingSignals: number;
+  llmCallCounters: number;
+}
+
+/**
+ * Deletes rate-limit buckets whose window has ended, self-answering signals past their 24 hours and
+ * model-call counters over a week old. Every job tick runs it (the cron endpoint, the worker and the
+ * in-process loop alike), so the keyed hashes of IP addresses, cookies and emails in the first two
+ * never outlive their window by more than a tick. Each delete runs whether or not another failed; a
+ * failure is logged and left for the next tick, so cleanup never stops a tick from running jobs.
+ */
+export async function purgeShortLivedRows(ctx: Pick<AppContext, "db" | "clock" | "logger">): Promise<ShortLivedPurgeCounts> {
+  const counts: ShortLivedPurgeCounts = { rateLimitBuckets: 0, groupingSignals: 0, llmCallCounters: 0 };
+  const purge = async (table: keyof ShortLivedPurgeCounts, work: () => Promise<number>) => {
+    try {
+      counts[table] = await work();
+    } catch (error) {
+      ctx.logger.warn("short_lived_purge_failed", { table, ...errorFields(error) });
+    }
+  };
+  await purge("rateLimitBuckets", () => purgeExpiredRateLimits(ctx));
+  await purge("groupingSignals", () => purgeExpiredGroupingSignals(ctx));
+  await purge("llmCallCounters", () =>
+    purgeCallCountersBefore(ctx, addDays(callHourOf(ctx.clock.now()), -OPERATIONAL_RETENTION.llmCallCounterDays)),
+  );
+  return counts;
 }
 
 // ---------------------------------------------------------------------------

@@ -135,6 +135,17 @@ export async function completeJob(deps: QueueDeps, jobId: string): Promise<void>
     .where(and(eq(jobs.id, jobId), eq(jobs.status, "running")));
 }
 
+/**
+ * Queues a running job again for `runAt` and gives back the attempt its claim counted: a deferral
+ * (the work can't run yet) isn't a failure, so it must never bring the job closer to failing for good.
+ */
+export async function deferJob(deps: QueueDeps, job: JobRecord, runAt: Date): Promise<void> {
+  await deps.db
+    .update(jobs)
+    .set({ status: "queued", runAt, lockedAt: null, attempts: sql`greatest(${jobs.attempts} - 1, 0)` })
+    .where(and(eq(jobs.id, job.id), eq(jobs.status, "running")));
+}
+
 /** Records a failure: retries with exponential backoff (30 s, 2 min, 8 min, ...) until maxAttempts. */
 export async function failJob(deps: QueueDeps, job: JobRecord, errorCode: string): Promise<"retrying" | "failed"> {
   const now = deps.clock.now();

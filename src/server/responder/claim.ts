@@ -43,7 +43,7 @@ export async function claimForDevice(
   session: ResponderSessionRow,
   signals: DeviceSignals = {},
 ): Promise<DeviceClaim> {
-  countResponderCall(ctx, link.tokenHash, signals);
+  await countResponderCall(ctx, link.tokenHash, signals);
   return claimDeviceResponse(ctx, link, session, signals);
 }
 
@@ -52,7 +52,7 @@ export async function claimForDevice(
  * participants, in one counted call. Refuses a second start from the same device.
  */
 export async function prepareInterviewStart(ctx: AppContext, token: string, device: ResponderDevice = {}): Promise<InterviewDevice> {
-  countResponderCall(ctx, hashToken(token), device);
+  await countResponderCall(ctx, hashToken(token), device);
   const { link, session, participants } = await loadResponderSession(ctx, token, device);
   const { response } = await claimDeviceResponse(ctx, link, session, device);
   if (await findResponseInterview(ctx, response.id)) throw new AppError("conflict", "You've already started the chat.");
@@ -64,7 +64,7 @@ export async function prepareInterviewStart(ctx: AppContext, token: string, devi
  * response, so a device can't take the link's pooled response without starting the chat.
  */
 export async function prepareInterviewTurn(ctx: AppContext, token: string, device: ResponderDevice = {}): Promise<InterviewDevice> {
-  countResponderCall(ctx, hashToken(token), device);
+  await countResponderCall(ctx, hashToken(token), device);
   const { session, participants } = await loadResponderSession(ctx, token, device);
   const response = await findSessionResponse(ctx, session.id);
   if (!response || !(await findResponseInterview(ctx, response.id))) throw new AppError("conflict", "Start the chat first.");

@@ -1,7 +1,8 @@
 import type { AppContext } from "../context";
-import { MINUTE_MS } from "../clock";
-import { jobHandlers, PermanentJobError, type JobHandler } from "./handlers";
-import { claimDueJobs, completeJob, failJob, type JobKind, type JobRecord } from "./queue";
+import { addMs, MINUTE_MS } from "../clock";
+import { purgeShortLivedRows } from "../retention/maintenance";
+import { DeferJobError, jobHandlers, PermanentJobError, type JobHandler } from "./handlers";
+import { claimDueJobs, completeJob, deferJob, failJob, type JobKind, type JobRecord } from "./queue";
 import { scheduleDueWork } from "./scheduler";
 
 /**
@@ -13,6 +14,7 @@ import { scheduleDueWork } from "./scheduler";
  *   rest as stale and run them a second time.
  * - Each job gets a time limit. JavaScript can't cancel a promise, so a job that times out may still
  *   finish in the background; handlers are idempotent, so its retry is harmless.
+ * - A job that defers (DeferJobError) is queued again for the time it names, with its attempt given back.
  * - Failures record the error's class name only, never its message, which could echo content.
  * - Logs carry the job's kind, id, outcome and attempt count, nothing else.
  */
@@ -27,16 +29,22 @@ const LOCK_TIMEOUT_MS = JOB_TIMEOUT_MS + MINUTE_MS;
 
 const DEFAULT_LIMIT = 20;
 
-/** Bounds for one cron tick, which must answer before the host's request timeout. */
-export const CRON_TICK_LIMITS = { maxJobs: 100, maxMs: 25_000 } as const;
+/**
+ * Bounds for one cron tick, which must answer before the host stops it: the cron route's
+ * maxDuration (60 s on Vercel). No job is claimed after `maxMs`, and every job must be over by
+ * `deadlineMs`, its time limit cut to what is left, which leaves the rest for recording outcomes.
+ */
+export const CRON_TICK_LIMITS = { maxJobs: 100, maxMs: 25_000, deadlineMs: 50_000 } as const;
 
-export type JobOutcome = "done" | "retried" | "failed";
+export type JobOutcome = "done" | "retried" | "failed" | "deferred";
 
 export interface RunResult {
   claimed: number;
   done: number;
   retried: number;
   failed: number;
+  /** Queued again for later without using up an attempt (DeferJobError). */
+  deferred: number;
 }
 
 export interface RunDueJobsOptions {
@@ -48,6 +56,11 @@ export interface RunDueJobsOptions {
   timeoutMs?: number;
   /** Checked before each claim; false stops the run early (shutdown, a time budget). */
   shouldContinue?: () => boolean;
+  /**
+   * When the run must be over (ctx.clock ms): each job's time limit is cut to what is left, and
+   * nothing is claimed once it has passed.
+   */
+  deadlineAt?: number;
 }
 
 /** A job row whose kind no handler knows (a kind retired from the code while jobs were queued). */
@@ -66,36 +79,49 @@ export class JobTimeoutError extends Error {
   }
 }
 
-/** Claims and runs due jobs one by one until none is due, `limit` have run, or `shouldContinue` says stop. */
+/**
+ * Claims and runs due jobs one by one until none is due, `limit` have run, `shouldContinue` says
+ * stop, or the deadline has passed.
+ */
 export async function runDueJobs(ctx: AppContext, options: RunDueJobsOptions = {}): Promise<RunResult> {
-  const { limit = DEFAULT_LIMIT, handlers = jobHandlers, timeoutMs = JOB_TIMEOUT_MS, shouldContinue } = options;
-  const result: RunResult = { claimed: 0, done: 0, retried: 0, failed: 0 };
-  while (result.claimed < limit && (shouldContinue?.() ?? true)) {
+  const { limit = DEFAULT_LIMIT, handlers = jobHandlers, timeoutMs = JOB_TIMEOUT_MS, shouldContinue, deadlineAt } = options;
+  const result: RunResult = { claimed: 0, done: 0, retried: 0, failed: 0, deferred: 0 };
+  const timeLeft = () => (deadlineAt === undefined ? timeoutMs : Math.min(timeoutMs, deadlineAt - ctx.clock.now().getTime()));
+  while (result.claimed < limit && (shouldContinue?.() ?? true) && timeLeft() > 0) {
     const [job] = await claimDueJobs(ctx, { limit: 1, lockTimeoutMs: LOCK_TIMEOUT_MS });
     if (!job) break;
     result.claimed += 1;
-    const outcome = await runJob(ctx, job, handlers[job.kind], timeoutMs);
+    const outcome = await runJob(ctx, job, handlers[job.kind], Math.max(1, timeLeft()));
     result[outcome] += 1;
   }
   return result;
 }
 
 /**
- * One cron tick (POST /api/cron/tick): schedule due periodic work, then run jobs until none is due,
- * 100 have run, or 25 seconds have passed.
+ * One cron tick (POST /api/cron/tick, every minute on Vercel): delete expired short-lived rows,
+ * schedule due periodic work, then run jobs until none is due, 100 have run, or 25 seconds have
+ * passed, with every job over by 50 seconds (CRON_TICK_LIMITS).
  */
 export async function runCronTick(
   ctx: AppContext,
   options: Pick<RunDueJobsOptions, "handlers"> = {},
 ): Promise<RunResult & { scheduled: number }> {
   const startedAt = ctx.clock.now().getTime();
+  const purged = await purgeShortLivedRows(ctx);
   const scheduled = await scheduleDueWork(ctx);
   const result = await runDueJobs(ctx, {
     limit: CRON_TICK_LIMITS.maxJobs,
     handlers: options.handlers,
     shouldContinue: () => ctx.clock.now().getTime() - startedAt < CRON_TICK_LIMITS.maxMs,
+    deadlineAt: startedAt + CRON_TICK_LIMITS.deadlineMs,
   });
-  ctx.logger.info("cron_tick_done", { scheduled: scheduled.length, ...result });
+  ctx.logger.info("cron_tick_done", {
+    scheduled: scheduled.length,
+    ...result,
+    rate_limit_buckets_purged: purged.rateLimitBuckets,
+    grouping_signals_purged: purged.groupingSignals,
+    llm_call_counters_purged: purged.llmCallCounters,
+  });
   return { scheduled: scheduled.length, ...result };
 }
 
@@ -108,12 +134,23 @@ async function runJob(ctx: AppContext, job: JobRecord, handler: JobHandler | und
     if (!handler) throw new UnknownJobKindError();
     await withTimeout(() => handler.run(ctx, job), timeoutMs);
   } catch (error) {
+    if (error instanceof DeferJobError) return recordDeferral(ctx, job, error.runAt);
     return recordFailure(ctx, job, handler, error, timeoutMs);
   }
   // Outside the try: if recording success fails, the handler did succeed, so this must not count as
   // the job failing. The job stays locked and is retried after the lock times out (handlers are idempotent).
   await completeJob(ctx, job.id);
   return logOutcome(ctx, job, "done");
+}
+
+/**
+ * Queues the job again for `runAt`, giving its attempt back. A time that isn't in the future becomes
+ * a minute from now, so a job can't be claimed again straight away in the same run.
+ */
+async function recordDeferral(ctx: AppContext, job: JobRecord, runAt: Date): Promise<JobOutcome> {
+  const now = ctx.clock.now();
+  await deferJob(ctx, job, runAt.getTime() > now.getTime() ? runAt : addMs(now, MINUTE_MS));
+  return logOutcome(ctx, job, "deferred");
 }
 
 /**
@@ -171,7 +208,7 @@ function errorClassName(error: unknown): string {
 
 function logOutcome(ctx: AppContext, job: JobRecord, outcome: JobOutcome): JobOutcome {
   const fields = { job_kind: job.kind, job_id: job.id, outcome, attempts: job.attempts };
-  if (outcome === "done") ctx.logger.info("job_finished", fields);
+  if (outcome === "done" || outcome === "deferred") ctx.logger.info("job_finished", fields);
   else if (outcome === "retried") ctx.logger.warn("job_finished", fields);
   else ctx.logger.error("job_finished", fields);
   return outcome;

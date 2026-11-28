@@ -43,7 +43,9 @@ import { decryptTranscript, encryptTranscript, visibleMessages, type TranscriptE
  * 1. Lock the interview, append the answer, then in order: an end command ends the chat; the
  *    keyword safety screen; a closed link; the 12-turn and 10-minute caps. Otherwise save the
  *    answer, so it survives a slow or failed model call.
- * 2. Ask the model (retry once, then the script's question).
+ * 2. Ask the model (retry once, then the script's question). Over the app-wide hourly ceiling on
+ *    model calls (llm/ceiling.ts) the call fails as over_budget and the script's question comes
+ *    straight away, as for any failed call.
  * 3. Lock again and apply the server's decision. If the chat changed in the meantime (End, the
  *    sweep, a second answer), a model flag still applies and anything else is dropped.
  *
@@ -241,7 +243,10 @@ async function takeAnswer(tx: AppContext, p: InterviewParticipants, answer: stri
   return { kind: "ask_model", interviewId: row.id, context: contextOf(row), quick: await loadQuickTaps(tx, row.responseId), draft };
 }
 
-/** Step 2, outside any transaction: the model call, retried once on any failure or unusable reply. */
+/**
+ * Step 2, outside any transaction: the model call, retried once on any failure or unusable reply,
+ * except over the hourly ceiling, which holds until the hour ends, so a retry couldn't get through.
+ */
 async function askInterviewer(
   ctx: AppContext,
   p: InterviewParticipants,
@@ -269,6 +274,7 @@ async function askInterviewer(
       });
     }
     failures += 1;
+    if (!result.ok && result.reason === "over_budget") break;
   }
   return { verdict: null, failures };
 }

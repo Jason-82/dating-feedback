@@ -13,14 +13,18 @@ export interface TestContext {
   llm: FakeLlm;
   email: ReturnType<typeof createMemoryEmailSender>;
   logger: ReturnType<typeof createMemoryLogger>;
-  /** Empties every table and clears recorded emails, LLM calls, logs and rate-limit buckets. */
+  /**
+   * Empties every table but the taxonomy (rate-limit buckets, self-answering signals and model-call
+   * counts included) and clears recorded emails, LLM calls and logs.
+   */
   reset(now?: string): Promise<void>;
   close(): Promise<void>;
 }
 
 /**
  * A full AppContext over an in-memory PGlite database with migrations applied, a fake clock,
- * a fake LLM (no default handlers unless a test sets them), a memory email sender and a memory logger.
+ * a fake LLM (no default handlers unless a test sets them; ctx.llm is it behind the hourly call
+ * ceiling), a memory email sender and a memory logger.
  *
  * Typical use, one database per test file:
  *
@@ -55,7 +59,6 @@ export async function createTestContext(options: { now?: string; env?: Record<st
       email.clear();
       llm.calls.length = 0;
       logger.entries.length = 0;
-      ctx.rateLimiter.reset();
     },
     close: () => ctx.close(),
   };

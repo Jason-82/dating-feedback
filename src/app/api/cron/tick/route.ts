@@ -4,11 +4,14 @@ import { json, route } from "@/server/http";
 import { runCronTick } from "@/server/jobs/runner";
 import type { AppContext } from "@/server/context";
 
+/** Seconds the host lets one tick run. The tick keeps its own work within CRON_TICK_LIMITS, under this. */
+export const maxDuration = 60;
+
 /**
  * Runs due background work for hosts without a long-running worker (spec: Endpoints, POST /api/cron/tick).
  * Call it every minute with `Authorization: Bearer $CRON_SECRET`. GET is accepted too, because some
- * schedulers (Vercel Cron, for example) send GET. Disabled (404) when CRON_SECRET isn't set.
- * The response holds only counts.
+ * schedulers send GET: Vercel Cron (vercel.json) calls it with GET and that header. Disabled (404)
+ * when CRON_SECRET isn't set. The response holds only counts.
  */
 async function tick(request: Request, ctx: AppContext): Promise<Response> {
   const secret = ctx.config.cronSecret;
