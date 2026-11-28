@@ -1,0 +1,61 @@
+import type { z } from "zod";
+import type { AppContext } from "../context";
+import { hashToken } from "../crypto/tokens";
+import { AppError } from "../errors";
+import { createSafetyReport } from "../moderation/safety";
+import { ensureResponse, excludeResponse } from "../responses/lifecycle";
+import { SafetyBody } from "@/lib/contracts";
+import { countResponderCall, countSafetyReport, isLinkOwner, lookupLink, ownerPreviewRefusal, type LinkRecord } from "./link";
+import type { DeviceCookies } from "./session";
+
+/**
+ * The responder's "Report a safety concern" form (spec: Safety handling, Edge cases > Safety report).
+ *
+ * Safety goes to us, not the requester (core rule 8): the report goes to moderation, and the link's
+ * pooled response is kept out of every report (created first if nobody has sent anything yet, so
+ * nothing sent later through the link is pooled either). Nothing the requester can see changes:
+ * the link keeps its status. It works on live, expired and closed links while the token exists,
+ * and needs no 18+ step, because a safety concern shouldn't wait on a consent screen.
+ */
+
+export type SafetyInput = z.infer<typeof SafetyBody>;
+
+export async function fileSafetyReport(ctx: AppContext, token: string, device: DeviceCookies, body: SafetyInput): Promise<{ ok: true }> {
+  countResponderCall(ctx, hashToken(token));
+  const { link } = await lookupLink(ctx, token);
+  if (!link) throw new AppError("not_found", "This link doesn't exist.");
+  if (await isLinkOwner(ctx, link, device.ownerSessionToken)) throw ownerPreviewRefusal();
+  const report = parseSafetyReport(body);
+  countSafetyReport(ctx, link.tokenHash);
+
+  // One transaction: a report is never filed without its exclusion, or the other way round.
+  await ctx.db.transaction(async (tx) => {
+    const txCtx = { ...ctx, db: tx };
+    await keepLinkOutOfReports(txCtx, link);
+    await createSafetyReport(txCtx, {
+      source: "form",
+      requestId: link.requestId,
+      userId: link.requesterId,
+      category: report.category,
+      details: report.details ?? null,
+    });
+  });
+  return { ok: true };
+}
+
+/**
+ * Excludes the link's pooled response, creating it if needed. A response already excluded for
+ * another reason (self-harm, minor) keeps that reason; it is out of every report either way.
+ */
+async function keepLinkOutOfReports(ctx: Pick<AppContext, "db" | "clock">, link: LinkRecord): Promise<void> {
+  const pooled = await ensureResponse(ctx, { id: link.requestId, userId: link.requesterId });
+  if (pooled.excludedReason === null) await excludeResponse(ctx, pooled.id, "safety");
+}
+
+/** Re-checks the body for callers that skipped the route's validation. Errors name fields, never content. */
+function parseSafetyReport(body: SafetyInput): SafetyInput {
+  const parsed = SafetyBody.safeParse(body);
+  if (parsed.success) return parsed.data;
+  const fields = [...new Set(parsed.error.issues.map((issue) => issue.path.join(".") || "(body)"))].join(", ");
+  throw new AppError("bad_request", `Invalid request: ${fields}.`);
+}
