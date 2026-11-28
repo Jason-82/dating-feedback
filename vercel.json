@@ -1,6 +1,14 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "npm run vercel-build",
-  "regions": ["cle1"],
-  "crons": [{ "path": "/api/cron/tick", "schedule": "* * * * *" }]
+  "regions": [
+    "cle1"
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/tick",
+      "schedule": "* * * * *"
+    }
+  ],
+  "ignoreCommand": "git log -1 --pretty=%s | grep -q '^WIP'"
 }
