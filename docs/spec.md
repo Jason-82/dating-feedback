@@ -241,8 +241,8 @@ POST /api/r/{token}/quick takes worked (0 to 3 codes with a positive line), didn
 ### Requester: results
 
 - **Dashboard:** each date shows the requester's own outcome and, if a link was made, only: Link sent, Expired, Stopped or Wrong person. Apart from Stopped and Wrong person, which the responder chooses to send, it never shows whether a link was opened, whether the responder answered, or how. A stopped link reads: "Stopped: they'd rather not be contacted about this. Please don't message them about it."
-- **Next report:** "Your next report comes on \[the 1st\] if enough people have answered by then." There is no running count of responses: with only a few links out, any number that moves shows who answered. On a 1st with no report, nothing changes: responses carry over to the next month.
-- **Reports:** released on the 1st of each month when the thresholds are met (see Themes, pooling and reports). Under the title: "These come from dates that didn't go further, so they lean toward what didn't work. Across all your logged dates, your yes rate is \[X\]% (last 90 days)." Under Fit: "Fit is about the match, not something to fix." Each report asks for a 1-to-5 rating and "Did this tell you something new?"
+- **Next report:** "Your next report comes on \[the release date, in the requester's time zone\] if enough people have answered by then." There is no running count of responses: with only a few links out, any number that moves shows who answered. On a 1st with no report, nothing changes: responses carry over to the next month.
+- **Reports:** released at the start of each month (15:00 UTC on the 1st) when the thresholds are met (see Themes, pooling and reports). Under the title: "These come from dates that didn't go further, so they lean toward what didn't work. Across all your logged dates, your yes rate is \[X\]% (last 90 days)." Under Fit: "Fit is about the match, not something to fix." Each report asks for a 1-to-5 rating and "Did this tell you something new?"
 - **All-time view:** the same rules over every response released so far; it changes only when a monthly report is released.
 - **Dates shown in the requester's time zone:** the next report date is the local date of the 15:00 UTC release instant (the 2nd in Tokyo, the 1st in Chicago).
 - **Stats:** the second-date yes rate for dates whose date of the date is in the last 90 days, overall and by how they met: (yes + ended) ÷ (yes + ended + no + no reply), shown with its counts, for example "3 of 8". A yes that later ended still counts as a yes. Waiting under 7 days, "I didn't ask" and dates with no outcome are left out. Each date's current outcome is used.
@@ -473,7 +473,7 @@ Each code has a fixed display line. Most codes can be positive or negative; a bl
 - A **response** is everything one responder sent through one link: quick taps, an interview, or both. A response is finished when its quick option has been sent and/or its interview has ended, and extraction has finished or failed for good; completed\_at is then the later of the quick send and the interview end. It stays empty while an interview is open or its extraction is pending.
 - A response counts only if it has at least one theme item after the confidence cut.
 - A safety flag, a safety report sent through the link, a self-harm end or a minor end keeps the whole response out of every report not yet released, quick taps included (a response already released stays as it was; see Edge cases > Safety report). A second device's answers on a link (see Edge cases) are never pooled.
-- Pooling counts people, not responses: responses grouped by the self-answering defense (the same browser or network answering several of one requester's links within 24 hours) count as one responder everywhere. A responder who raised the same code in both parts counts once; the same code with opposite polarities counts once on each side.
+- Pooling counts people, not responses: responses grouped by the self-answering defense (the same browser or network answering several of one requester's links, each within 24 hours of its previous answer) count as one responder everywhere. A responder who raised the same code in both parts counts once; the same code with opposite polarities counts once on each side.
 
 **When a report goes out**
 
@@ -653,7 +653,7 @@ The MVP needs 20 screens and 43 endpoints. Responders are never contacted by the
 | POST | /api/r/{token}/interview/end | Responder | End the interview |
 | POST | /api/r/{token}/close | Responder | Wrong person, or stop |
 | POST | /api/r/{token}/safety | Responder | File a safety report |
-| POST | /api/auth/staff/magic-link | Staff | Email a staff sign-in link (sent by a background job, so the answer and its timing are the same whether or not the address is staff) |
+| POST | /api/auth/staff/magic-link | Staff | Email a staff sign-in link (sent by a background job, so the answer and its timing are the same whether or not the address is staff; the email goes out on the next job run, within about a minute) |
 | POST | /api/auth/staff/verify | Staff | Exchange it for a staff session |
 | POST | /api/auth/staff/logout | Staff | End the staff session |
 | GET | /api/admin/safety | Staff | Safety queue and moderation flags |
@@ -680,7 +680,7 @@ The export holds the requester's own data: account details, the date log (label,
 
 ### Notifications (email, requester only)
 
-- **No-reply reminder:** once per date, from the daily job, when the outcome is still waiting, the day they asked was 7 or more days ago in the requester's time zone, the date has no link, the account is active, no reminder was sent before, and the date wasn't logged (or its day asked changed) after the offer had already opened, since then the requester already saw it. A missed or failed run catches up on the next daily run, at most 2 days after the reminder came due; after that it is skipped, so it never arrives weeks late. Text: "It's been a week since you asked about a second date (your date on \[date of the date\]). If you'd like, you can send one closing message with a feedback link from the app. Send it once; no reply is an answer too."
+- **No-reply reminder:** once per date, from the daily job, when the outcome is still waiting, the day they asked was 7 or more days ago in the requester's time zone, the date has no link, the account is active, no reminder was sent before, and the date wasn't logged (or its day asked changed) after the offer had already opened, since then the requester already saw it. A run that was missed, or whose job failed or was skipped, is caught up by a later daily run, but only on the day the offer opened or the 2 days after it, counted in the requester's time zone; after that the reminder is dropped, so it never arrives weeks late. Text: "It's been a week since you asked about a second date (your date on \[date of the date\]). If you'd like, you can send one closing message with a feedback link from the app. Send it once; no reply is an answer too."
 - **Report ready:** on release day. It links to the app and never includes report content.
 - **Account and billing** messages, and moderation notices (which never name a date or link).
 - **Never sent:** link opened, quick answers sent, interview started or finished.

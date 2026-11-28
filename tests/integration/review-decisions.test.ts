@@ -9,6 +9,7 @@ import { evaluatePacePattern, recordStop, recordWrongPerson } from "@/server/mod
 import { closeLink } from "@/server/responder/close";
 import { prepareInterviewStart } from "@/server/responder/claim";
 import { submitQuick } from "@/server/responder/quick";
+import { excludeResponse } from "@/server/responses/lifecycle";
 import { QUICK_WHEN_OPTIONS } from "@/lib/domain";
 import { createTestContext, type TestContext } from "../helpers/context";
 import { makeDate, makeRequest, makeResponse, makeUser } from "../helpers/fixtures";
@@ -104,6 +105,19 @@ describe("revision 2 review decisions, across modules", () => {
         await submitQuick(t.ctx, link.token, { resumeToken: device }, { worked: [], didntWork: ["pace.too_fast"], when: null });
       }
       expect(await flagsOf(first.requesterId)).toEqual(["pace_pattern"]);
+    });
+
+    it("ignores the taps an excluded response keeps for its own chat", async () => {
+      const first = await makeLink(t.ctx);
+      const second = await makeLink(t.ctx, { requesterId: first.requesterId });
+      const device = await consent(t.ctx, first.token);
+      await submitQuick(t.ctx, first.token, { resumeToken: device }, { worked: [], didntWork: ["pace.too_fast"], when: null });
+      const [kept] = await t.ctx.db.select().from(responses).where(eq(responses.requestId, first.requestId));
+      // Excluded, but its device's taps stay until its chat is over.
+      await excludeResponse(t.ctx, kept!.id, "self_harm");
+      const other = await consent(t.ctx, second.token);
+      await submitQuick(t.ctx, second.token, { resumeToken: other }, { worked: [], didntWork: ["pace.too_fast"], when: null });
+      expect(await flagsOf(first.requesterId)).toEqual([]);
     });
 
     it("ignores a second device's taps (shadow responses)", async () => {

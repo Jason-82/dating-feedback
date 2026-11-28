@@ -10,7 +10,7 @@ import { FlowProvider, type Flow } from "./flow";
 import { Landing, type LandingBusy } from "./Landing";
 import { QuickFlow } from "./QuickFlow";
 import { SafetyScreen } from "./SafetyForm";
-import { Busy, Done, Inactive, QuickThanks, SafetyEnd, SelfHarm, Under18 } from "./Screens";
+import { Busy, Done, Inactive, LoadError, QuickThanks, SafetyEnd, SelfHarm, Under18 } from "./Screens";
 import { apiTransport, previewTransport, type CloseReason, type EndKind, type ResponderTransport } from "./transport";
 
 type LiveState = Extract<ResponderState, { state: "live" }>;
@@ -200,6 +200,18 @@ export function BusyApp({ token, message, appName }: { token: string; message: s
   return (
     <MessageApp token={token} appName={appName}>
       <Busy message={message} retryHref={`/r/${encodeURIComponent(token)}`} />
+    </MessageApp>
+  );
+}
+
+/**
+ * The responder error page: a retry, and the safety form over it. The page has no server config, so
+ * the header shows no app name.
+ */
+export function ErrorApp({ token, onRetry }: { token: string | null; onRetry: () => void }) {
+  return (
+    <MessageApp token={token} appName="">
+      <LoadError onRetry={onRetry} />
     </MessageApp>
   );
 }

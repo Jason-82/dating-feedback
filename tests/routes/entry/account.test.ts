@@ -77,24 +77,25 @@ describe("GET /api/account", () => {
     expect((await account(cookies)).status).toBe(401);
   });
 
-  it("sends the renewed session cookie only when the request slid the session", async () => {
+  it("always sends the session cookie with the server-side expiry, renewing past the halfway mark", async () => {
     const { cookies, session } = await signedInRequester(t);
-
-    const fresh = await account(cookies);
-    expect(fresh.status).toBe(200);
-    expect(setCookies(fresh.headers)).toEqual([]);
-
-    t.clock.advance(16 * DAY_MS);
-    const renewed = await account(cookies);
-    expect(renewed.status).toBe(200);
-    const sid = setCookieNamed(renewed.headers, SESSION_COOKIE);
-    expect(sid).toEqual({
+    const sidWith = (maxAgeDays: number) => ({
       name: SESSION_COOKIE,
       value: session.token,
-      attributes: { path: "/", httponly: true, samesite: "Lax", "max-age": String(30 * 24 * 60 * 60) },
+      attributes: { path: "/", httponly: true, samesite: "Lax", "max-age": String(maxAgeDays * 24 * 60 * 60) },
     });
 
-    expect(setCookies((await account(cookies)).headers)).toEqual([]);
+    // Before renewal the cookie still re-syncs the browser to what the server keeps.
+    t.clock.advance(5 * DAY_MS);
+    const early = await account(cookies);
+    expect(early.status).toBe(200);
+    expect(setCookieNamed(early.headers, SESSION_COOKIE)).toEqual(sidWith(25));
+
+    t.clock.advance(11 * DAY_MS);
+    const renewed = await account(cookies);
+    expect(renewed.status).toBe(200);
+    expect(setCookieNamed(renewed.headers, SESSION_COOKIE)).toEqual(sidWith(30));
+    expect(setCookies(renewed.headers)).toHaveLength(1);
   });
 });
 

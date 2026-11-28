@@ -225,7 +225,11 @@ export function clearResumeCookie(ctx: Pick<AppContext, "config">, token: string
   return clearCookie(resumeCookieName(token), cookieAttributes(ctx));
 }
 
-/** Set-Cookie for the "rb" browser cookie: a random value, 30 days, read only in memory by grouping.ts. */
+/**
+ * Set-Cookie for the "rb" browser cookie: a random value, 30 days. Read only to pick in-memory keys:
+ * the self-answering check (grouping.ts), and the rate-limit budget when a request has no usable IP
+ * (link.ts). Never stored.
+ */
 export function browserCookie(ctx: Pick<AppContext, "config">, value: string = randomToken(BROWSER_COOKIE_BYTES)): string {
   return serializeCookie(BROWSER_COOKIE, value, {
     ...cookieAttributes(ctx),

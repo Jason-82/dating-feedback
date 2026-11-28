@@ -6,8 +6,9 @@ import { json, noContent, readJson, route } from "@/server/http";
 
 /**
  * The signed-in requester's account. Open before onboarding is finished, like every account route.
- * Both methods pass on the renewed session cookie when the request slid the session, so the
- * browser keeps the cookie as long as the server keeps the session.
+ * GET is the app's keep-alive: it renews the sliding session and always sends the session cookie
+ * with the server-side expiry, so the browser keeps the cookie as long as the server keeps the
+ * session. PATCH doesn't renew, so a refused update can't slide the session without its cookie.
  *
  * DELETE removes the account and everything tied to it (spec: Edge cases > Requester deletes their
  * account); it needs { confirm: true } so a stray request can't do it.
@@ -15,15 +16,15 @@ import { json, noContent, readJson, route } from "@/server/http";
 
 /** GET /api/account: MeResponse. */
 export const GET = route("account.get", async (request, ctx) => {
-  const { user, refreshedCookie } = await requireRequesterSession(ctx, request, { onboarded: false });
-  return json({ user: await getMe(ctx, user.id) }, withCookie(refreshedCookie));
+  const { user, cookie } = await requireRequesterSession(ctx, request, { onboarded: false });
+  return json({ user: await getMe(ctx, user.id) }, { headers: { "Set-Cookie": cookie } });
 });
 
 /** PATCH /api/account: change the first name, pronoun or time zone. Returns MeResponse. */
 export const PATCH = route("account.update", async (request, ctx) => {
-  const { user, refreshedCookie } = await requireRequesterSession(ctx, request, { onboarded: false });
+  const user = await requireRequester(ctx, request, { onboarded: false });
   const body = await readJson(request, UpdateAccountBody);
-  return json({ user: await updateProfile(ctx, user.id, body) }, withCookie(refreshedCookie));
+  return json({ user: await updateProfile(ctx, user.id, body) });
 });
 
 /** DELETE /api/account: deletes the account and its data, then clears the session cookie. 204. */
@@ -35,6 +36,3 @@ export const DELETE = route("account.delete", async (request, ctx) => {
   return noContent({ "Set-Cookie": clearSessionCookie(ctx, SESSION_COOKIE) });
 });
 
-function withCookie(setCookie: string | null): { headers?: Record<string, string> } {
-  return setCookie ? { headers: { "Set-Cookie": setCookie } } : {};
-}

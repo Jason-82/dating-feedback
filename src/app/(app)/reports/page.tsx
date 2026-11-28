@@ -29,7 +29,7 @@ export default async function ReportsPage() {
         <Card className="flex flex-col gap-3">
           <h2 className="text-lg font-semibold">Your first report could come on {nextOn}</h2>
           <p>
-            Reports come out on the 1st of each month once at least {POOLING.minResponsesPerReport} people have answered,
+            Reports come out at the start of each month once at least {POOLING.minResponsesPerReport} people have answered,
             through {POOLING.minRequestsPerReport} different links. They show only themes that {POOLING.minRespondersPerTheme}{" "}
             or more people raised, never anyone&apos;s words.
           </p>

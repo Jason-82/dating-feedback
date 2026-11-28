@@ -247,8 +247,9 @@ describe("all-time view", () => {
   it("removes the view rather than keep one below the thresholds", async () => {
     const user = await makeUser(t.ctx);
     await decemberReport(user.id);
-    // Released responses are frozen; only the self-answering defense merging their groups since can
-    // leave the released pool short of 3 responders.
+    // The branch is defensive: released responses are frozen (items, turning point and group id), so
+    // in production a rebuild always meets the thresholds. Merging their groups directly here is the
+    // only way to reach it.
     const released = await t.ctx.db.select({ id: responses.id }).from(responses).where(eq(responses.userId, user.id));
     await groupResponses(t.ctx, released.map((row) => row.id));
 

@@ -20,9 +20,9 @@ export async function rebuildAllTimeView(ctx: Pick<AppContext, "db" | "clock">, 
   const pool = await loadReleasedPoolResponses(ctx, userId);
   const built = buildReportContent({ period: ALL_TIME_PERIOD, responses: pool });
   if (!built) {
-    // Every released report met the thresholds, and released responses are frozen, so this needs
-    // their responders to have been merged since (the self-answering defense can merge two groups):
-    // show nothing rather than a view below the thresholds.
+    // Defensive only: every released report met the thresholds and released responses are frozen
+    // (theme items, turning point and group id), so a rebuild always meets them too. If that ever
+    // stopped holding, show nothing rather than a view below the thresholds.
     await ctx.db.delete(allTimeViews).where(eq(allTimeViews.userId, userId));
     return null;
   }

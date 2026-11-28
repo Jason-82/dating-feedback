@@ -4,7 +4,9 @@
  *
  * Every service here takes the raw link token and the device (its cookies and IP), counts one call
  * against the caller's budget on the link (per link and client network), and answers only about the
- * calling device: nothing returned, refused or logged describes another device's activity on the link.
+ * calling device: nothing returned, refused or logged describes the activity of a device on another
+ * network. Devices on the caller's own network share its budget, so a 429 can reflect them (the
+ * accepted residual, documented in link.ts).
  */
 export {
   LINK_NOT_ACTIVE_MESSAGE,

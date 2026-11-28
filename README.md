@@ -47,7 +47,7 @@ npm run lint
 ## Production notes
 
 - Set `DATABASE_URL` (managed Postgres), `FIELD_ENCRYPTION_KEYS` (`npm run keys:generate`), `ANTHROPIC_API_KEY`, `EMAIL_PROVIDER=resend` with `RESEND_API_KEY`, `APP_URL` (https) and `CRON_SECRET`. The app refuses to start in production without them.
-- Apply migrations with `npm run db:migrate`, then run the web app (`npm run build` then `npm start`) and the job worker (`npm run worker`) as separate processes. On hosts without long-running workers, call `POST /api/cron/tick` every minute with `Authorization: Bearer $CRON_SECRET` instead.
+- Apply migrations with `npm run db:migrate`, then run the web app (`npm run build` then `npm start`) and the job worker (`npm run worker`) as separate processes. On hosts without long-running workers, call `POST /api/cron/tick` every minute with `Authorization: Bearer $CRON_SECRET` instead. One of the two must run: staff sign-in links, extraction, the 10-minute interview cap and transcript deletion all go through jobs.
 - Add moderators with `npm run staff:add -- someone@example.com`; they sign in at `/staff/login`.
 - Configure the host so access logs don't keep client IP addresses (spec: IP addresses are never stored), and set `NEXT_TELEMETRY_DISABLED=1`.
 - Responder rate limits are per link and network, so the client IP must come from the host: run behind a proxy that overwrites `X-Forwarded-For` (Vercel does), or set `CLIENT_IP_HEADER` to the header your host sets. A client-controlled `X-Forwarded-For` would let a caller mint fresh budgets.

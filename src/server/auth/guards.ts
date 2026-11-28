@@ -51,20 +51,19 @@ export async function requireRequester(
 }
 
 /**
- * `requireRequester` that also renews the sliding session, with the Set-Cookie value to send when
- * it did (null otherwise). Call it only from a route that sends that cookie: GET /api/account,
- * which the app calls on every load (SessionKeepAlive), and PATCH /api/account.
+ * `requireRequester` that also renews the sliding session, with the Set-Cookie value to send. The
+ * cookie is always returned, with the server-side expiry, so a browser cookie that fell out of step
+ * (any read that slid the session without sending a cookie) is put right on the app's next load.
+ * Call it only from GET /api/account, which the app calls on every load (SessionKeepAlive) and which
+ * always sends the cookie.
  */
 export async function requireRequesterSession(
   ctx: AppContext,
   request: Request,
   options: RequireRequesterOptions = { onboarded: true },
-): Promise<{ user: UserRow; refreshedCookie: string | null }> {
+): Promise<{ user: UserRow; cookie: string }> {
   const { token, session } = await signedInRequester(ctx, request, options, { renew: true });
-  return {
-    user: session.user,
-    refreshedCookie: session.renewed ? sessionCookie(ctx, SESSION_COOKIE, token, session.expiresAt) : null,
-  };
+  return { user: session.user, cookie: sessionCookie(ctx, SESSION_COOKIE, token, session.expiresAt) };
 }
 
 /** The signed-in staff member, or null. Disabled staff read as signed out. */

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { AppContext } from "../context";
 import { addDays } from "../clock";
 import { moderationFlags, requesterEvents, responses, themeItems } from "../db/schema";
@@ -86,7 +86,10 @@ export async function raiseMinorSignal(ctx: Ctx, userId: string): Promise<void> 
 /**
  * Call after theme items are stored for a requester's pooled response (quick option or extraction).
  * Counts distinct responders (grouped responses count once) whose pooled responses in the last 90 days
- * hold a negative "Moved too fast physically" item.
+ * hold a negative "Moved too fast physically" item. Shadow and excluded responses don't count: an
+ * excluded response keeps its device's taps only until that device's chat is over, so counting it would
+ * make the rule depend on when the daily run last purged (a link with a safety report already sends
+ * the requester to review on its own).
  */
 export async function evaluatePacePattern(ctx: Ctx, userId: string): Promise<void> {
   const since = addDays(ctx.clock.now(), -PACE_PATTERN_WINDOW_DAYS);
@@ -98,6 +101,7 @@ export async function evaluatePacePattern(ctx: Ctx, userId: string): Promise<voi
       and(
         eq(responses.userId, userId),
         eq(responses.isShadow, false),
+        isNull(responses.excludedReason),
         eq(themeItems.code, PACE_PATTERN_CODE),
         eq(themeItems.polarity, "negative"),
         gte(themeItems.createdAt, since),

@@ -100,6 +100,23 @@ export function Busy({ message, retryHref }: { message: string; retryHref: strin
   );
 }
 
+/**
+ * Loading the link failed unexpectedly (/r/{token}/error.tsx). It says nothing about the link, and the
+ * safety form stays one tap away, since its own route may still work.
+ */
+export function LoadError({ onRetry }: { onRetry: () => void }) {
+  return (
+    <Frame>
+      <ScreenHeading size="step">Something went wrong.</ScreenHeading>
+      <p className="mt-2 text-muted">Please try again in a moment.</p>
+      <Button className="mt-6" onClick={onRetry}>
+        Try again
+      </Button>
+      <SafetyEntry className="mt-10 border-t border-line pt-6" />
+    </Frame>
+  );
+}
+
 function MessageScreen({ children }: { children: ReactNode }) {
   return (
     <Frame>

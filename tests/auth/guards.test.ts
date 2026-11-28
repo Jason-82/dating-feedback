@@ -93,7 +93,7 @@ describe("request guards", () => {
       expect((await getRequester(t.ctx, request))?.id).toBe(user.id);
       expect(await storedExpiry(session.token)).toEqual(session.expiresAt);
       // requireRequesterSession renews at this moment, so the check above isn't vacuous.
-      expect((await requireRequesterSession(t.ctx, request)).refreshedCookie).not.toBeNull();
+      expect((await requireRequesterSession(t.ctx, request)).cookie).toContain(session.token);
       expect(await storedExpiry(session.token)).toEqual(addDays(t.clock.now(), 30));
     });
 
@@ -108,20 +108,22 @@ describe("request guards", () => {
   });
 
   describe("requireRequesterSession", () => {
-    it("hands back a refreshed cookie only when the request renewed the session", async () => {
+    it("always hands back the cookie, with the server-side expiry, renewing past the halfway mark", async () => {
       const { user, session, request } = await signedInAs();
 
-      expect(await requireRequesterSession(t.ctx, request)).toEqual({ user: expect.objectContaining({ id: user.id }), refreshedCookie: null });
+      // Not renewed yet: the cookie still re-syncs the browser to the server's expiry.
+      t.clock.advance(5 * DAY_MS);
+      const early = await requireRequesterSession(t.ctx, request);
+      expect(early.user).toEqual(expect.objectContaining({ id: user.id }));
+      expect(parseSetCookie(early.cookie).attributes["max-age"]).toBe(String(25 * 24 * 60 * 60));
+      expect(await storedExpiry(session.token)).toEqual(addDays(t.clock.now(), 25));
 
-      t.clock.advance(16 * DAY_MS);
-      const renewed = await requireRequesterSession(t.ctx, request);
-      const cookie = parseSetCookie(renewed.refreshedCookie!);
-      expect(cookie).toMatchObject({ name: "sid", value: session.token });
-      expect(cookie.attributes["max-age"]).toBe(String(30 * 24 * 60 * 60));
+      t.clock.advance(11 * DAY_MS);
+      const renewed = parseSetCookie((await requireRequesterSession(t.ctx, request)).cookie);
+      expect(renewed).toMatchObject({ name: "sid", value: session.token });
+      expect(renewed.attributes["max-age"]).toBe(String(30 * 24 * 60 * 60));
       // The cookie lives exactly as long as the renewed session.
       expect(await storedExpiry(session.token)).toEqual(addDays(t.clock.now(), 30));
-
-      expect((await requireRequesterSession(t.ctx, request)).refreshedCookie).toBeNull();
     });
   });
 

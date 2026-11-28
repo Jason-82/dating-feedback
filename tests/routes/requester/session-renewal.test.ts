@@ -103,14 +103,23 @@ describe("requester session renewal", () => {
     expect(cookieExpiry(keepAlive.headers)).toEqual(await serverExpiry(cookies));
   });
 
-  it("is done by PATCH /api/account too, which sends the renewed cookie", async () => {
+  it("isn't done by PATCH /api/account, so a refused update can't slide the session without its cookie", async () => {
     const { cookies } = await signedInRequester(t.ctx);
+    const signedInUntil = await serverExpiry(cookies);
     t.clock.advance(16 * DAY_MS);
 
+    // Refused (digits aren't allowed in a first name) and accepted updates alike leave the session as it was.
+    const refused = await callRoute(patchAccount, { method: "PATCH", path: "/api/account", body: { firstName: "Sam2" }, cookies });
+    expect(refused.status).toBe(400);
     const patched = await callRoute(patchAccount, { method: "PATCH", path: "/api/account", body: { timeZone: "America/Chicago" }, cookies });
-
     expect(patched.status).toBe(200);
-    expect(cookieExpiry(patched.headers)).toEqual(addDays(t.clock.now(), 30));
+    expect(cookieExpiry(refused.headers)).toBeUndefined();
+    expect(cookieExpiry(patched.headers)).toBeUndefined();
+    expect(await serverExpiry(cookies)).toEqual(signedInUntil);
+
+    // The app's next load renews and sends the cookie with the new expiry.
+    const keepAlive = await callRoute(getAccount, { path: "/api/account", cookies });
+    expect(cookieExpiry(keepAlive.headers)).toEqual(addDays(t.clock.now(), 30));
     expect(await serverExpiry(cookies)).toEqual(addDays(t.clock.now(), 30));
   });
 
