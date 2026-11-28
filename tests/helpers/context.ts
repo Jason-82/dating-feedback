@@ -63,7 +63,7 @@ export async function createTestContext(options: { now?: string; env?: Record<st
 
 export async function truncateAll(db: Db): Promise<void> {
   const result = await db.execute(
-    sql`select tablename from pg_tables where schemaname = 'public' and tablename not like '\_\_%' and tablename <> 'taxonomy'`,
+    sql`select tablename from pg_tables where schemaname = 'public' and left(tablename, 2) <> '__' and tablename <> 'taxonomy'`,
   );
   const tables = (result as unknown as { rows: { tablename: string }[] }).rows.map((r) => `"${r.tablename}"`);
   if (tables.length > 0) await db.execute(sql.raw(`truncate table ${tables.join(", ")} restart identity cascade`));

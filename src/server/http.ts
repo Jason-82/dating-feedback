@@ -82,7 +82,12 @@ export function getCookie(request: Request, name: string): string | undefined {
   for (const part of header.split(";")) {
     const idx = part.indexOf("=");
     if (idx === -1) continue;
-    if (part.slice(0, idx).trim() === name) return decodeURIComponent(part.slice(idx + 1).trim());
+    if (part.slice(0, idx).trim() !== name) continue;
+    try {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    } catch {
+      return undefined; // a malformed cookie is treated as absent, never as a server error
+    }
   }
   return undefined;
 }
@@ -136,9 +141,23 @@ export function route<P = Record<string, never>>(
   };
 }
 
-/** The client IP for in-memory rate limiting only. Never store or log it. */
-export function clientIp(request: Request): string {
+/**
+ * The client IP, for in-memory rate limiting and the self-answering check only. Never store or log it.
+ *
+ * Which header to trust depends on the host. Set CLIENT_IP_HEADER to the header your platform sets and
+ * overwrites (for example "x-real-ip", "fly-client-ip", "cf-connecting-ip"). Without it, the right-most
+ * X-Forwarded-For entry is used: that is the hop added by the nearest proxy, which a client can't forge
+ * the way it can forge the left-most entry.
+ */
+export function clientIp(request: Request, trustedHeader: string | null = null): string {
+  if (trustedHeader) {
+    const value = request.headers.get(trustedHeader);
+    if (value) return value.split(",")[0]!.trim();
+  }
   const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0]!.trim();
+  if (forwarded) {
+    const hops = forwarded.split(",").map((hop) => hop.trim()).filter(Boolean);
+    if (hops.length > 0) return hops[hops.length - 1]!;
+  }
   return request.headers.get("x-real-ip") ?? "unknown";
 }

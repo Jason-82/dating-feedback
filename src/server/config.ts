@@ -45,6 +45,8 @@ export interface AppConfig {
   };
   /** Run the job scheduler and queue inside the web server process (dev default; required with PGlite). */
   runJobsInProcess: boolean;
+  /** Header the host sets with the client IP (see clientIp in http.ts); null uses the right-most X-Forwarded-For hop. */
+  clientIpHeader: string | null;
 }
 
 const optional = z
@@ -78,6 +80,7 @@ const EnvSchema = z.object({
   APPLE_KEY_ID: optional,
   APPLE_PRIVATE_KEY: optional,
   RUN_JOBS_IN_PROCESS: optional,
+  CLIENT_IP_HEADER: optional,
 });
 
 export const DEFAULT_MODEL = "claude-opus-5-5";
@@ -167,5 +170,6 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     },
     oauth: { google, apple },
     runJobsInProcess: e.RUN_JOBS_IN_PROCESS ? e.RUN_JOBS_IN_PROCESS === "true" : !e.DATABASE_URL && env !== "test",
+    clientIpHeader: e.CLIENT_IP_HEADER?.toLowerCase() ?? null,
   };
 }

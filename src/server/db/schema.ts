@@ -219,7 +219,7 @@ export const requesterEvents = pgTable(
   },
   (t) => [
     index("requester_events_user_kind_created_idx").on(t.userId, t.kind, t.createdAt),
-    check("requester_events_kind_check", sql`${t.kind} in ('link_created','link_stopped','fast_answer')`),
+    check("requester_events_kind_check", sql`${t.kind} in ('link_created','link_stopped','link_wrong_person','fast_answer')`),
   ],
 );
 
@@ -343,7 +343,8 @@ export const interviews = pgTable(
   },
   (t) => [
     uniqueIndex("interviews_response_unique").on(t.responseId),
-    uniqueIndex("interviews_request_unique").on(t.requestId),
+    // Not unique per link: each device's response can have its own chat (only the pooled one is ever extracted).
+    index("interviews_request_idx").on(t.requestId),
     index("interviews_open_idx").on(t.endedAt, t.startedAt),
     index("interviews_purge_idx").on(t.transcriptPurgeAfter),
     check("interviews_context_check", sql`${t.context} in ('single_date','ended_after_dates')`),
@@ -521,7 +522,10 @@ export const moderationActions = pgTable(
   ],
 );
 
-/** Requesters placed in the moderation queue by a rule (3 stops or 1 safety report in 30 days). */
+/**
+ * Requesters placed in the moderation queue by a rule: the review rule (Stops and wrong-person marks),
+ * a safety report, an under-18 signal, or a pace pattern. fast_answers is legacy and no longer raised.
+ */
 export const moderationFlags = pgTable(
   "moderation_flags",
   {
@@ -539,7 +543,10 @@ export const moderationFlags = pgTable(
     uniqueIndex("moderation_flags_one_open_per_reason")
       .on(t.userId, t.reason)
       .where(sql`${t.resolvedAt} is null`),
-    check("moderation_flags_reason_check", sql`${t.reason} in ('stops','safety_report','fast_answers')`),
+    check(
+      "moderation_flags_reason_check",
+      sql`${t.reason} in ('stops','safety_report','minor_signal','pace_pattern','fast_answers')`,
+    ),
   ],
 );
 

@@ -103,7 +103,7 @@ CREATE TABLE "moderation_flags" (
 	"created_at" timestamp with time zone NOT NULL,
 	"resolved_at" timestamp with time zone,
 	"resolved_by_staff_id" uuid,
-	CONSTRAINT "moderation_flags_reason_check" CHECK ("moderation_flags"."reason" in ('stops','safety_report','fast_answers'))
+	CONSTRAINT "moderation_flags_reason_check" CHECK ("moderation_flags"."reason" in ('stops','safety_report','minor_signal','pace_pattern','fast_answers'))
 );
 --> statement-breakpoint
 CREATE TABLE "reports" (
@@ -126,7 +126,7 @@ CREATE TABLE "requester_events" (
 	"user_id" uuid NOT NULL,
 	"kind" text NOT NULL,
 	"created_at" timestamp with time zone NOT NULL,
-	CONSTRAINT "requester_events_kind_check" CHECK ("requester_events"."kind" in ('link_created','link_stopped','fast_answer'))
+	CONSTRAINT "requester_events_kind_check" CHECK ("requester_events"."kind" in ('link_created','link_stopped','link_wrong_person','fast_answer'))
 );
 --> statement-breakpoint
 CREATE TABLE "requests" (
@@ -308,7 +308,7 @@ CREATE INDEX "auth_sessions_user_idx" ON "auth_sessions" USING btree ("user_id")
 CREATE INDEX "auth_sessions_staff_idx" ON "auth_sessions" USING btree ("staff_id");--> statement-breakpoint
 CREATE INDEX "dates_user_created_idx" ON "dates" USING btree ("user_id","created_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "interviews_response_unique" ON "interviews" USING btree ("response_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "interviews_request_unique" ON "interviews" USING btree ("request_id");--> statement-breakpoint
+CREATE INDEX "interviews_request_idx" ON "interviews" USING btree ("request_id");--> statement-breakpoint
 CREATE INDEX "interviews_open_idx" ON "interviews" USING btree ("ended_at","started_at");--> statement-breakpoint
 CREATE INDEX "interviews_purge_idx" ON "interviews" USING btree ("transcript_purge_after");--> statement-breakpoint
 CREATE INDEX "jobs_due_idx" ON "jobs" USING btree ("status","run_at");--> statement-breakpoint

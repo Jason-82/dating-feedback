@@ -152,8 +152,6 @@ export const INTERVIEW_SAFETY_MESSAGE =
 export const INTERVIEW_SELF_HARM_MESSAGE =
   "Thank you for sharing that. If you're thinking about harming yourself, please call or text 988 (Suicide & Crisis Lifeline). It's free, confidential and available 24/7. We'll end the chat here.";
 
-/** DRAFT: shown when the responder appears to be under 18 (the interview ends and is deleted). */
-export const INTERVIEW_MINOR_MESSAGE = "Thanks for your time. This chat has ended.";
 
 export function pronounSubject(pronoun: Pronoun): string {
   return pronoun;

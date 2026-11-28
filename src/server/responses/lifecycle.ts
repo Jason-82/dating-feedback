@@ -13,9 +13,8 @@ import type { Stage } from "@/lib/domain";
  *   the quick option is submitted, and any interview has ended and its extraction reached a
  *   terminal state (done, failed or skipped). It is the latest of those finish times, and it is
  *   what the 7-day release rule measures. While an interview is running, it is null.
- * - `has_content`: the quick option had at least one tap or a "when" answer, or the interview was
- *   extracted (status done) with at least one responder answer. A response without content never
- *   counts toward a report.
+ * - `has_content`: the response has at least one theme item (spec: "A response counts only if it has
+ *   at least one theme item after the confidence cut"). A response without content never counts.
  * - `turning_point_stage`: the interview's stage unless it is missing or unspecified, else the
  *   quick option's stage.
  * - Excluded responses (safety, self-harm, minor) never get a `completed_at`.
@@ -89,20 +88,15 @@ export async function refreshResponse(ctx: Ctx, responseId: string): Promise<Res
   const [response] = await ctx.db.select().from(responses).where(eq(responses.id, responseId));
   if (!response) throw new Error("response not found");
   const [interview] = await ctx.db.select().from(interviews).where(eq(interviews.responseId, responseId));
-  const [quickCount] = await ctx.db
+  const [itemCount] = await ctx.db
     .select({ n: sql<number>`count(*)::int` })
     .from(themeItems)
-    .where(and(eq(themeItems.responseId, responseId), eq(themeItems.source, "quick")));
+    .where(eq(themeItems.responseId, responseId));
 
   const quickDone = response.quickSubmittedAt !== null;
-  const quickHasContent = quickDone && ((quickCount?.n ?? 0) > 0 || response.quickStage !== null);
-
   const interviewInProgress =
     interview !== undefined && (interview.endedAt === null || !TERMINAL_EXTRACTION.has(interview.extractionStatus));
-  const interviewHasContent =
-    interview !== undefined && interview.extractionStatus === "done" && interview.turns > 0 && !interview.safetyFlag && !interview.minorFlag;
-
-  const hasContent = quickHasContent || interviewHasContent;
+  const hasContent = (itemCount?.n ?? 0) > 0;
   const finishTimes: Date[] = [];
   if (quickDone) finishTimes.push(response.quickSubmittedAt!);
   if (interview?.endedAt) finishTimes.push(interview.endedAt);
@@ -124,15 +118,19 @@ export async function refreshResponse(ctx: Ctx, responseId: string): Promise<Res
   return updated!;
 }
 
-/** Marks a response as never reportable and drops its theme items. Idempotent. */
+/**
+ * Marks a response as never reportable and drops its theme items. Idempotent. For a minor, everything
+ * else the response held (the quick "when" answer, the turning point) is cleared too.
+ */
 export async function excludeResponse(ctx: Ctx, responseId: string, reason: "safety" | "self_harm" | "minor"): Promise<void> {
   await ctx.db
     .update(responses)
     .set({
       excludedReason: reason,
       completedAt: null,
+      hasContent: false,
       ...(reason === "safety" ? { safetyFlag: true } : {}),
-      ...(reason === "minor" ? { minorFlag: true } : {}),
+      ...(reason === "minor" ? { minorFlag: true, quickStage: null, turningPointStage: null } : {}),
     })
     .where(eq(responses.id, responseId));
   await ctx.db.delete(themeItems).where(eq(themeItems.responseId, responseId));

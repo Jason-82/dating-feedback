@@ -325,7 +325,12 @@ export const SafetyQueueResponse = z.object({
     }),
   ),
   flags: z.array(
-    z.object({ id: z.uuid(), userId: z.uuid(), reason: z.enum(["stops", "safety_report", "fast_answers"]), createdAt: isoDateTime }),
+    z.object({
+      id: z.uuid(),
+      userId: z.uuid(),
+      reason: z.enum(["stops", "safety_report", "minor_signal", "pace_pattern", "fast_answers"]),
+      createdAt: isoDateTime,
+    }),
   ),
 });
 

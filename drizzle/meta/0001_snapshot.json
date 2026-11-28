@@ -1,6 +1,6 @@
 {
-  "id": "69b8647a-f48e-4257-9215-cb99ae33fec8",
-  "prevId": "c6463186-b553-4b48-a0f7-7e1c13f17bb1",
+  "id": "355456a7-a91c-4d39-9f47-02c9150b9933",
+  "prevId": "e61059df-2177-4302-97f7-89f10224984a",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -547,8 +547,8 @@
           "method": "btree",
           "concurrently": false
         },
-        "interviews_request_unique": {
-          "name": "interviews_request_unique",
+        "interviews_request_idx": {
+          "name": "interviews_request_idx",
           "columns": [
             {
               "expression": "request_id",
@@ -557,7 +557,7 @@
               "nulls": "last"
             }
           ],
-          "isUnique": true,
+          "isUnique": false,
           "with": {},
           "method": "btree",
           "concurrently": false
@@ -1003,7 +1003,7 @@
       "checkConstraints": {
         "moderation_flags_reason_check": {
           "name": "moderation_flags_reason_check",
-          "value": "\"moderation_flags\".\"reason\" in ('stops','safety_report','fast_answers')"
+          "value": "\"moderation_flags\".\"reason\" in ('stops','safety_report','minor_signal','pace_pattern','fast_answers')"
         }
       },
       "isRLSEnabled": false
@@ -1203,7 +1203,7 @@
       "checkConstraints": {
         "requester_events_kind_check": {
           "name": "requester_events_kind_check",
-          "value": "\"requester_events\".\"kind\" in ('link_created','link_stopped','fast_answer')"
+          "value": "\"requester_events\".\"kind\" in ('link_created','link_stopped','link_wrong_person','fast_answer')"
         }
       },
       "isRLSEnabled": false
