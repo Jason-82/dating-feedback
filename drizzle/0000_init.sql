@@ -39,7 +39,7 @@ CREATE TABLE "dates" (
 	"reminder_sent_at" timestamp with time zone,
 	"created_at" timestamp with time zone NOT NULL,
 	CONSTRAINT "dates_met_via_check" CHECK ("dates"."met_via" in ('dance_or_class','app','friends','event','work','other')),
-	CONSTRAINT "dates_outcome_check" CHECK ("dates"."outcome" is null or "dates"."outcome" in ('waiting','yes','no','ended','not_asked')),
+	CONSTRAINT "dates_outcome_check" CHECK ("dates"."outcome" is null or "dates"."outcome" in ('waiting','yes','no','ended','i_ended','not_asked')),
 	CONSTRAINT "dates_waiting_needs_asked_on" CHECK ("dates"."outcome" is distinct from 'waiting' or "dates"."asked_on" is not null)
 );
 --> statement-breakpoint

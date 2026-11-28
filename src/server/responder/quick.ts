@@ -4,6 +4,7 @@ import type { AppContext } from "../context";
 import { hashToken } from "../crypto/tokens";
 import { responses, themeItems } from "../db/schema";
 import { AppError } from "../errors";
+import { evaluatePacePattern } from "../moderation/rules";
 import { refreshResponse } from "../responses/lifecycle";
 import { QuickBody } from "@/lib/contracts";
 import { QUICK_WHEN_OPTIONS, type Polarity, type ResponderContext, type Stage } from "@/lib/domain";
@@ -105,15 +106,14 @@ async function saveQuickAnswers(ctx: AppContext, responseId: string, answers: Qu
       throw new AppError("conflict", "The quick option closes once the chat has started.");
     }
 
-    if (row.isShadow || row.excludedReason !== null) {
-      // Never pooled: mark it sent so this device moves on like any other, and keep none of the answers.
-      await tx.update(responses).set({ quickSubmittedAt: now }).where(eq(responses.id, row.id));
-      return;
-    }
-
+    // Shadow and excluded responses keep this device's taps too, exactly like a pooled one, so the
+    // interviewer can refer to them and the device's chat is identical either way. They are never
+    // pooled (refreshResponse never completes them) and are deleted when the link closes.
     await tx.update(responses).set({ quickSubmittedAt: now, quickStage: answers.stage }).where(eq(responses.id, row.id));
     if (answers.picks.length > 0) await tx.insert(themeItems).values(answers.picks.map((pick) => quickItem(row.id, pick, now)));
     await refreshResponse({ db: tx, clock: ctx.clock }, row.id);
+    // Pace pattern (spec: Safety handling): only pooled answers count, so the check runs only for them.
+    if (!row.isShadow && row.excludedReason === null) await evaluatePacePattern({ db: tx, clock: ctx.clock }, row.userId);
   });
 }
 

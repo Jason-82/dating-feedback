@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { hashToken, isWellFormedToken, SECRET_TOKEN_BYTES } from "@/server/crypto/tokens";
-import { responderSessions, responses, themeItems } from "@/server/db/schema";
+import { responderSessions, responses, themeItems, moderationFlags } from "@/server/db/schema";
 import { submitQuick } from "@/server/responder/quick";
 import {
   browserCookie,
@@ -94,11 +94,15 @@ describe("consent and the device session", () => {
   });
 
   describe("under 18", () => {
-    it("stores nothing, sets no cookie and leaves the link as it was", async () => {
+    it("stores nothing about the responder, sets no cookie, leaves the link as it was, and flags the requester", async () => {
       const link = await makeLink(t.ctx);
       const before = await databaseText(t.ctx.db);
       const outcome = await giveConsent(t.ctx, link.token, CONSENT_UNDER_18, {});
       expect(outcome).toEqual({ result: { ended: "under_18" }, resume: null, sessionEnded: false });
+      // Spec: Edge cases > Under 18. The only new row is the requester's moderation flag.
+      const flags = await t.ctx.db.select().from(moderationFlags);
+      expect(flags.map((f) => [f.userId, f.reason])).toEqual([[link.requesterId, "minor_signal"]]);
+      await t.ctx.db.delete(moderationFlags);
       expect(await databaseText(t.ctx.db)).toEqual(before);
       expect(consentCookies(t.ctx, link.token, outcome, undefined)).toEqual([]);
       expect(await linkStatus(t.ctx, link.requestId)).toEqual({ status: "live", closedAt: null });
@@ -209,14 +213,20 @@ describe("consent and the device session", () => {
       const link = await makeLink(t.ctx);
       const name = resumeCookieName(link.token);
       const request = new Request("http://localhost:3000/api/r/x", {
-        headers: { cookie: `${name}=resume-value; sid=owner-session; rb=browser-value`, "x-forwarded-for": "198.51.100.4, 10.0.0.1" },
+        headers: {
+          cookie: `${name}=resume-value; sid=owner-session; rb=browser-value`,
+          "x-forwarded-for": "198.51.100.4, 10.0.0.1",
+          "x-real-ip": "203.0.113.9",
+        },
       });
+      // Without a configured header, the right-most proxy hop (the left-most entry is client-controlled).
       expect(readResponderDevice(request, link.token)).toEqual({
         resumeToken: "resume-value",
         ownerSessionToken: "owner-session",
         rbCookie: "browser-value",
-        ip: "198.51.100.4",
+        ip: "10.0.0.1",
       });
+      expect(readResponderDevice(request, link.token, "x-real-ip").ip).toBe("203.0.113.9");
       const garbled = new Request("http://localhost:3000/api/r/x", { headers: { cookie: `${name}=%E0%A4%A; rb=%` } });
       expect(readResponderDevice(garbled, link.token)).toMatchObject({ resumeToken: undefined, rbCookie: undefined });
     });

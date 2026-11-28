@@ -90,13 +90,13 @@ describe("safety queue", () => {
     const second = await makeUser(t.ctx);
     await raiseModerationFlag(t.ctx, second.id, "stops");
     t.clock.advance(60_000);
-    await raiseModerationFlag(t.ctx, first.id, "fast_answers");
+    await raiseModerationFlag(t.ctx, first.id, "pace_pattern");
     t.clock.advance(60_000);
     await raiseModerationFlag(t.ctx, first.id, "stops");
     const [resolved] = await t.ctx.db
       .select()
       .from(moderationFlags)
-      .where(and(eq(moderationFlags.userId, first.id), eq(moderationFlags.reason, "fast_answers")));
+      .where(and(eq(moderationFlags.userId, first.id), eq(moderationFlags.reason, "pace_pattern")));
     await resolveFlag(t.ctx, staff, resolved!.id);
 
     const { flags } = await getSafetyQueue(t.ctx);
@@ -148,11 +148,11 @@ describe("safety queue", () => {
       expect(queue.flags).toHaveLength(1);
     });
 
-    it("3 fast answers in 30 days raise a fast_answers flag", async () => {
+    it("fast answers are a staff metric only: they never raise a flag", async () => {
       const user = await makeUser(t.ctx);
-      for (let i = 0; i < 3; i += 1) await recordFastAnswer(t.ctx, user.id);
+      for (let i = 0; i < 5; i += 1) await recordFastAnswer(t.ctx, user.id);
 
-      expect((await getSafetyQueue(t.ctx)).flags.map((f) => f.reason)).toEqual(["fast_answers"]);
+      expect((await getSafetyQueue(t.ctx)).flags).toEqual([]);
     });
   });
 });

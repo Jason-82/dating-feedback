@@ -83,7 +83,9 @@ describe("closing a link", () => {
       expect(await sessionExists(shadowDevice)).toBe(true);
       const remaining = await t.ctx.db.select().from(responses);
       expect(remaining.map((r) => r.isShadow)).toEqual([true]);
-      expect(await t.ctx.db.select().from(themeItems)).toHaveLength(0);
+      // Only the other (shadow) device's own taps are left; the pooled device's are gone.
+      const items = await t.ctx.db.select().from(themeItems);
+      expect(items.every((item) => item.responseId === remaining[0]!.id)).toBe(true);
       expect(await t.ctx.db.select().from(interviews)).toHaveLength(0);
     });
 
@@ -115,7 +117,7 @@ describe("closing a link", () => {
       expect(await linkStatus(t.ctx, link.requestId)).toEqual({ status: "stopped", closedAt: t.clock.now() });
       const [pooledAfter] = await t.ctx.db.select().from(responses).where(eq(responses.isShadow, false));
       expect(pooledAfter).toEqual(pooledBefore);
-      expect(await t.ctx.db.select().from(themeItems)).toHaveLength(4);
+      expect(await t.ctx.db.select().from(themeItems).where(eq(themeItems.responseId, pooledBefore!.id))).toHaveLength(4);
       expect(await t.ctx.db.select().from(interviews)).toHaveLength(1);
       expect(await getResponderState(t.ctx, link.token, { resumeToken: pooledDevice })).toEqual({ state: "closed" });
     });

@@ -4,7 +4,8 @@ import type { AppContext } from "../context";
 import { hashToken } from "../crypto/tokens";
 import { requests } from "../db/schema";
 import { AppError } from "../errors";
-import { recordStop } from "../moderation/rules";
+import { closeInterviewsForLink } from "../interview/service";
+import { recordStop, recordWrongPerson } from "../moderation/rules";
 import type { CloseBody } from "@/lib/contracts";
 import { countResponderCall, linkNotActive, requireLiveLink, type LiveLink } from "./link";
 import { deleteDeviceData, findDeviceSession, type DeviceCookies, type ResponderSessionRow } from "./session";
@@ -30,6 +31,9 @@ export async function closeLink(ctx: AppContext, token: string, device: DeviceCo
   } else {
     await closeAsStopped(ctx, link);
   }
+  // Spec: an interview in progress ends as if End was tapped and goes to extraction. The interview
+  // service opens its own transactions, so this runs after the close has committed.
+  await closeInterviewsForLink(ctx, link.requestId);
   ctx.logger.info("responder_link_closed", { request_id: link.requestId, reason });
   return { ok: true };
 }
@@ -38,10 +42,12 @@ async function closeAsWrongPerson(ctx: AppContext, link: LiveLink, session: Resp
   await ctx.db.transaction(async (tx) => {
     await markClosed({ db: tx }, ctx.clock.now(), link, "wrong_person");
     if (session) await deleteDeviceData({ db: tx }, session.id);
+    // Wrong-person marks count toward the review rule with Stops (spec: Edge cases > Review rule).
+    await recordWrongPerson({ db: tx, clock: ctx.clock }, link.requesterId);
   });
 }
 
-/** The stop and its event commit together, so a stop can never escape the 3-stops review rule. */
+/** The stop and its event commit together, so a stop can never escape the review rule. */
 async function closeAsStopped(ctx: AppContext, link: LiveLink): Promise<void> {
   await ctx.db.transaction(async (tx) => {
     await markClosed({ db: tx }, ctx.clock.now(), link, "stopped");

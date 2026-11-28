@@ -6,6 +6,7 @@ import type { UserRow } from "../auth/sessions";
 import type { AppContext } from "../context";
 import { users } from "../db/schema";
 import { AppError } from "../errors";
+import { effectiveTimeZone } from "../dates/today";
 
 /**
  * The requester's own profile: what /api/me returns, onboarding (18+, first name, pronoun), and
@@ -51,6 +52,8 @@ export async function completeOnboarding(ctx: AppContext, userId: string, body: 
     .set({
       firstName,
       pronoun,
+      // The requester's days (7-day wait, stats window) are counted in this zone; unknown zones fall back to UTC.
+      ...(body.timeZone !== undefined ? { timeZone: effectiveTimeZone(body.timeZone) } : {}),
       ageConfirmedAt: sql`coalesce(${users.ageConfirmedAt}, ${now})`,
       onboardedAt: sql`coalesce(${users.onboardedAt}, ${now})`,
     })
@@ -60,11 +63,12 @@ export async function completeOnboarding(ctx: AppContext, userId: string, body: 
   return toMe(row);
 }
 
-/** Changes the first name and/or pronoun responders see. */
+/** Changes the first name and/or pronoun responders see, or the time zone the requester's days are counted in. */
 export async function updateProfile(ctx: AppContext, userId: string, body: UpdateProfileInput): Promise<MeUser> {
-  const changes: { firstName?: string; pronoun?: Pronoun } = {};
+  const changes: { firstName?: string; pronoun?: Pronoun; timeZone?: string } = {};
   if (body.firstName !== undefined) changes.firstName = normalizeFirstName(body.firstName);
   if (body.pronoun !== undefined) changes.pronoun = parsePronoun(body.pronoun);
+  if (body.timeZone !== undefined) changes.timeZone = effectiveTimeZone(body.timeZone);
   if (Object.keys(changes).length === 0) throw new AppError("bad_request", "Nothing to update.");
 
   const [row] = await ctx.db.update(users).set(changes).where(eq(users.id, userId)).returning();

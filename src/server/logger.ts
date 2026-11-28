@@ -15,7 +15,8 @@ export interface Logger {
   error(event: string, fields?: LogFields): void;
 }
 
-const BLOCKED_FIELD = /(transcript|paraphrase|label|detail|text|message|body|content|email|token|secret|password|answer|prompt|name|phone|ip|address|cookie|authorization)/i;
+const BLOCKED_FIELD =
+  /(transcript|paraphrase|label|detail|text|message|body|content|email|token|secret|password|answer|prompt|name|phone|address|cookie|authorization|(^|_)ip($|_))/i;
 const ALLOWED_FIELDS = new Set(["error_name", "job_kind", "template_id", "route", "method", "status", "code"]);
 const MAX_STRING = 200;
 

@@ -49,6 +49,7 @@ export const DATE_MAX_AGE_DAYS = 365;
 export const LINK_WINDOW_DAYS = 30;
 
 const ENDED_ONLY_AFTER_YES = "A date can be marked as ended only after a yes.";
+const isEnding = (outcome: DateOutcome | null): boolean => outcome === "ended" || outcome === "i_ended";
 const LINK_ALREADY_MADE = "This date already has a feedback link. Links can't be reissued.";
 
 /** Columns of `dates` an update may write. */
@@ -264,13 +265,13 @@ function planOutcome(current: DateRow, body: UpdateDateBody, dateOfDate: Calenda
   return { outcome, askedOn };
 }
 
-/** yes, no, waiting and not_asked can follow any outcome; ended only a yes; nothing clears an outcome. */
+/** yes, no, waiting and not_asked can follow any outcome; the endings only a yes or an ending; nothing clears an outcome. */
 function nextOutcome(current: DateOutcome | null, requested: string | null | undefined): DateOutcome | null {
   if (requested === undefined) return current;
   if (requested === null) throw new AppError("bad_request", "An outcome can be changed but not cleared.");
   const outcome = parseOutcomeInput(requested);
-  // The endings are offered only after a yes, so "ended" can't be used to skip the 7-day wait.
-  if (outcome === "ended" && current !== "yes" && current !== "ended") throw new AppError("conflict", ENDED_ONLY_AFTER_YES);
+  // The endings are offered only after a yes, so neither can be used to skip the 7-day wait.
+  if (isEnding(outcome) && current !== "yes" && !isEnding(current)) throw new AppError("conflict", ENDED_ONLY_AFTER_YES);
   return outcome;
 }
 
@@ -293,7 +294,7 @@ function nextAskedOn(
 function initialOutcome(value: string | null | undefined): DateOutcome | null {
   if (value === undefined || value === null) return null;
   const outcome = parseOutcomeInput(value);
-  if (outcome === "ended") throw new AppError("bad_request", ENDED_ONLY_AFTER_YES);
+  if (isEnding(outcome)) throw new AppError("bad_request", ENDED_ONLY_AFTER_YES);
   return outcome;
 }
 

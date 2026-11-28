@@ -33,8 +33,7 @@ export const FAST_ANSWER_MS = 10 * 60 * 1000;
 
 type Ctx = Pick<AppContext, "db" | "clock">;
 
-// "fast_answers" is legacy: kept until the responder module drops its expectation of it (lead integration).
-export type FlagReason = "stops" | "safety_report" | "minor_signal" | "pace_pattern" | "fast_answers";
+export type FlagReason = "stops" | "safety_report" | "minor_signal" | "pace_pattern";
 
 export async function raiseModerationFlag(ctx: Ctx, userId: string, reason: FlagReason): Promise<void> {
   await ctx.db
@@ -74,13 +73,9 @@ export async function recordWrongPerson(ctx: Ctx, userId: string): Promise<void>
   await evaluateReviewRule(ctx, userId);
 }
 
-/** A link was first answered within FAST_ANSWER_MS of being made. Recorded for staff metrics. */
+/** A link was first answered within FAST_ANSWER_MS of being made. Recorded for staff metrics only, never flagged. */
 export async function recordFastAnswer(ctx: Ctx, userId: string): Promise<void> {
   await ctx.db.insert(requesterEvents).values({ id: randomUUID(), userId, kind: "fast_answer", createdAt: ctx.clock.now() });
-  // TEMPORARY (lead integration pending): the spec now makes fast answers a metric only, with no flag.
-  if ((await countEvents(ctx, userId, ["fast_answer"], addDays(ctx.clock.now(), -RULE_WINDOW_DAYS))) >= 3) {
-    await raiseModerationFlag(ctx, userId, "fast_answers");
-  }
 }
 
 /** Someone on one of this requester's links said they are under 18, or the interview saw signs of it. */

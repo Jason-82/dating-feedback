@@ -6,6 +6,7 @@ import { DAY_MS } from "../clock";
 import { hashToken, isWellFormedToken, randomToken, SECRET_TOKEN_BYTES } from "../crypto/tokens";
 import { interviews, responderSessions, responses } from "../db/schema";
 import { AppError } from "../errors";
+import { raiseMinorSignal } from "../moderation/rules";
 import { clearCookie, clientIp, getCookie, serializeCookie, type CookieOptions } from "../http";
 import { SESSION_COOKIE } from "../auth/sessions";
 import type { InterviewParticipants } from "../interview/service";
@@ -99,6 +100,10 @@ export async function giveConsent(
       const sessionId = existing.id;
       await ctx.db.transaction((tx) => deleteDeviceData({ db: tx }, sessionId));
     }
+    // Spec: Edge cases > Under 18. Nothing about the responder is kept, but every link goes to someone
+    // the requester went out with, so the requester goes to the moderation queue. The link and the
+    // requester's view don't change.
+    await raiseMinorSignal(ctx, link.requesterId);
     return { result: { ended: "under_18" }, resume: null, sessionEnded: existing !== null };
   }
   if (existing) return { result: { ok: true }, resume: null, sessionEnded: false };
@@ -240,12 +245,13 @@ export function consentCookies(
  * Reads what a responder route passes to these services: the link's resume cookie, the requester
  * session cookie (owner preview only), the rb cookie and the client IP. The IP stays in memory.
  */
-export function readResponderDevice(request: Request, token: string): ResponderDevice {
+/** `trustedIpHeader` is ctx.config.clientIpHeader (see clientIp in http.ts). */
+export function readResponderDevice(request: Request, token: string, trustedIpHeader: string | null = null): ResponderDevice {
   return {
     resumeToken: readCookie(request, resumeCookieName(token)),
     ownerSessionToken: readCookie(request, SESSION_COOKIE),
     rbCookie: readCookie(request, BROWSER_COOKIE),
-    ip: clientIp(request),
+    ip: clientIp(request, trustedIpHeader),
   };
 }
 

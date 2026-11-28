@@ -25,8 +25,9 @@ import { notFound } from "../errors";
  * the requester's own data, as JSON: the account, the date log with each link's dashboard status,
  * released reports and the all-time view.
  *
- * Privacy (CLAUDE.md invariants 1 and 2): only the columns listed in the types below are ever read.
- * Nothing comes from responses, theme items, interviews, transcripts, responder sessions, safety
+ * Privacy (CLAUDE.md invariants 1 and 2): each query selects only the columns exported below, plus a
+ * date's id (to decrypt its label) and a link's expiry (to show a live link past it as expired).
+ * Nothing is read from responses, theme items, interviews, transcripts, responder sessions, safety
  * reports, moderation data or requester_events (whose fast_answer events would show a link was
  * answered), and no token, hash or internal id is included. A link carries only its status, the
  * day it was made and its template: no time after it was made (closed or expired) and nothing

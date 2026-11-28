@@ -8,6 +8,7 @@ import { decryptTranscript, responderAnswers, visibleMessages, type Transcript }
 import type { LlmJsonRequest, LlmJsonResult } from "../llm/types";
 import { errorFields } from "../logger";
 import { createSafetyReport } from "../moderation/safety";
+import { evaluatePacePattern } from "../moderation/rules";
 import { excludeResponse, refreshResponse } from "../responses/lifecycle";
 import { RETENTION, type ResponderContext, type Stage } from "@/lib/domain";
 import { buildExtractionRequest } from "./prompt";
@@ -322,6 +323,9 @@ async function storeItems(tx: AppContext, interview: InterviewRow, result: Model
     })
     .where(eq(interviews.id, interview.id));
   await refreshResponse(tx, interview.responseId);
+  // Pace pattern (spec: Safety handling): a requester with "Moved too fast physically" from 2+ responders goes to review.
+  const [owner] = await tx.db.select({ userId: responses.userId }).from(responses).where(eq(responses.id, interview.responseId));
+  if (owner) await evaluatePacePattern(tx, owner.userId);
 }
 
 /**

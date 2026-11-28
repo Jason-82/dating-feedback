@@ -192,8 +192,10 @@ describe("the quick option", () => {
       });
 
       const shadow = (await responseOf(link, true))!;
-      expect(shadow).toMatchObject({ quickSubmittedAt: t.clock.now(), quickStage: null, completedAt: null, hasContent: false });
-      expect(await itemsOf(shadow.id)).toHaveLength(0);
+      // The device's taps are kept, so its chat can refer to them exactly as for a pooled response,
+      // but a shadow is never completed and so never pooled.
+      expect(shadow).toMatchObject({ quickSubmittedAt: t.clock.now(), quickStage: "goodbye", completedAt: null, isShadow: true });
+      expect(await itemsOf(shadow.id)).toHaveLength(1);
       expect(await responseOf(link, false)).toEqual(pooledBefore);
       expect(await itemsOf(pooledBefore.id)).toHaveLength(4);
       expect(await getResponderState(t.ctx, link.token, { resumeToken: second })).toMatchObject({
@@ -201,7 +203,7 @@ describe("the quick option", () => {
       });
     });
 
-    it("stores no taps once a safety report was filed on the link, for any device", async () => {
+    it("keeps taps once a safety report was filed on the link, but never pools them, for any device", async () => {
       const link = await makeLink(t.ctx);
       // This device takes the pooled response by starting the chat, which then never got going.
       const owner = await consent(t.ctx, link.token);
@@ -210,13 +212,14 @@ describe("the quick option", () => {
 
       expect(await submitQuick(t.ctx, link.token, { resumeToken: owner }, QUICK)).toEqual({ ok: true });
       const pooled = (await responseOf(link, false))!;
-      expect(pooled).toMatchObject({ excludedReason: "safety", quickStage: null, completedAt: null });
+      expect(pooled).toMatchObject({ excludedReason: "safety", completedAt: null });
       expect(pooled.quickSubmittedAt).not.toBeNull();
-      expect(await itemsOf(pooled.id)).toHaveLength(0);
+      expect(await itemsOf(pooled.id)).toHaveLength(4);
 
       const later = await consent(t.ctx, link.token);
       expect(await submitQuick(t.ctx, link.token, { resumeToken: later }, QUICK)).toEqual({ ok: true });
-      expect(await t.ctx.db.select().from(themeItems)).toHaveLength(0);
+      const onLink = await t.ctx.db.select().from(responses).where(eq(responses.requestId, link.requestId));
+      expect(onLink.every((response) => response.completedAt === null)).toBe(true);
       expect(await getResponderState(t.ctx, link.token, { resumeToken: later })).toMatchObject({ session: { quickSubmitted: true } });
     });
   });
@@ -229,7 +232,7 @@ describe("the quick option", () => {
         .where(and(eq(requesterEvents.userId, requesterId), eq(requesterEvents.kind, "fast_answer")));
     }
 
-    it("records a link first answered within 10 minutes of being made, and flags the requester after 3", async () => {
+    it("records a link first answered within 10 minutes of being made, for metrics only (never a flag)", async () => {
       const first = await makeLink(t.ctx);
       const requesterId = first.requesterId;
       const links = [first, await makeLink(t.ctx, { requesterId }), await makeLink(t.ctx, { requesterId })];
@@ -240,7 +243,7 @@ describe("the quick option", () => {
         await submitQuick(t.ctx, link.token, { resumeToken }, QUICK);
         expect(await fastAnswers(requesterId)).toHaveLength(i + 1);
         const flags = await t.ctx.db.select().from(moderationFlags).where(eq(moderationFlags.userId, requesterId));
-        expect(flags.map((flag) => flag.reason)).toEqual(i < 2 ? [] : ["fast_answers"]);
+        expect(flags.map((flag) => flag.reason)).toEqual([]);
       }
     });
 

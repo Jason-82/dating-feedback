@@ -74,6 +74,7 @@ function yesRateBucket(state: OutcomeState, today: CalendarDay): YesRateBucket |
   switch (state.outcome) {
     case "yes":
     case "ended":
+    case "i_ended":
       return "yes";
     case "no":
       return "not_yes";

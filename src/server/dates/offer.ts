@@ -64,7 +64,7 @@ export function computeLinkOffer(date: OutcomeState, today: CalendarDay, hasLink
     case "waiting":
       return waitingOffer(date.askedOn, today);
     default:
-      // yes, not_asked and no outcome yet: nothing to send.
+      // yes, i_ended ("I ended it"), not_asked and no outcome yet: nothing to send.
       return noOffer();
   }
 }

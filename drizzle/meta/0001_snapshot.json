@@ -1,6 +1,6 @@
 {
-  "id": "355456a7-a91c-4d39-9f47-02c9150b9933",
-  "prevId": "e61059df-2177-4302-97f7-89f10224984a",
+  "id": "4df0826f-c523-468b-b7b2-13dac8793b97",
+  "prevId": "2adb68da-e507-45de-bfdd-665672cf3476",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -392,7 +392,7 @@
         },
         "dates_outcome_check": {
           "name": "dates_outcome_check",
-          "value": "\"dates\".\"outcome\" is null or \"dates\".\"outcome\" in ('waiting','yes','no','ended','not_asked')"
+          "value": "\"dates\".\"outcome\" is null or \"dates\".\"outcome\" in ('waiting','yes','no','ended','i_ended','not_asked')"
         },
         "dates_waiting_needs_asked_on": {
           "name": "dates_waiting_needs_asked_on",

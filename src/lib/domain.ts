@@ -23,23 +23,27 @@ export const MET_VIA_LABELS: Record<MetVia, string> = {
  * - null: date logged, no outcome yet
  * - waiting: "No reply yet" (asked_on holds the day they asked)
  * - yes / no: the answer they got
- * - ended: "It ended" (only offered while the outcome is yes; counts as a yes for the yes rate)
+ * - ended: "They ended it" (only offered while the outcome is yes or an ending; a link is offered; counts as a yes)
+ * - i_ended: "I ended it" (same rules, but no link: asking someone you left for feedback reads as self-serving)
  * - not_asked: "I didn't ask"; left out of the yes rate, never gets a link
  * "No reply" is never stored: a waiting date counts as no reply once NO_REPLY_WAIT_DAYS have passed
  * since asked_on, in the requester's time zone. The link offer, the reminder and the stats all use that one rule.
  */
-export const DATE_OUTCOMES = ["waiting", "yes", "no", "ended", "not_asked"] as const;
+export const DATE_OUTCOMES = ["waiting", "yes", "no", "ended", "i_ended", "not_asked"] as const;
+/** The two endings, both offered only while the outcome is yes (or already an ending). */
+export const ENDING_OUTCOMES = ["ended", "i_ended"] as const;
 export type DateOutcome = (typeof DATE_OUTCOMES)[number];
 
 /** What the requester sees: the stored outcome, with waiting shown as no_reply once the wait has passed. */
-export const DISPLAY_OUTCOMES = ["waiting", "no_reply", "yes", "no", "ended", "not_asked"] as const;
+export const DISPLAY_OUTCOMES = ["waiting", "no_reply", "yes", "no", "ended", "i_ended", "not_asked"] as const;
 export type DisplayOutcome = (typeof DISPLAY_OUTCOMES)[number];
 export const DISPLAY_OUTCOME_LABELS: Record<DisplayOutcome, string> = {
   waiting: "No reply yet",
   no_reply: "No reply",
   yes: "They said yes",
   no: "They said no",
-  ended: "It ended",
+  ended: "They ended it",
+  i_ended: "I ended it",
   not_asked: "I didn't ask",
 };
 
@@ -97,6 +101,7 @@ export const QUICK_WHEN_OPTIONS = [
   { value: "goodbye", label: "The goodbye", stage: "goodbye" },
   { value: "texting_after", label: "The texting after", stage: "after" },
   { value: "not_sure", label: "Not sure", stage: "unspecified" },
+  { value: "it_didnt", label: "It didn't, it was timing or me", stage: "unspecified" },
 ] as const satisfies readonly { value: string; label: string; stage: Stage }[];
 export type QuickWhen = (typeof QUICK_WHEN_OPTIONS)[number]["value"];
 

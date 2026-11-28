@@ -164,7 +164,10 @@ export const dates = pgTable(
   (t) => [
     index("dates_user_created_idx").on(t.userId, t.createdAt),
     check("dates_met_via_check", sql`${t.metVia} in ('dance_or_class','app','friends','event','work','other')`),
-    check("dates_outcome_check", sql`${t.outcome} is null or ${t.outcome} in ('waiting','yes','no','ended','not_asked')`),
+    check(
+      "dates_outcome_check",
+      sql`${t.outcome} is null or ${t.outcome} in ('waiting','yes','no','ended','i_ended','not_asked')`,
+    ),
     check("dates_waiting_needs_asked_on", sql`${t.outcome} is distinct from 'waiting' or ${t.askedOn} is not null`),
   ],
 );

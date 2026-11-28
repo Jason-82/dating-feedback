@@ -80,9 +80,10 @@ describe("the safety form", () => {
 
     const resumeToken = await consent(t.ctx, link.token);
     await submitQuick(t.ctx, link.token, { resumeToken }, QUICK);
-    expect(await t.ctx.db.select().from(themeItems)).toHaveLength(0);
+    // The device's taps are kept for its own screens but never pooled.
     const all = await t.ctx.db.select().from(responses);
     expect(all.filter((r) => r.completedAt !== null)).toHaveLength(0);
+    expect(all.filter((r) => !r.isShadow && r.excludedReason === null)).toHaveLength(0);
   });
 
   it("keeps an earlier exclusion reason", async () => {
