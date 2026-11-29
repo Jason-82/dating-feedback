@@ -86,7 +86,10 @@ describe("the test environment pointed at production's database", () => {
     // At start, so no request, page, cron tick or jump is ever served from it.
     const logger = createMemoryLogger();
     await expect(start(stagingConfig, logger)).rejects.toBeInstanceOf(DatabaseEnvironmentMismatch);
-    expect(logger.entries).toEqual([{ level: "error", event: "database_environment_mismatch", fields: { app_env: "staging", database_env: "production" } }]);
+    expect(logger.entries).toEqual([
+      { level: "error", event: "database_environment_mismatch", fields: { app_env: "staging", database_env: "production" } },
+      { level: "error", event: "app_start_failed", fields: { step: "database", error_name: "DatabaseEnvironmentMismatch" } },
+    ]);
     expect(shared.closes).toBe(1);
 
     // The verifiers' context: the test environment's config over production's database handle.
@@ -123,7 +126,10 @@ describe("a deployment on its own database", () => {
     await start(stagingConfig);
     const logger = createMemoryLogger();
     await expect(start(productionConfig, logger)).rejects.toMatchObject({ appEnv: "production", databaseEnv: "staging" });
-    expect(logger.entries).toEqual([{ level: "error", event: "database_environment_mismatch", fields: { app_env: "production", database_env: "staging" } }]);
+    expect(logger.entries).toEqual([
+      { level: "error", event: "database_environment_mismatch", fields: { app_env: "production", database_env: "staging" } },
+      { level: "error", event: "app_start_failed", fields: { step: "database", error_name: "DatabaseEnvironmentMismatch" } },
+    ]);
   });
 
   it("lets development use an unclaimed Postgres without claiming it, and refuses a claimed one", async () => {

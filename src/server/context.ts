@@ -9,7 +9,7 @@ import type { EmailSender } from "./email/types";
 import { withHourlyCallCeiling } from "./llm/ceiling";
 import { createFakeLlm } from "./llm/fake";
 import type { LlmClient } from "./llm/types";
-import { consoleLogger, type Logger } from "./logger";
+import { consoleLogger, errorFields, type Logger } from "./logger";
 import { createRateLimiter, type RateLimiter } from "./ratelimit";
 import { OffsetClock } from "./staging/clock";
 
@@ -77,15 +77,17 @@ async function createLlm(config: AppConfig): Promise<LlmClient> {
  */
 export async function createAppContext(config: AppConfig, overrides: ContextOverrides = {}): Promise<AppContext & { close(): Promise<void> }> {
   const logger = overrides.logger ?? consoleLogger;
-  const handle = await openDatabase({
-    databaseUrl: config.databaseUrl,
-    pgliteDataDir: config.pgliteDataDir,
-    sslCa: config.databaseSslCa,
-    logger,
-  });
-  await prepareDatabase(config, handle, logger);
-  const clock = await createClock(config, handle.db, overrides.clock ?? systemClock);
-  const provider = overrides.llm ?? (await createLlm(config));
+  const handle = await startStep(logger, "database", () =>
+    openDatabase({
+      databaseUrl: config.databaseUrl,
+      pgliteDataDir: config.pgliteDataDir,
+      sslCa: config.databaseSslCa,
+      logger,
+    }),
+  );
+  await startStep(logger, "database", () => prepareDatabase(config, handle, logger));
+  const clock = await startStep(logger, "test_clock", () => createClock(config, handle.db, overrides.clock ?? systemClock));
+  const provider = overrides.llm ?? (await startStep(logger, "model_client", () => createLlm(config)));
   return {
     config,
     db: handle.db,
@@ -93,11 +95,36 @@ export async function createAppContext(config: AppConfig, overrides: ContextOver
     clock,
     crypto: createFieldCrypto(config.fieldKeys),
     llm: withHourlyCallCeiling(provider, { db: handle.db, clock, logger, maxCallsPerHour: config.llm.maxCallsPerHour }),
-    email: overrides.email ?? (await createEmailSender(config, { db: handle.db, clock })),
+    email: overrides.email ?? (await startStep(logger, "email", () => createEmailSender(config, { db: handle.db, clock }))),
     logger,
     rateLimiter: createRateLimiter({ db: handle.db, clock }),
     close: () => handle.close(),
   };
+}
+
+/** The steps of starting the app, as app_start_failed names them. */
+export type StartStep = "database" | "test_clock" | "model_client" | "email";
+
+/**
+ * Runs one step of starting the app, and when it fails logs app_start_failed with the step and the
+ * error's class and code (a Postgres SQLSTATE such as 28P01, or a network code such as ENOTFOUND).
+ * Without a context, route() has no logger, so this line is the only record of why every request
+ * answers 500. Never the message: a driver's message can name the database user or host.
+ */
+async function startStep<T>(logger: Logger, step: StartStep, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    logger.error("app_start_failed", { step, ...errorFields(error), ...causeFields(error) });
+    throw error;
+  }
+}
+
+/** The ORM wraps a driver's error and keeps it as the cause, which holds the useful code. */
+function causeFields(error: unknown): { cause_class?: string; cause_code?: string } {
+  if (!(error instanceof Error) || error.cause === undefined) return {};
+  const { error_name, code } = errorFields(error.cause);
+  return { cause_class: typeof error_name === "string" ? error_name : undefined, cause_code: typeof code === "string" ? code : undefined };
 }
 
 /**
