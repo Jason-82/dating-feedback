@@ -305,13 +305,40 @@ function stagingConfigFrom(e: Env): StagingConfig {
   return { passcode, staffEmails: staffEmailsFrom(e.STAFF_EMAILS) };
 }
 
+/** The variables a database URL can come from. */
+export type DatabaseUrlVariable = "DATABASE_URL" | "POSTGRES_URL" | "DATABASE_MIGRATION_URL" | "POSTGRES_URL_NON_POOLING";
+
+/**
+ * Where each database URL is looked for, first set wins. Where the app is deployed, the
+ * Supabase–Vercel integration's names stand in for ours when ours aren't set.
+ */
+function databaseUrlNames(deployed: boolean): { runtime: readonly DatabaseUrlVariable[]; migration: readonly DatabaseUrlVariable[] } {
+  return deployed
+    ? { runtime: ["DATABASE_URL", "POSTGRES_URL"], migration: ["DATABASE_MIGRATION_URL", "POSTGRES_URL_NON_POOLING"] }
+    : { runtime: ["DATABASE_URL"], migration: ["DATABASE_MIGRATION_URL"] };
+}
+
+/**
+ * Which variable each of loadDatabaseConfig's URLs comes from, so a message can name it, never its
+ * value. The migration's falls back to the runtime one, as the URL does there.
+ */
+export function databaseUrlVariables(source: Record<string, string | undefined> = process.env): {
+  runtime: DatabaseUrlVariable | null;
+  migration: DatabaseUrlVariable | null;
+} {
+  const e = EnvSchema.parse(source);
+  const names = databaseUrlNames(isDeployed({ env: appEnvOf(e) }));
+  const runtime = names.runtime.find((name) => e[name] !== undefined) ?? null;
+  return { runtime, migration: names.migration.find((name) => e[name] !== undefined) ?? runtime };
+}
+
 /**
  * The first of these variables that is set, checked to be a postgres:// URL, or null. The error
  * names the variable, never its value (it holds a password). Only the scheme is checked here:
  * node-postgres accepts forms a WHATWG URL doesn't (a Unix socket with a user), and db/client.ts
  * parses the rest.
  */
-function databaseUrlFrom(e: Env, names: readonly ("DATABASE_URL" | "POSTGRES_URL" | "DATABASE_MIGRATION_URL" | "POSTGRES_URL_NON_POOLING")[]): string | null {
+function databaseUrlFrom(e: Env, names: readonly DatabaseUrlVariable[]): string | null {
   const name = names.find((candidate) => e[candidate] !== undefined);
   if (name === undefined) return null;
   const value = e[name]!;
@@ -340,12 +367,12 @@ export type DatabaseConfig = Pick<AppConfig, "env" | "databaseUrl" | "databaseMi
 export function loadDatabaseConfig(source: Record<string, string | undefined> = process.env): DatabaseConfig {
   const e = EnvSchema.parse(source);
   const env = appEnvOf(e);
-  const deployed = isDeployed({ env });
-  const databaseUrl = databaseUrlFrom(e, deployed ? ["DATABASE_URL", "POSTGRES_URL"] : ["DATABASE_URL"]);
+  const names = databaseUrlNames(isDeployed({ env }));
+  const databaseUrl = databaseUrlFrom(e, names.runtime);
   return {
     env,
     databaseUrl,
-    databaseMigrationUrl: databaseUrlFrom(e, deployed ? ["DATABASE_MIGRATION_URL", "POSTGRES_URL_NON_POOLING"] : ["DATABASE_MIGRATION_URL"]) ?? databaseUrl,
+    databaseMigrationUrl: databaseUrlFrom(e, names.migration) ?? databaseUrl,
     databaseSslCa: e.DATABASE_SSL_CA ? sslCaPem(e.DATABASE_SSL_CA) : null,
     pgliteDataDir: e.PGLITE_DATA_DIR ?? (env === "test" ? "memory://" : ".data/pglite"),
   };

@@ -134,6 +134,17 @@ function parseDatabaseUrl(databaseUrl: string): { url: URL; socketForm: boolean 
   throw new Error("The database URL can't be parsed");
 }
 
+/**
+ * The host and port a URL connects to, for a check that looks the host up (config-check.ts), or
+ * null for a server on this machine. Throws, without the URL, when it can't be parsed.
+ */
+export function databaseEndpointOf(databaseUrl: string): { host: string; port: number } | null {
+  const { url, socketForm } = parseDatabaseUrl(databaseUrl);
+  if (socketForm || isLocalServer(url)) return null;
+  const host = (url.searchParams.get("host") ?? decodeURIComponent(url.hostname)).replace(/^\[(.*)\]$/, "$1");
+  return { host, port: url.port ? Number(url.port) : 5432 };
+}
+
 /** A server on this machine: a loopback host, or a Unix socket (no host, or a host that is a directory path). */
 function isLocalServer(url: URL): boolean {
   const host = url.searchParams.get("host") ?? decodeURIComponent(url.hostname);

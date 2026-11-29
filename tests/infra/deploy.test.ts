@@ -25,14 +25,16 @@ const readJsonFile = (name: string) => JSON.parse(readFileSync(path.join(ROOT, n
 const MARGIN_MS = 10_000;
 
 describe("deploying to Vercel", () => {
-  it("builds by migrating first, in Cleveland, next to the database in Ohio, and calls the job tick every minute", () => {
+  it("builds by checking the settings, then migrating, in Cleveland, next to the database in Ohio, and calls the job tick every minute", () => {
     expect(readJsonFile("vercel.json")).toMatchObject({
       buildCommand: "npm run vercel-build",
       regions: ["cle1"],
       crons: [{ path: "/api/cron/tick", schedule: "* * * * *" }],
     });
-    // `&&`: a failed migration fails the build, so the previous deployment stays live.
-    expect((readJsonFile("package.json").scripts as Record<string, string>)["vercel-build"]).toBe("tsx scripts/migrate.ts && next build");
+    // `&&`: a setting the app would refuse, or a failed migration, fails the build, so the previous deployment stays live.
+    expect((readJsonFile("package.json").scripts as Record<string, string>)["vercel-build"]).toBe(
+      "tsx scripts/check-config.ts && tsx scripts/migrate.ts && next build",
+    );
   });
 
   it("gives the job tick 300 seconds and the interview routes 60, and keeps the tick's own budget and a turn's model time under those", () => {
@@ -108,6 +110,54 @@ describe("deploying to Vercel", () => {
       const result = await migrate({ PGLITE_DATA_DIR: "memory://" });
       expect(result).toMatchObject({ code: 0 });
       expect(result.stdout).toContain("Migrations applied (pglite).");
+    }, 90_000);
+  });
+
+  describe("scripts/check-config.ts", () => {
+    const run = promisify(execFile);
+    const tsx = path.join(ROOT, "node_modules", ".bin", "tsx");
+    async function checkConfig(env: Record<string, string>): Promise<{ code: number; stdout: string; stderr: string }> {
+      try {
+        const { stdout, stderr } = await run(tsx, ["scripts/check-config.ts"], {
+          cwd: ROOT,
+          env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ...env } as unknown as NodeJS.ProcessEnv,
+          timeout: 60_000,
+        });
+        return { code: 0, stdout, stderr };
+      } catch (error) {
+        const failed = error as { code?: number; stdout?: string; stderr?: string };
+        return { code: failed.code ?? -1, stdout: failed.stdout ?? "", stderr: failed.stderr ?? "" };
+      }
+    }
+
+    /** The test environment's settings as on Vercel, with a database URL that nothing answers (port 1 on this machine). */
+    const ON_VERCEL = {
+      VERCEL: "1",
+      APP_ENV: "staging",
+      APP_URL: "https://date-feedback-test.vercel.app",
+      FIELD_ENCRYPTION_KEYS: `k1:${Buffer.alloc(32, 3).toString("base64")}`,
+      ANTHROPIC_API_KEY: "sk-ant-sentinel-key",
+      CRON_SECRET: "cron-sentinel-secret",
+      STAGING_PASSCODE: "four",
+      DATABASE_URL: "postgres://user_sentinel:pw-sentinel-123@127.0.0.1:1/app",
+    };
+
+    it("fails the build on a setting the app would refuse and on a database it can't connect to, naming variables, never values", async () => {
+      const result = await checkConfig(ON_VERCEL);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("Settings check failed.");
+      expect(result.stderr).toContain("- STAGING_PASSCODE is required in staging, at least 8 characters long");
+      expect(result.stderr).toContain("- DATABASE_URL: the app couldn't connect to the database: nothing answered at its host and port (ECONNREFUSED).");
+      const printed = result.stdout + result.stderr;
+      for (const secret of ["user_sentinel", "pw-sentinel-123", "127.0.0.1", "sk-ant-sentinel-key", "cron-sentinel-secret", "four"]) {
+        expect(printed).not.toContain(secret);
+      }
+    }, 90_000);
+
+    it("passes off Vercel with the settings the app accepts, without connecting anywhere", async () => {
+      const result = await checkConfig({ ...ON_VERCEL, VERCEL: "", STAGING_PASSCODE: "long enough passcode" });
+      expect(result).toMatchObject({ code: 0 });
+      expect(result.stdout).toContain("Settings check passed.");
     }, 90_000);
   });
 });

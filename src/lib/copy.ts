@@ -2,7 +2,7 @@ import type { Pronoun, ResponderContext, TemplateId } from "./domain";
 
 /**
  * Fixed product copy from the spec, in one place so the UI, the server and the tests agree.
- * Text marked DRAFT is not from Jason's spec text and needs his sign-off before the beta.
+ * Text marked DRAFT is not from Jason's spec text and needs their sign-off before the beta.
  * Keep this file free of server-only imports.
  */
 
