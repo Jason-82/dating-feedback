@@ -48,6 +48,21 @@ function returningIdToken(claims: Record<string, unknown>) {
   return tokenEndpoint(() => Response.json({ access_token: "provider-access-token", token_type: "Bearer", id_token: fakeIdToken(claims) }));
 }
 
+/** A browser's cookies across flows: each Set-Cookie sets its cookie, and a Max-Age of 0 removes it. */
+function browserJar() {
+  const jar = new Map<string, string>();
+  return {
+    take(setCookies: readonly string[]) {
+      for (const { name, value, attributes } of setCookies.map(parseSetCookie)) {
+        if (attributes["max-age"] === "0") jar.delete(name);
+        else jar.set(name, value);
+      }
+    },
+    cookies: () => new Map(jar),
+    header: () => [...jar].map(([name, value]) => `${name}=${encodeURIComponent(value)}`).join("; "),
+  };
+}
+
 describe("OAuth sign-in", () => {
   let t: TestContext;
   let ctx: AppContext;
@@ -153,10 +168,13 @@ describe("OAuth sign-in", () => {
       expect(url.searchParams.has("code_verifier")).toBe(false);
       expect(state).not.toBe(nonce);
 
-      expect(begun.setCookies).toHaveLength(3);
-      for (const header of begun.setCookies) {
-        const { attributes } = parseSetCookie(header);
-        expect(attributes).toMatchObject({ httponly: true, samesite: "Lax", path: "/api/auth/oauth/google", "max-age": "600" });
+      // The three flow cookies, and the page to come back to cleared, since this flow names none.
+      const parsed = begun.setCookies.map(parseSetCookie);
+      expect(parsed.map((c) => c.name)).toEqual(["oauth_google_state", "oauth_google_nonce", "oauth_google_verifier", "oauth_google_next"]);
+      for (const { name, value, attributes } of parsed) {
+        const cleared = name === "oauth_google_next";
+        expect(attributes).toMatchObject({ httponly: true, samesite: "Lax", path: "/api/auth/oauth/google", "max-age": cleared ? "0" : "600" });
+        if (cleared) expect(value).toBe("");
         expect(attributes.secure).toBeUndefined();
       }
     });
@@ -358,14 +376,15 @@ describe("OAuth sign-in", () => {
         response_mode: "form_post",
       });
       expect(cookies).toEqual({ state, nonce });
-      expect(begun.setCookies).toHaveLength(2);
-      for (const header of begun.setCookies) {
-        expect(parseSetCookie(header).attributes).toMatchObject({
+      const parsed = begun.setCookies.map(parseSetCookie);
+      expect(parsed.map((c) => c.name)).toEqual(["oauth_apple_state", "oauth_apple_nonce", "oauth_apple_next"]);
+      for (const { name, attributes } of parsed) {
+        expect(attributes).toMatchObject({
           httponly: true,
           samesite: "None",
           secure: true,
           path: "/api/auth/oauth/apple",
-          "max-age": "600",
+          "max-age": name === "oauth_apple_next" ? "0" : "600",
         });
       }
     });
@@ -454,13 +473,20 @@ describe("OAuth sign-in", () => {
   describe("clearing flow cookies", () => {
     it("expires each flow cookie with the attributes it was set with", () => {
       const google = clearOAuthCookies(ctx, "google").map(parseSetCookie);
-      expect(google.map((c) => c.name)).toEqual(["oauth_google_state", "oauth_google_nonce", "oauth_google_verifier"]);
+      expect(google.map((c) => c.name)).toEqual(["oauth_google_state", "oauth_google_nonce", "oauth_google_verifier", "oauth_google_next"]);
       for (const cookie of google) expect(cookie.attributes).toMatchObject({ "max-age": "0", path: "/api/auth/oauth/google", samesite: "Lax" });
 
       const appleCookies = clearOAuthCookies(ctx, "apple").map(parseSetCookie);
-      expect(appleCookies.map((c) => c.name)).toEqual(["oauth_apple_state", "oauth_apple_nonce"]);
+      expect(appleCookies.map((c) => c.name)).toEqual(["oauth_apple_state", "oauth_apple_nonce", "oauth_apple_next"]);
       for (const cookie of appleCookies) {
         expect(cookie.attributes).toMatchObject({ "max-age": "0", path: "/api/auth/oauth/apple", samesite: "None", secure: true });
+      }
+    });
+
+    it("expires the next cookie along with the others, so a finished sign-in leaves none behind", () => {
+      for (const provider of ["google", "apple"] as const) {
+        const cleared = clearOAuthCookies(ctx, provider).map(parseSetCookie);
+        expect(cleared.find((c) => c.name === `oauth_${provider}_next`)).toMatchObject({ value: "", attributes: { "max-age": "0" } });
       }
     });
 
@@ -470,6 +496,72 @@ describe("OAuth sign-in", () => {
 
       expect(url.searchParams.get("redirect_uri")).toBe("https://feedback.example/api/auth/oauth/google/callback");
       for (const header of begun.setCookies) expect(parseSetCookie(header).attributes.secure).toBe(true);
+    });
+  });
+
+  describe("the page to land on (decision 9)", () => {
+    const REPORT_PAGE = "/reports/7c9e6679-7425-40de-944b-e07fc1f90ae7";
+
+    it("keeps an allowed requester page in one more flow cookie, set like the others, and reads it back", () => {
+      for (const provider of ["google", "apple"] as const) {
+        const begun = beginOAuth(ctx, provider, { next: REPORT_PAGE });
+        const parsed = begun.setCookies.map(parseSetCookie);
+        expect(parsed.map((c) => c.name)).toEqual(
+          provider === "google"
+            ? ["oauth_google_state", "oauth_google_nonce", "oauth_google_verifier", "oauth_google_next"]
+            : ["oauth_apple_state", "oauth_apple_nonce", "oauth_apple_next"],
+        );
+        const next = parsed.find((c) => c.name === `oauth_${provider}_next`)!;
+        expect(next.value).toBe(REPORT_PAGE);
+        expect(next.attributes).toEqual(parsed[0]!.attributes);
+        // The provider never sees it.
+        expect(new URL(begun.redirectUrl).searchParams.has("next")).toBe(false);
+        expect(begun.redirectUrl).not.toContain(encodeURIComponent(REPORT_PAGE));
+        expect(begun.redirectUrl).not.toContain(REPORT_PAGE);
+
+        const callbackRequest = new Request(oauthCallbackUrl(ctx, provider), { headers: { cookie: cookieHeaderFrom(begun.setCookies) } });
+        expect(readOAuthCookies(callbackRequest, provider).next).toBe(REPORT_PAGE);
+      }
+    });
+
+    it("clears the next cookie, rather than setting one, for anything that isn't an allowed requester page", () => {
+      for (const next of [undefined, null, "", "//evil.example", "https://evil.example", "/staff", "/api/reports", "/onboarding", `${REPORT_PAGE}/`, "/dashboard?x=1"]) {
+        for (const provider of ["google", "apple"] as const) {
+          const parsed = beginOAuth(ctx, provider, { next }).setCookies.map(parseSetCookie);
+          const cookie = parsed.filter((c) => c.name === `oauth_${provider}_next`);
+          expect(cookie, `${provider} ${String(next)}`).toEqual([
+            { name: `oauth_${provider}_next`, value: "", attributes: { ...parsed[0]!.attributes, "max-age": "0" } },
+          ]);
+        }
+      }
+    });
+
+    it("replaces an earlier flow's page, so a sign-in given up on can't send the next one, in the same browser, to its page", () => {
+      for (const provider of ["google", "apple"] as const) {
+        // One person starts from their report and gives up at the provider; the browser keeps that flow's cookies.
+        const jar = browserJar();
+        jar.take(beginOAuth(ctx, provider, { next: REPORT_PAGE }).setCookies);
+        expect(jar.cookies().get(`oauth_${provider}_next`), provider).toBe(REPORT_PAGE);
+        // Minutes later someone signs in from the plain login page.
+        const begun = beginOAuth(ctx, provider);
+        jar.take(begun.setCookies);
+        expect(jar.cookies().has(`oauth_${provider}_next`), provider).toBe(false);
+        const callbackRequest = new Request(oauthCallbackUrl(ctx, provider), { headers: { cookie: jar.header() } });
+        expect(readOAuthCookies(callbackRequest, provider).next, provider).toBeUndefined();
+      }
+    });
+
+    it("leaves completeOAuth as it was: it answers with the requester's home whatever the cookie holds, and the callback decides", async () => {
+      await makeUser(t.ctx, { email: "person@example.com" });
+      const begun = beginOAuth(ctx, "google", { next: REPORT_PAGE });
+      const url = new URL(begun.redirectUrl);
+      const cookies = readOAuthCookies(new Request(oauthCallbackUrl(ctx, "google"), { headers: { cookie: cookieHeaderFrom(begun.setCookies) } }), "google");
+      const provider = returningIdToken(googleClaims(url.searchParams.get("nonce")!));
+
+      const result = await completeOAuth(ctx, "google", { code: "c", state: url.searchParams.get("state")!, cookies, fetchImpl: provider.fetchImpl });
+
+      expect(cookies.next).toBe(REPORT_PAGE);
+      expect(result).toMatchObject({ kind: "requester", next: "/dashboard" });
     });
   });
 

@@ -36,10 +36,21 @@ export const JOB_KINDS = [
    * staff. Payload: { staffUserId }.
    */
   "send_staff_sign_in_link",
+  /**
+   * Test environment only: re-runs of an answer, or one batch of a test-case run. Payload:
+   * { target: experiments | case_batch, id, batch? }.
+   */
+  "run_test_extraction",
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
 export type JobPayload = Record<string, string | number | boolean | null>;
+
+/**
+ * What a run_test_extraction job runs: one request's batch of re-runs (`id` is the batch's id), or
+ * one batch of a test-case run (`id` is the run's). Ids only, as every payload.
+ */
+export type TestExtractionTarget = { target: "experiments"; id: string } | { target: "case_batch"; id: string; batch: number };
 
 export interface JobRecord {
   id: string;

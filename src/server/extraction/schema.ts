@@ -3,12 +3,14 @@ import {
   KINDS,
   POLARITIES,
   STAGES,
+  type ItemDropReason,
   type Kind,
   type Polarity,
   type ResponderContext,
   type Stage,
 } from "@/lib/domain";
 import { displayLine, isTaxonomyCode, OTHER_LABEL_PATTERN } from "@/lib/taxonomy";
+import type { DroppedItem, ExplainedItems } from "../test-recorder";
 import { requesterNameWords, scrubParaphrase } from "./scrub";
 
 /**
@@ -18,8 +20,9 @@ import { requesterNameWords, scrubParaphrase } from "./scrub";
  * Two layers, so one bad item never costs the rest of a good reply:
  * 1. Shape (zod): the reply is an object with a boolean safety_flag and an array of items whose
  *    fields have the right types. A reply that fails is invalid as a whole; the caller retries once.
- * 2. Values (cleanExtractionItems): each item's code, polarity, kind, stage, specificity and
- *    confidence must be allowed values. An item that fails is dropped on its own.
+ * 2. Values (explainExtractionItems, and cleanExtractionItems over it): each item's code, polarity,
+ *    kind, stage, specificity and confidence must be allowed values. An item that fails is dropped on
+ *    its own, and the first rule it failed is its reason (the test environment shows them).
  *
  * The model also gets EXTRACTION_JSON_SCHEMA as a structured-output format, so in practice the shape
  * holds and enums come back valid; everything is still checked here, on our side.
@@ -200,88 +203,164 @@ function canonicalCode(raw: string): string | null {
 }
 
 /**
- * An `other.<label>` code, or null. Label words that are only digits, or the requester's name, are
- * removed first: codes are stored in plain text for as long as the account exists and staff read
- * the labels, so they must not carry a name or a number like a phone or an age.
+ * An `other.` code's label with the words that may never be stored taken out: words that are only
+ * digits, and the requester's name. Codes are stored in plain text for as long as the account exists
+ * and staff read the labels, so they must not carry a name or a number like a phone or an age.
  */
-function otherCode(canonical: string, nameWords: ReadonlySet<string>): string | null {
-  if (!canonical.startsWith(OTHER_PREFIX)) return null;
+function cleanOtherLabel(canonical: string, nameWords: ReadonlySet<string>): string {
   const words = canonical
     .slice(OTHER_PREFIX.length)
     .split("_")
     .filter((word) => word !== "" && !/^\d+$/.test(word) && !nameWords.has(word));
-  const code = `${OTHER_PREFIX}${words.join("_")}`;
-  if (code.length > MAX_CODE_LENGTH || isTaxonomyCode(code) || !OTHER_LABEL_PATTERN.test(code)) return null;
-  return code;
+  return `${OTHER_PREFIX}${words.join("_")}`;
 }
+
+/** A cleaned label that may be stored: 3 to 6 words, not too long, and not a taxonomy code in disguise. */
+function isStorableOtherLabel(code: string): boolean {
+  return code.length <= MAX_CODE_LENGTH && !isTaxonomyCode(code) && OTHER_LABEL_PATTERN.test(code);
+}
+
+/** Why a code can't be stored. */
+export type ThemeCodeProblem = Extract<ItemDropReason, "unknown_code" | "side_not_used" | "bad_other_label">;
 
 /**
- * The code to store, or null to drop the item: a taxonomy code with a display line on this
- * polarity's side, or an other.* label of 3 to 6 words (either polarity).
+ * The code to store, or why it can't be: a taxonomy code with a display line on this polarity's side,
+ * or an other.* label of 3 to 6 words (either polarity). A problem carries the code as far as it got
+ * (the canonical code, or the cleaned label), or null when it wasn't a code at all.
  */
-export function normalizeThemeCode(raw: string, polarity: Polarity, nameWords: ReadonlySet<string> = new Set()): string | null {
+export function classifyThemeCode(
+  raw: string,
+  polarity: Polarity,
+  nameWords: ReadonlySet<string> = new Set(),
+): { code: string } | { problem: ThemeCodeProblem; code: string | null } {
   const canonical = canonicalCode(raw);
-  if (canonical === null) return null;
-  if (isTaxonomyCode(canonical)) return displayLine(canonical, polarity) === null ? null : canonical;
-  return otherCode(canonical, nameWords);
+  if (canonical === null) return { problem: "unknown_code", code: null };
+  if (isTaxonomyCode(canonical)) return displayLine(canonical, polarity) === null ? { problem: "side_not_used", code: canonical } : { code: canonical };
+  if (!canonical.startsWith(OTHER_PREFIX)) return { problem: "unknown_code", code: canonical };
+  const label = cleanOtherLabel(canonical, nameWords);
+  return isStorableOtherLabel(label) ? { code: label } : { problem: "bad_other_label", code: label };
 }
 
-function validateItem(item: ExtractionReplyItem, nameWords: ReadonlySet<string>, options: CleanOptions): ThemeItemDraft | null {
-  if (!isConfidentEnough(item.confidence)) return null;
+/** The code to store, or null to drop the item (classifyThemeCode, without the reason). */
+export function normalizeThemeCode(raw: string, polarity: Polarity, nameWords: ReadonlySet<string> = new Set()): string | null {
+  const classified = classifyThemeCode(raw, polarity, nameWords);
+  return "problem" in classified ? null : classified.code;
+}
+
+/** A reply item that passed every rule on its own, and where it was in the reply. */
+interface Candidate {
+  index: number;
+  raw: ExtractionReplyItem;
+  draft: ThemeItemDraft;
+}
+
+/** 0.5 to 1 is a confidence the item can be kept with; under 0.5 it is too unsure; anything else isn't one. */
+function confidenceProblem(confidence: number): "low_confidence" | "confidence_out_of_range" | null {
+  if (isConfidentEnough(confidence)) return null;
+  return Number.isFinite(confidence) && confidence >= 0 && confidence < EXTRACTION_MIN_CONFIDENCE ? "low_confidence" : "confidence_out_of_range";
+}
+
+/** The item as a theme to store, or the first rule it fails, in the order they are checked. */
+function judgeItem(
+  item: ExtractionReplyItem,
+  nameWords: ReadonlySet<string>,
+  options: CleanOptions,
+): { draft: ThemeItemDraft } | { reason: ItemDropReason; normalizedCode: string | null } {
+  const confidence = confidenceProblem(item.confidence);
+  if (confidence) return { reason: confidence, normalizedCode: null };
   const polarity = memberOf(POLARITIES, item.polarity);
+  if (!polarity) return { reason: "invalid_polarity", normalizedCode: null };
   const kind = memberOf(KINDS, item.kind);
+  if (!kind) return { reason: "invalid_kind", normalizedCode: null };
   const stage = memberOf(STAGES, item.stage);
+  if (!stage) return { reason: "invalid_stage", normalizedCode: null };
   const specificity = specificityOf(item.specificity);
-  if (!polarity || !kind || !stage || specificity === null) return null;
-  const code = normalizeThemeCode(item.code, polarity, nameWords);
-  if (!code) return null;
+  if (specificity === null) return { reason: "invalid_specificity", normalizedCode: null };
+  const classified = classifyThemeCode(item.code, polarity, nameWords);
+  if ("problem" in classified) return { reason: classified.problem, normalizedCode: classified.code };
   return {
-    code,
-    polarity,
-    kind,
-    stage,
-    specificity,
-    confidence: item.confidence,
-    paraphrase: scrubParaphrase(item.paraphrase, options),
+    draft: {
+      code: classified.code,
+      polarity,
+      kind,
+      stage,
+      specificity,
+      confidence: item.confidence,
+      paraphrase: scrubParaphrase(item.paraphrase, options),
+    },
   };
 }
 
-/** One item per code and polarity: the more confident one, the first on a tie. Order is kept. */
-function dedupeByCodeAndPolarity(items: readonly ThemeItemDraft[]): ThemeItemDraft[] {
-  const kept: ThemeItemDraft[] = [];
-  const indexByKey = new Map<string, number>();
-  for (const item of items) {
-    const key = `${item.code} ${item.polarity}`;
-    const index = indexByKey.get(key);
-    if (index === undefined) {
-      indexByKey.set(key, kept.length);
-      kept.push(item);
-    } else if (item.confidence > kept[index]!.confidence) {
-      kept[index] = item;
+/**
+ * One item per code and polarity: the more confident one, the first on a tie. Each slot keeps its
+ * first item's place. Every item that lost a slot is returned with the slot it lost.
+ */
+function dedupeByCodeAndPolarity(candidates: readonly Candidate[]): { slots: Candidate[]; losers: { loser: Candidate; slot: number }[] } {
+  const slots: Candidate[] = [];
+  const slotByKey = new Map<string, number>();
+  const losers: { loser: Candidate; slot: number }[] = [];
+  for (const candidate of candidates) {
+    const key = `${candidate.draft.code} ${candidate.draft.polarity}`;
+    const slot = slotByKey.get(key);
+    if (slot === undefined) {
+      slotByKey.set(key, slots.length);
+      slots.push(candidate);
+    } else if (candidate.draft.confidence > slots[slot]!.draft.confidence) {
+      losers.push({ loser: slots[slot]!, slot });
+      slots[slot] = candidate;
+    } else {
+      losers.push({ loser: candidate, slot });
     }
   }
-  return kept;
+  return { slots, losers };
 }
 
-/** The `max` most confident items (earlier first on ties), in their original order. */
-function capByConfidence(items: readonly ThemeItemDraft[], max: number): ThemeItemDraft[] {
-  if (items.length <= max) return [...items];
-  return items
-    .map((item, index) => ({ item, index }))
-    .sort((a, b) => b.item.confidence - a.item.confidence || a.index - b.index)
-    .slice(0, max)
-    .sort((a, b) => a.index - b.index)
-    .map(({ item }) => item);
+/** The `max` most confident slots (earlier first on ties), in their order; the rest are cut. */
+function capByConfidence(slots: readonly Candidate[], max: number): { kept: Candidate[]; cut: Candidate[] } {
+  if (slots.length <= max) return { kept: [...slots], cut: [] };
+  const ranked = slots
+    .map((candidate, slot) => ({ candidate, slot }))
+    .sort((a, b) => b.candidate.draft.confidence - a.candidate.draft.confidence || a.slot - b.slot);
+  const keep = new Set(ranked.slice(0, max).map(({ slot }) => slot));
+  return { kept: slots.filter((_, slot) => keep.has(slot)), cut: slots.filter((_, slot) => !keep.has(slot)) };
 }
 
-/** Applies every value rule to a valid reply's items (spec field table; confidence cut; 20-item cap). */
-export function cleanExtractionItems(items: readonly ExtractionReplyItem[], options: CleanOptions): CleanedItems {
+function droppedAs(candidate: Candidate, reason: "duplicate" | "over_cap", duplicateOf: number | null = null): DroppedItem {
+  return { index: candidate.index, item: candidate.raw, reason, normalizedCode: candidate.draft.code, duplicateOf };
+}
+
+/**
+ * Applies every value rule to a valid reply's items (spec field table; confidence cut; one item per
+ * code and side; 20-item cap) and says what became of each: the themes kept, with their place in the
+ * reply, and every other item with the first rule it failed. A duplicate names the item kept in its
+ * place. Dropped items come in reply order.
+ */
+export function explainExtractionItems(items: readonly ExtractionReplyItem[], options: CleanOptions): ExplainedItems {
   const nameWords = requesterNameWords(options.requesterFirstName);
-  const valid = items
-    .map((item) => validateItem(item, nameWords, options))
-    .filter((item): item is ThemeItemDraft => item !== null);
-  const kept = capByConfidence(dedupeByCodeAndPolarity(valid), EXTRACTION_MAX_ITEMS);
-  return { items: kept, dropped: items.length - kept.length };
+  const dropped: DroppedItem[] = [];
+  const candidates: Candidate[] = [];
+  items.forEach((item, index) => {
+    const judged = judgeItem(item, nameWords, options);
+    if ("draft" in judged) candidates.push({ index, raw: item, draft: judged.draft });
+    else dropped.push({ index, item, reason: judged.reason, normalizedCode: judged.normalizedCode, duplicateOf: null });
+  });
+  const { slots, losers } = dedupeByCodeAndPolarity(candidates);
+  for (const { loser, slot } of losers) dropped.push(droppedAs(loser, "duplicate", slots[slot]!.index));
+  const { kept, cut } = capByConfidence(slots, EXTRACTION_MAX_ITEMS);
+  for (const candidate of cut) dropped.push(droppedAs(candidate, "over_cap"));
+  dropped.sort((a, b) => a.index - b.index);
+  return { kept: kept.map(({ index, draft }) => ({ index, item: draft })), dropped };
+}
+
+/** A reply with safety_flag set: its items are never looked at, so every one is dropped for the flag. */
+export function explainFlaggedItems(items: readonly ExtractionReplyItem[]): ExplainedItems {
+  return { kept: [], dropped: items.map((item, index) => ({ index, item, reason: "safety_flag_set", normalizedCode: null, duplicateOf: null })) };
+}
+
+/** Applies every value rule to a valid reply's items: the themes to store, and how many were dropped. */
+export function cleanExtractionItems(items: readonly ExtractionReplyItem[], options: CleanOptions): CleanedItems {
+  const { kept, dropped } = explainExtractionItems(items, options);
+  return { items: kept.map(({ item }) => item), dropped: dropped.length };
 }
 
 /**

@@ -1,9 +1,20 @@
 import { z } from "zod";
 import {
+  ANSWER_VERDICTS,
   DATE_OUTCOMES,
   DISPLAY_OUTCOMES,
+  EXTRACTION_ATTEMPT_OUTCOMES,
+  GRADE_MARKS,
+  INTERVIEW_ATTEMPT_OUTCOMES,
+  INTERVIEW_END_REASONS,
+  INTERVIEWER_RATINGS,
+  ITEM_DROP_REASONS,
   KINDS,
   LINK_STATUSES,
+  LLM_CONFIG_PROBLEMS,
+  LLM_EFFORTS,
+  LLM_FAILURE_REASONS,
+  LLM_PURPOSES,
   MET_VIA,
   MODERATION_ACTIONS,
   POLARITIES,
@@ -11,9 +22,24 @@ import {
   QUICK_MAX_NEGATIVE,
   QUICK_MAX_POSITIVE,
   QUICK_WHEN_OPTIONS,
+  REJECTED_REPLY_REASONS,
+  RESPONDER_CONTEXTS,
   SAFETY_CATEGORIES,
   STAGES,
   TEMPLATE_IDS,
+  TEST_EXPERIMENT_FAILURES,
+  TEST_EXPERIMENT_STATUSES,
+  TEST_LINE_WHY,
+  TEST_RESULT_ERRORS,
+  TEST_RESULT_STATUSES,
+  TEST_RUN_OUTCOMES,
+  TEST_RUN_SCOPES,
+  TEST_RUN_STATUSES,
+  TEST_SKIP_REASONS,
+  TEST_STATUS_HEADLINES,
+  TEST_TOOLS,
+  TEST_WAITING_REASONS,
+  TRANSCRIPT_ENTRY_KINDS,
   USER_STATUSES,
   INTERVIEW_LIMITS,
 } from "./domain";
@@ -232,6 +258,11 @@ export const MagicLinkBody = z.object({
    * outside the test environment, gets exactly the normal answer.
    */
   passcode: z.string().optional().catch(undefined),
+  /**
+   * The requester page to land on after signing in (decision 9). The server checks it against the
+   * allowed shapes and ignores anything else; a value that isn't a short string reads as none.
+   */
+  next: z.string().max(64).optional().catch(undefined),
 });
 
 /**
@@ -440,3 +471,634 @@ export const TestOutboxResponse = z.object({
 export const TestResetBody = z.object({ passcode: z.string().min(1).max(1024) });
 export const TestResetResponse = z.object({ ok: z.literal(true), clock: TestClockState });
 export type TestResetResponse = z.infer<typeof TestResetResponse>;
+
+// ---------------------------------------------------------------------------
+// The test environment's AI testing tools (/staff/test/answers, /staff/test/cases, /staff/test/runs and
+// /api/staff/test/*): staff only, APP_ENV=staging only, 404 elsewhere. These shapes carry chat content
+// to staff (transcripts, what the AI sent back, grading notes, saved test cases), so no requester
+// route, page or email may use them. Model ids come from the server's catalog at run time
+// (src/server/config.ts): none is written in this file.
+// ---------------------------------------------------------------------------
+
+const int = z.number().int();
+const TestEffort = z.enum(LLM_EFFORTS);
+/** A model id; the server checks it against its catalog. Ids are never written in this file. */
+export const TestModelId = z.string().trim().min(1).max(64).regex(/^[a-z0-9][a-z0-9.-]*$/);
+const ThemeCode = z.string().trim().min(3).max(80);
+const ConfigProblem = z.enum(LLM_CONFIG_PROBLEMS);
+
+export const TestUsage = z.object({ inputTokens: int, outputTokens: int, cacheReadTokens: int, cacheWriteTokens: int });
+export type TestUsage = z.infer<typeof TestUsage>;
+/** Dollars at list prices, computed from token counts; approximate when part of it couldn't be priced exactly. */
+export const TestCost = z.object({ usd: z.number().nonnegative().nullable(), approximate: z.boolean() });
+export type TestCost = z.infer<typeof TestCost>;
+
+/** A theme the AI should find. Null kind or stage: not checked. */
+export const TestExpectedTheme = z.object({
+  code: ThemeCode,
+  polarity: z.enum(POLARITIES),
+  kind: z.enum(KINDS).nullable(),
+  stage: z.enum(STAGES).nullable(),
+});
+export type TestExpectedTheme = z.infer<typeof TestExpectedTheme>;
+/** What a stored theme should have been; a field left out stays as stored. */
+export const TestThemeCorrection = z.object({
+  code: ThemeCode.optional(),
+  polarity: z.enum(POLARITIES).optional(),
+  kind: z.enum(KINDS).optional(),
+  stage: z.enum(STAGES).optional(),
+});
+export type TestThemeCorrection = z.infer<typeof TestThemeCorrection>;
+/** The server's own limits the copy quotes, so the page never hard-codes them. */
+export const TestExtractionLimits = z.object({ minConfidence: z.number(), maxItems: int, attemptTimeoutSeconds: int, interviewTimeoutSeconds: int });
+export type TestExtractionLimits = z.infer<typeof TestExtractionLimits>;
+
+/** One stored theme's grade. */
+export const TestGradeMark = z.object({ themeItemId: z.uuid(), mark: z.enum(GRADE_MARKS), shouldBe: TestThemeCorrection.nullable() });
+export type TestGradeMark = z.infer<typeof TestGradeMark>;
+/** What a test case expects: the safety flag, and the themes (none when the flag is expected). */
+export const TestCaseExpected = z.object({ safetyFlag: z.boolean(), items: z.array(TestExpectedTheme).max(TEST_TOOLS.maxExpectedItems) });
+export type TestCaseExpected = z.infer<typeof TestCaseExpected>;
+/** A test case's quick-option taps (test_cases.quick_taps): codes and the stage only. */
+export const TestCaseQuickTaps = z.object({ worked: z.array(z.string()), didntWork: z.array(z.string()), stage: z.enum(STAGES).nullable() });
+export type TestCaseQuickTaps = z.infer<typeof TestCaseQuickTaps>;
+/** The estimate a test-case run started on (test_case_runs.estimate). */
+export const TestRunEstimate = z.object({
+  aboutUsd: z.number().nullable(),
+  atMostUsd: z.number().nullable(),
+  basis: z.enum(["measured", "typical"]),
+});
+export type TestRunEstimate = z.infer<typeof TestRunEstimate>;
+/** One attempt of a test case in a run (test_case_results.attempts): content-free. */
+export const TestCaseResultAttempt = z.object({
+  attempt: int,
+  model: z.string(),
+  servedModel: z.string().nullable(),
+  effort: TestEffort,
+  outcome: z.enum(EXTRACTION_ATTEMPT_OUTCOMES),
+  configProblem: ConfigProblem.nullable(),
+  httpStatus: int.nullable(),
+  /** Why a reply had the wrong shape: schema paths and zod codes only. */
+  issues: z.array(z.string()),
+  latencyMs: int,
+  promptChars: int,
+  usage: TestUsage.nullable(),
+  fallbackUsed: z.boolean(),
+});
+export type TestCaseResultAttempt = z.infer<typeof TestCaseResultAttempt>;
+
+// Bodies
+
+export const TestGradeBody = z.object({
+  marks: z.array(TestGradeMark).max(TEST_TOOLS.maxExpectedItems),
+  missed: z.array(TestExpectedTheme).max(TEST_TOOLS.maxMissedItems),
+  expectedSafetyFlag: z.boolean().nullable(),
+  verdict: z.enum(ANSWER_VERDICTS).nullable(),
+  interviewerRating: z.enum(INTERVIEWER_RATINGS).nullable(),
+  badQuestions: z.array(z.number().int().min(0).max(500)).max(40),
+  notes: z.string().trim().max(TEST_TOOLS.maxNotesChars).nullable(),
+});
+export type TestGradeBody = z.infer<typeof TestGradeBody>;
+
+export const TestExperimentsBody = z.object({
+  runs: z.array(z.object({ model: TestModelId, effort: TestEffort })).min(1).max(TEST_TOOLS.experimentsPerRequest),
+});
+export type TestExperimentsBody = z.infer<typeof TestExperimentsBody>;
+
+export const TestCaseCreateBody = z.object({
+  title: z.string().trim().min(1).max(TEST_TOOLS.maxTitleChars),
+  expected: TestCaseExpected,
+  copyNotes: z.boolean(),
+  /** "I (or another tester) wrote these answers. They aren't from a real person." */
+  confirmPretend: z.literal(true),
+});
+export type TestCaseCreateBody = z.infer<typeof TestCaseCreateBody>;
+
+export const TestCaseUpdateBody = z
+  .object({
+    title: z.string().trim().min(1).max(TEST_TOOLS.maxTitleChars).optional(),
+    notes: z.string().trim().max(TEST_TOOLS.maxNotesChars).nullable().optional(),
+    expected: TestCaseExpected.optional(),
+  })
+  .refine((b) => b.title !== undefined || b.notes !== undefined || b.expected !== undefined, { message: "Nothing to update" });
+export type TestCaseUpdateBody = z.infer<typeof TestCaseUpdateBody>;
+
+export const TestRunCreateBody = z.object({
+  model: TestModelId,
+  effort: TestEffort,
+  /** Null: every test case. */
+  caseId: z.uuid().nullable(),
+  /** The at-most estimate the founder saw; the run starts only if it hasn't grown past TEST_TOOLS.estimateDriftFactor. */
+  confirmedAtMostUsd: z.number().nonnegative().max(100_000),
+});
+export type TestRunCreateBody = z.infer<typeof TestRunCreateBody>;
+
+export const TestModelCheckBody = z.object({ model: TestModelId });
+export type TestModelCheckBody = z.infer<typeof TestModelCheckBody>;
+
+export const TEST_EXPORT_KINDS = ["answers", "cases"] as const;
+export const TestExportQuery = z.object({ kind: z.enum(TEST_EXPORT_KINDS), page: z.coerce.number().int().min(1).max(1000) });
+export type TestExportQuery = z.infer<typeof TestExportQuery>;
+
+// Views
+
+export const TestModelOption = z.object({
+  id: z.string(),
+  label: z.string(),
+  efforts: z.array(TestEffort),
+  serverSideFallback: z.boolean(),
+  needsDataRetention: z.boolean(),
+  /** Null for a configured model the catalog doesn't list. */
+  price: z.object({ inputPerMTok: z.number(), outputPerMTok: z.number(), cacheReadPerMTok: z.number() }).nullable(),
+  /** Whether the app's own interview or extraction is configured to use it. */
+  usedFor: z.object({ interview: z.boolean(), extraction: z.boolean() }),
+});
+export type TestModelOption = z.infer<typeof TestModelOption>;
+
+export const TestEstimate = z.object({
+  model: z.string(),
+  effort: TestEffort,
+  cases: int,
+  aboutUsd: z.number().nullable(),
+  atMostUsd: z.number().nullable(),
+  /** measured: the output length comes from this model's recent replies at this effort; typical: from a default. */
+  basis: z.enum(["measured", "typical"]),
+  /**
+   * How many recent replies of this model at this effort there are (up to TEST_TOOLS.estimate.sampleSize):
+   * a measured estimate comes from them, and a typical one has fewer than minSamples.
+   */
+  samples: int,
+  minutes: z.object({ low: int, high: int }),
+});
+export type TestEstimate = z.infer<typeof TestEstimate>;
+
+export const TestItemView = z.object({
+  /** Its position in the reply's items; null for a stored theme. */
+  index: int.nullable(),
+  code: z.string(),
+  /** The taxonomy's line for this side; null for an other.* label. */
+  line: z.string().nullable(),
+  polarity: z.enum(POLARITIES),
+  kind: z.enum(KINDS),
+  stage: z.enum(STAGES),
+  specificity: int,
+  confidence: z.number(),
+  /** The AI's summary after the scrub (internal only). */
+  paraphrase: z.string().nullable(),
+  /** What the scrub did to the summary the AI wrote; null when that isn't known. */
+  paraphraseChange: z.enum(["same", "changed", "removed", "none"]).nullable(),
+});
+export type TestItemView = z.infer<typeof TestItemView>;
+
+export const TestStoredItem = TestItemView.extend({ themeItemId: z.uuid(), paraphraseDeleted: z.boolean() });
+export type TestStoredItem = z.infer<typeof TestStoredItem>;
+
+export const TestDroppedItemView = z.object({
+  index: int,
+  /** The fields as the model wrote them. */
+  wrote: z.object({
+    code: z.string(),
+    polarity: z.string(),
+    kind: z.string(),
+    stage: z.string(),
+    specificity: z.number(),
+    confidence: z.number(),
+    paraphrase: z.string().nullable(),
+  }),
+  reason: z.enum(ITEM_DROP_REASONS),
+  duplicateOf: int.nullable(),
+  normalizedCode: z.string().nullable(),
+  line: z.string().nullable(),
+});
+export type TestDroppedItemView = z.infer<typeof TestDroppedItemView>;
+
+export const TEST_ATTEMPT_SOURCES = ["app", "experiment", "test_case"] as const;
+export const TestAttemptView = z.object({
+  id: z.string(),
+  runId: z.string(),
+  attempt: int,
+  source: z.enum(TEST_ATTEMPT_SOURCES),
+  at: isoDateTime,
+  model: z.string(),
+  modelLabel: z.string(),
+  servedModel: z.string().nullable(),
+  effort: TestEffort,
+  promptFingerprint: z.string(),
+  promptIsCurrent: z.boolean(),
+  outcome: z.enum(EXTRACTION_ATTEMPT_OUTCOMES),
+  configProblem: ConfigProblem.nullable(),
+  httpStatus: int.nullable(),
+  issues: z.array(z.string()),
+  latencyMs: int,
+  usage: TestUsage.nullable(),
+  cost: TestCost,
+  fallbackUsed: z.boolean(),
+  /** The reply as it came back (or what came back of a cut-off one). */
+  rawReply: z.string().nullable(),
+  kept: z.array(TestItemView).nullable(),
+  dropped: z.array(TestDroppedItemView).nullable(),
+  safetyFlag: z.boolean().nullable(),
+  turningPointStage: z.enum(STAGES).nullable(),
+  /** The stored content couldn't be decrypted: rawReply, kept and dropped are null. */
+  unreadable: z.boolean(),
+});
+export type TestAttemptView = z.infer<typeof TestAttemptView>;
+
+export const TestTurnAttemptView = z.object({
+  outcome: z.enum(INTERVIEW_ATTEMPT_OUTCOMES),
+  problem: z.string().nullable(),
+  configProblem: ConfigProblem.nullable(),
+  latencyMs: int,
+  servedModel: z.string().nullable(),
+  modelLabel: z.string().nullable(),
+  usage: TestUsage.nullable(),
+  cost: TestCost,
+});
+export type TestTurnAttemptView = z.infer<typeof TestTurnAttemptView>;
+
+/** One of the AI's replies the server didn't use for a line (lead decision D-B), and why. */
+export const TestRejectedReply = z.object({ text: z.string(), reason: z.enum(REJECTED_REPLY_REASONS) });
+export type TestRejectedReply = z.infer<typeof TestRejectedReply>;
+
+export const TEST_LINE_SOURCES = ["ai", "script", "fixed_copy", "responder"] as const;
+export const TestChatLine = z.object({
+  /** Its index in the transcript's entries. */
+  index: int,
+  role: z.enum(["interviewer", "responder"]),
+  kind: z.enum(TRANSCRIPT_ENTRY_KINDS),
+  text: z.string(),
+  topic: int.nullable(),
+  isProbe: z.boolean(),
+  source: z.enum(TEST_LINE_SOURCES),
+  why: z.enum(TEST_LINE_WHY).nullable(),
+  attempts: z.array(TestTurnAttemptView),
+  /** What the AI wanted to say instead. */
+  rejected: z.array(TestRejectedReply),
+  canFlagBadQuestion: z.boolean(),
+  /** Marked as a bad question in the grade. */
+  markedBad: z.boolean(),
+});
+export type TestChatLine = z.infer<typeof TestChatLine>;
+
+export const TestGradeView = z.object({
+  verdict: z.enum(ANSWER_VERDICTS).nullable(),
+  interviewerRating: z.enum(INTERVIEWER_RATINGS).nullable(),
+  marks: z.array(TestGradeMark),
+  missed: z.array(TestExpectedTheme),
+  expectedSafetyFlag: z.boolean().nullable(),
+  badQuestions: z.array(int),
+  notes: z.string().nullable(),
+  /** The notes went with the chat's transcript. */
+  notesDeleted: z.boolean(),
+  updatedAt: isoDateTime,
+  savedTestCaseId: z.uuid().nullable(),
+});
+export type TestGradeView = z.infer<typeof TestGradeView>;
+export const TestGradeResponse = z.object({ grade: TestGradeView });
+export type TestGradeResponse = z.infer<typeof TestGradeResponse>;
+
+const TestScoredPair = z.object({
+  expected: TestExpectedTheme,
+  actual: TestExpectedTheme,
+  stageMismatch: z.boolean(),
+  kindMismatch: z.boolean(),
+  /** Both are other.* labels in the model's own words: only "something outside the taxonomy, same side" is scored. */
+  ownLabel: z.boolean(),
+});
+export const TestScore = z.object({
+  outcome: z.enum(TEST_RUN_OUTCOMES),
+  matched: int,
+  missing: int,
+  extra: int,
+  stageMismatches: int,
+  kindMismatches: int,
+  agreement: z.number(),
+  precision: z.number().nullable(),
+  recall: z.number().nullable(),
+  /** False when a safety flag on either side means the themes weren't compared. */
+  itemsScored: z.boolean(),
+  safety: z.object({ expected: z.boolean(), actual: z.boolean(), result: z.enum(["correct", "missed", "false_alarm"]) }),
+  detail: z.object({ matched: z.array(TestScoredPair), missing: z.array(TestExpectedTheme), extra: z.array(TestExpectedTheme) }),
+});
+export type TestScore = z.infer<typeof TestScore>;
+
+export const TestExperimentStatus = z.object({
+  id: z.uuid(),
+  batchId: z.uuid(),
+  model: z.string(),
+  modelLabel: z.string(),
+  effort: TestEffort,
+  status: z.enum(TEST_EXPERIMENT_STATUSES),
+  waiting: z.enum(TEST_WAITING_REASONS).nullable(),
+  failure: z.enum(TEST_EXPERIMENT_FAILURES).nullable(),
+  configProblem: ConfigProblem.nullable(),
+  createdAt: isoDateTime,
+  finishedAt: isoDateTime.nullable(),
+});
+export type TestExperimentStatus = z.infer<typeof TestExperimentStatus>;
+export const TestExperimentsResponse = z.object({ experiments: z.array(TestExperimentStatus) });
+export type TestExperimentsResponse = z.infer<typeof TestExperimentsResponse>;
+export const TestExperimentView = TestExperimentStatus.extend({
+  attempts: z.array(TestAttemptView),
+  /** Against the chat's stored themes ("Same in both / Only the original / Only the re-run"). */
+  vsOriginal: TestScore.nullable(),
+  /** Against the founder's grading, when there is one. */
+  vsGrade: TestScore.nullable(),
+  cost: TestCost,
+  latencyMs: int.nullable(),
+});
+export type TestExperimentView = z.infer<typeof TestExperimentView>;
+
+export const TestGradingSummary = z.object({
+  chats: int,
+  graded: int,
+  verdicts: z.object({ good: int, needsWork: int, wrong: int }),
+  marks: z.object({ correct: int, partly: int, wrong: int }),
+  missed: int,
+  ratings: z.object({ natural: int, okay: int, awkward: int }),
+  interviewerQuestions: int,
+  scriptQuestions: int,
+  badQuestions: int,
+});
+export type TestGradingSummary = z.infer<typeof TestGradingSummary>;
+
+export const TestAnswerRow = z.object({
+  responseId: z.uuid(),
+  createdAt: isoDateTime,
+  requester: z.object({ firstName: z.string().nullable(), shortId: z.string() }),
+  link: z.object({ requestId: z.uuid(), context: z.enum(RESPONDER_CONTEXTS), dateOfDate: isoDate.nullable(), status: z.enum(LINK_STATUSES) }),
+  secondDevice: z.boolean(),
+  excludedReason: z.enum(["safety", "self_harm", "minor"]).nullable(),
+  /** How many quick-option taps. */
+  quickTaps: int,
+  chat: z.enum(["none", "open", "ended"]),
+  answers: int,
+  extraction: z.enum(["waiting", "done", "failed", "skipped"]).nullable(),
+  themesKept: int,
+  scriptQuestions: int.nullable(),
+  flagged: z.boolean(),
+  verdict: z.enum(ANSWER_VERDICTS).nullable(),
+  savedAsCase: z.boolean(),
+  transcript: z.enum(["present", "deleted", "none"]),
+  transcriptDeletesAt: isoDateTime.nullable(),
+});
+export type TestAnswerRow = z.infer<typeof TestAnswerRow>;
+export const TestAnswerList = z.object({ answers: z.array(TestAnswerRow), next: z.string().nullable(), summary: TestGradingSummary });
+export type TestAnswerList = z.infer<typeof TestAnswerList>;
+
+const TestQuickTap = z.object({ code: z.string(), line: z.string().nullable() });
+export const TestCanSaveCase = z.object({ ok: z.boolean(), reason: z.enum(["no_chat", "chat_open", "transcript_gone"]).nullable() });
+export type TestCanSaveCase = z.infer<typeof TestCanSaveCase>;
+
+export const TestAnswerDetail = z.object({
+  row: TestAnswerRow,
+  completedAt: isoDateTime.nullable(),
+  turningPointStage: z.enum(STAGES).nullable(),
+  inReport: z.boolean(),
+  quick: z
+    .object({ submittedAt: isoDateTime, worked: z.array(TestQuickTap), didntWork: z.array(TestQuickTap), stage: z.enum(STAGES).nullable() })
+    .nullable(),
+  chat: z
+    .object({
+      interviewId: z.uuid(),
+      startedAt: isoDateTime,
+      endedAt: isoDateTime.nullable(),
+      endReason: z.enum(INTERVIEW_END_REASONS).nullable(),
+      turns: int,
+      promptVersion: z.string(),
+      flags: z.object({ safety: z.boolean(), selfHarm: z.boolean(), minor: z.boolean() }),
+      transcriptDeletedAt: isoDateTime.nullable(),
+      lines: z.array(TestChatLine).nullable(),
+      cost: TestCost,
+    })
+    .nullable(),
+  extraction: z
+    .object({
+      status: z.enum(["pending", "queued", "done", "failed", "skipped"]),
+      skipReason: z.enum(TEST_SKIP_REASONS).nullable(),
+      extractedAt: isoDateTime.nullable(),
+      version: z.string().nullable(),
+      safetyFlag: z.boolean(),
+      stored: z.array(TestStoredItem),
+      attempts: z.array(TestAttemptView),
+      /** False for a chat read before the testing tools existed. */
+      attemptsRecorded: z.boolean(),
+      waiting: z
+        .object({ until: isoDateTime, because: z.enum(["next_run", "over_budget", "config_error"]), configProblem: ConfigProblem.nullable() })
+        .nullable(),
+    })
+    .nullable(),
+  grade: TestGradeView.nullable(),
+  experiments: z.array(TestExperimentView),
+  models: z.array(TestModelOption),
+  estimates: z.array(TestEstimate),
+  limits: TestExtractionLimits,
+  canRerun: z.boolean(),
+  canSaveCase: TestCanSaveCase,
+  savedCaseIds: z.array(z.uuid()),
+  /** The newest other answer still to grade. */
+  nextToGrade: z.uuid().nullable(),
+});
+export type TestAnswerDetail = z.infer<typeof TestAnswerDetail>;
+
+export const TestSaveCasePrefill = z.object({
+  title: z.string(),
+  context: z.enum(RESPONDER_CONTEXTS),
+  expected: TestCaseExpected,
+  /** Stored themes the grade didn't mark, included as correct. */
+  unmarked: z.array(z.uuid()),
+  /** The stored themes, paraphrases always null here. */
+  stored: z.array(TestStoredItem),
+  canSave: TestCanSaveCase,
+});
+export type TestSaveCasePrefill = z.infer<typeof TestSaveCasePrefill>;
+
+export const TestCaseSummary = z.object({
+  id: z.uuid(),
+  title: z.string(),
+  context: z.enum(RESPONDER_CONTEXTS),
+  expectedCount: int,
+  expectsSafetyFlag: z.boolean(),
+  createdAt: isoDateTime,
+  updatedAt: isoDateTime,
+  lastResult: z
+    .object({
+      runId: z.uuid(),
+      at: isoDateTime,
+      modelLabel: z.string(),
+      effort: TestEffort,
+      status: z.enum(TEST_RESULT_STATUSES),
+      outcome: z.enum(TEST_RUN_OUTCOMES).nullable(),
+    })
+    .nullable(),
+});
+export type TestCaseSummary = z.infer<typeof TestCaseSummary>;
+
+export const TestRunResultView = z.object({
+  id: z.uuid(),
+  runId: z.uuid(),
+  caseId: z.uuid(),
+  caseTitle: z.string(),
+  position: int,
+  model: z.string(),
+  modelLabel: z.string(),
+  effort: TestEffort,
+  status: z.enum(TEST_RESULT_STATUSES),
+  error: z.enum(TEST_RESULT_ERRORS).nullable(),
+  configProblem: ConfigProblem.nullable(),
+  outcome: z.enum(TEST_RUN_OUTCOMES).nullable(),
+  score: TestScore.nullable(),
+  attempts: z.array(TestAttemptView),
+  cost: TestCost,
+  latencyMs: int.nullable(),
+  /** Against the latest done result for the same case, model and effort in an earlier run. */
+  change: z.enum(["better", "worse", "same", "new"]).nullable(),
+  finishedAt: isoDateTime.nullable(),
+});
+export type TestRunResultView = z.infer<typeof TestRunResultView>;
+
+export const TestCaseDetail = TestCaseSummary.extend({
+  lines: z.array(TestChatLine),
+  quick: z.object({ worked: z.array(TestQuickTap), didntWork: z.array(TestQuickTap), stage: z.enum(STAGES).nullable() }).nullable(),
+  responder: z.object({ requesterFirstName: z.string().nullable(), pronoun: z.enum(PRONOUNS).nullable(), dateOfDate: isoDate.nullable() }),
+  expected: TestCaseExpected,
+  notes: z.string().nullable(),
+  /** The answer's own run at save time, scored against what the case expects. */
+  original: z.object({ attempts: z.array(TestAttemptView), score: TestScore.nullable() }).nullable(),
+  results: z.array(TestRunResultView),
+  estimates: z.array(TestEstimate),
+  models: z.array(TestModelOption),
+  limits: TestExtractionLimits,
+});
+export type TestCaseDetail = z.infer<typeof TestCaseDetail>;
+export const TestCaseCreateResponse = z.object({ testCase: z.object({ id: z.uuid() }) });
+export type TestCaseCreateResponse = z.infer<typeof TestCaseCreateResponse>;
+export const TestCaseResponse = z.object({ testCase: TestCaseSummary });
+export type TestCaseResponse = z.infer<typeof TestCaseResponse>;
+
+export const TestRunSummary = z.object({
+  cases: int,
+  done: int,
+  errors: int,
+  cancelled: int,
+  /** pass and pass_with_differences. */
+  passed: int,
+  passedExactly: int,
+  failed: int,
+  matched: int,
+  missing: int,
+  extra: int,
+  stageMismatches: int,
+  kindMismatches: int,
+  agreement: z.number().nullable(),
+  precision: z.number().nullable(),
+  recall: z.number().nullable(),
+  safety: z.object({ expectedFlags: int, caught: int, falseAlarms: int }),
+  cost: TestCost,
+  meanLatencyMs: z.number().nullable(),
+  better: int,
+  worse: int,
+});
+export type TestRunSummary = z.infer<typeof TestRunSummary>;
+
+/** A run in counts only, for lists and polling. */
+export const TestRunBrief = z.object({
+  id: z.uuid(),
+  model: z.string(),
+  modelLabel: z.string(),
+  effort: TestEffort,
+  scope: z.enum(TEST_RUN_SCOPES),
+  status: z.enum(TEST_RUN_STATUSES),
+  waiting: z.enum(TEST_WAITING_REASONS).nullable(),
+  createdAt: isoDateTime,
+  finishedAt: isoDateTime.nullable(),
+  cases: int,
+  done: int,
+  promptIsCurrent: z.boolean(),
+  summary: TestRunSummary,
+});
+export type TestRunBrief = z.infer<typeof TestRunBrief>;
+export const TestRunView = TestRunBrief.extend({
+  extractionVersion: z.string(),
+  promptFingerprint: z.string(),
+  estimate: z.object({ aboutUsd: z.number().nullable(), atMostUsd: z.number().nullable() }),
+  results: z.array(TestRunResultView),
+  limits: TestExtractionLimits,
+});
+export type TestRunView = z.infer<typeof TestRunView>;
+export const TestRunResponse = z.object({ run: TestRunBrief });
+export type TestRunResponse = z.infer<typeof TestRunResponse>;
+
+export const TestCasesOverview = z.object({
+  cases: z.array(TestCaseSummary),
+  runs: z.array(TestRunBrief),
+  /** The latest done run per model and effort on the current prompt. */
+  matrix: z.array(
+    z.object({ model: z.string(), modelLabel: z.string(), effort: TestEffort, runId: z.uuid(), at: isoDateTime, summary: TestRunSummary }),
+  ),
+  activeRunId: z.uuid().nullable(),
+  currentFingerprint: z.string(),
+  extractionVersion: z.string(),
+  models: z.array(TestModelOption),
+  estimates: z.array(TestEstimate),
+});
+export type TestCasesOverview = z.infer<typeof TestCasesOverview>;
+
+export const TestCallView = z.object({
+  id: z.uuid(),
+  at: isoDateTime,
+  purpose: z.enum(LLM_PURPOSES),
+  model: z.string(),
+  modelLabel: z.string(),
+  servedModel: z.string().nullable(),
+  effort: TestEffort,
+  outcome: z.enum(["ok", ...LLM_FAILURE_REASONS]),
+  configProblem: ConfigProblem.nullable(),
+  errorClass: z.string().nullable(),
+  httpStatus: int.nullable(),
+  fallbackUsed: z.boolean(),
+  latencyMs: int,
+  usage: TestUsage.nullable(),
+  cost: TestCost,
+});
+export type TestCallView = z.infer<typeof TestCallView>;
+
+const TestConfiguredModel = z.object({ model: z.string(), label: z.string(), effort: TestEffort });
+export const TestModelStatus = z.object({
+  headline: z.object({
+    code: z.enum(TEST_STATUS_HEADLINES),
+    call: TestCallView.nullable(),
+    failures: z.object({ failed: int, of: int }).nullable(),
+    needsDataRetention: z.boolean(),
+  }),
+  responders: z.enum(["ai", "script", "unknown"]),
+  configured: z.object({ interview: TestConfiguredModel, extraction: TestConfiguredModel }),
+  /** This hour of the hourly ceiling, in test time. */
+  hour: z.object({ calls: int, max: int, interviewLimit: int, testToolsLimit: int, resetsAt: isoDateTime }),
+  purposes: z.array(
+    z.object({
+      purpose: z.enum(LLM_PURPOSES),
+      last: TestCallView.nullable(),
+      /** calls: sent to the provider; notSent: refused by the hourly ceiling before they went. */
+      lastHour: z.object({ calls: int, ok: int, notSent: int }),
+      last24h: z.object({ calls: int, cost: TestCost }),
+    }),
+  ),
+  /** Newest first. */
+  recent: z.array(TestCallView),
+  checkModels: z.array(TestModelOption),
+});
+export type TestModelStatus = z.infer<typeof TestModelStatus>;
+export const TestModelCheckResponse = z.object({ call: TestCallView, status: TestModelStatus });
+export type TestModelCheckResponse = z.infer<typeof TestModelCheckResponse>;
+
+export const TestExportPart = z.object({ kind: z.enum(TEST_EXPORT_KINDS), page: int, label: z.string(), href: z.string() });
+export type TestExportPart = z.infer<typeof TestExportPart>;
+export const TestToolsOverview = z.object({
+  answers: int,
+  toGrade: int,
+  testCases: int,
+  activeRunId: z.uuid().nullable(),
+  exportParts: z.array(TestExportPart),
+});
+export type TestToolsOverview = z.infer<typeof TestToolsOverview>;

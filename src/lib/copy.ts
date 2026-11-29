@@ -197,5 +197,11 @@ export const FIT_NOTE = "Fit is about the match, not something to fix.";
 // The test environment (APP_ENV=staging only)
 // ---------------------------------------------------------------------------
 
-/** The banner on every page of the test environment, the same on every device. */
-export const TEST_ENVIRONMENT_BANNER = "Test environment: don't send these links to real people.";
+/**
+ * The banner on every page of the test environment, the same on every device. Its second sentence
+ * is there because the responder's own copy (DATA_NOTE, the interview's opening) stays word for word
+ * production's, so test chats are what production's would be, and here it isn't true that no one
+ * reads a chat: the AI testing tools show staff every one.
+ */
+export const TEST_ENVIRONMENT_BANNER =
+  "Test environment: don't send these links to real people. The test team reads every chat here and may keep some as test cases.";

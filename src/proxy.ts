@@ -1,10 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { RETURN_PATH_HEADER, requesterReturnPath } from "@/lib/return-path";
 
 /**
  * Sets a strict, per-request Content-Security-Policy with a nonce (Next.js applies the nonce to its
  * own scripts automatically). Spec (Security): no third-party scripts on responder pages, so the
  * policy allows scripts from this origin only, for every page. Other security headers are static
- * and live in next.config.ts.
+ * and live in next.config.ts. It also tells the page which requester page was asked for, so a
+ * signed-out visitor can be brought back to it after signing in (setReturnPath).
  */
 export function proxy(request: NextRequest) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
@@ -29,10 +31,22 @@ export function proxy(request: NextRequest) {
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-nonce", nonce);
   requestHeaders.set("Content-Security-Policy", csp);
+  setReturnPath(requestHeaders, request.nextUrl.pathname);
 
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("Content-Security-Policy", csp);
   return response;
+}
+
+/**
+ * Decision 9: always overwritten or removed, so the page reads the URL's own path, never a value the
+ * browser sent. Prefetches skip the proxy (the matcher below); requirePageRequester checks the header
+ * again, so a forged one there can only ever name an allowed requester page.
+ */
+function setReturnPath(headers: Headers, pathname: string): void {
+  const returnPath = requesterReturnPath(pathname);
+  if (returnPath) headers.set(RETURN_PATH_HEADER, returnPath);
+  else headers.delete(RETURN_PATH_HEADER);
 }
 
 export const config = {

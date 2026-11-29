@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Button, Notice } from "@/components/ui";
+import { requesterReturnPath } from "@/lib/return-path";
 import { ACCOUNT_CLOSED_MESSAGE, MAGIC_LINK_TTL_MINUTES, oauthAvailability } from "@/server/auth";
 import { isStaging } from "@/server/config";
 import { getAppContext } from "@/server/context";
@@ -22,9 +23,15 @@ const SIGN_IN_ERRORS = new Map<string, string>([
 ]);
 const GENERIC_SIGN_IN_ERROR = "Something went wrong signing you in. Please try again.";
 
+/**
+ * `?next=` names the requester page to land on after signing in (decision 9): set by the redirect of
+ * a signed-out visit to that page, and checked here against the allowed shapes, so a crafted link
+ * can't send anyone elsewhere. Every sign-in method carries it on.
+ */
 export default async function LoginPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  await redirectIfSignedIn();
-  const { error } = await searchParams;
+  const { error, next: requested } = await searchParams;
+  const next = requesterReturnPath(requested);
+  await redirectIfSignedIn(next);
   const ctx = await getAppContext();
   const providers = oauthAvailability(ctx);
   const errorMessage = typeof error === "string" ? (SIGN_IN_ERRORS.get(error) ?? GENERIC_SIGN_IN_ERROR) : null;
@@ -44,7 +51,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       ) : null}
 
       <div className="mt-6">
-        <EmailSignInForm minutesValid={MAGIC_LINK_TTL_MINUTES} testPasscode={isStaging(ctx.config)} />
+        <EmailSignInForm minutesValid={MAGIC_LINK_TTL_MINUTES} testPasscode={isStaging(ctx.config)} next={next ?? undefined} />
       </div>
 
       {providers.google || providers.apple ? (
@@ -55,8 +62,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
             <span aria-hidden className="h-px flex-1 bg-line" />
           </p>
           <div className="mt-4 flex flex-col gap-3">
-            {providers.apple ? <ProviderButton provider="apple" label="Continue with Apple" /> : null}
-            {providers.google ? <ProviderButton provider="google" label="Continue with Google" /> : null}
+            {providers.apple ? <ProviderButton provider="apple" label="Continue with Apple" next={next} /> : null}
+            {providers.google ? <ProviderButton provider="google" label="Continue with Google" next={next} /> : null}
           </div>
           <p className="mt-3 text-sm text-muted">We only ask Apple or Google for your email address.</p>
         </div>
@@ -69,11 +76,13 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
 
 /**
  * A GET form rather than a link: it always does a full navigation to the start route, which a
- * prefetching or client-side <Link> wouldn't (and a prefetch would start a sign-in flow).
+ * prefetching or client-side <Link> wouldn't (and a prefetch would start a sign-in flow). Its only
+ * field is the page to come back to, already checked, which the start route checks again.
  */
-function ProviderButton({ provider, label }: { provider: "google" | "apple"; label: string }) {
+function ProviderButton({ provider, label, next }: { provider: "google" | "apple"; label: string; next: string | null }) {
   return (
     <form method="get" action={`/api/auth/oauth/${provider}`}>
+      {next ? <input type="hidden" name="next" value={next} /> : null}
       <Button type="submit" variant="secondary" size="lg" full>
         {label}
       </Button>

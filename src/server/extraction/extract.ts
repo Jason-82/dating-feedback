@@ -1,25 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
+import type { AppConfig } from "../config";
 import type { AppContext } from "../context";
 import { addDays } from "../clock";
 import type { Db } from "../db/client";
 import { interviews, requests, responses, themeItems, users } from "../db/schema";
-import { decryptTranscript, responderAnswers, visibleMessages, type Transcript } from "../interview/transcript";
+import { decryptTranscript, responderAnswers, visibleMessages, type Transcript, type TranscriptEntry } from "../interview/transcript";
 import { nextCallHour } from "../llm/ceiling";
-import type { LlmJsonRequest, LlmJsonResult } from "../llm/types";
+import { recordedCallOf, type LlmJsonRequest, type LlmJsonResult } from "../llm/types";
 import { errorFields } from "../logger";
 import { createSafetyReport } from "../moderation/safety";
 import { evaluatePacePattern } from "../moderation/rules";
 import { excludeResponse, refreshResponse } from "../responses/lifecycle";
-import { RETENTION, type ResponderContext, type Stage } from "@/lib/domain";
-import { buildExtractionRequest } from "./prompt";
-import {
-  cleanExtractionItems,
-  parseExtractionReply,
-  readTurningPointStage,
-  type ReplyProblem,
-  type ThemeItemDraft,
-} from "./schema";
+import { recordQuietly, type ExplainedItems, type ExtractionAttemptEvent, type ExtractionJudgement } from "../test-recorder";
+import { RETENTION, type LlmConfigProblem, type LlmEffort, type LlmFailureReason, type LlmPurpose, type ResponderContext, type Stage } from "@/lib/domain";
+import { buildExtractionRequest, extractionPromptFingerprint } from "./prompt";
+import { explainExtractionItems, explainFlaggedItems, parseExtractionReply, readTurningPointStage, type ThemeItemDraft } from "./schema";
 
 /**
  * The extraction worker (spec: Themes, pooling and reports > Extraction): a finished interview's
@@ -35,8 +31,16 @@ import {
  *   attempt is one model call (the client makes no retries of its own), so its time is bounded.
  * - When the app-wide hourly ceiling on model calls is reached (llm/ceiling.ts), the run throws
  *   ExtractionDeferredError instead: the job waits for the next hour without using up an attempt.
+ *   So it does when the provider refuses the app's setup (a config error: a bad key, no access to
+ *   the model, billing, a spend limit, an account on hold), with an error-level log saying what to
+ *   fix: a retry can't succeed until someone does. The wait ends at the latest when the transcript's
+ *   14 days are up, and the next run skips it (transcript_gone).
  * - A safety flag from the model stores nothing: the interview is flagged, the response leaves
  *   every report, and moderation gets a safety report with its own copy of the chat.
+ *
+ * In the test environment, each attempt (the reply, and what the value rules kept and dropped) also
+ * goes to its recorder, after the call and outside any transaction (ctx.testRecorder, recordQuietly).
+ * Its re-runs and test cases use the same attempt loop (runExtractionAttempts) with another model.
  *
  * Privacy: transcripts, model output and paraphrases never reach a log line or an error message;
  * logs carry ids, counts and fixed reason codes only.
@@ -60,24 +64,28 @@ export class ExtractionError extends Error {
 }
 
 /**
- * The hourly ceiling on model calls is reached. Not a failure: the job runner queues the job again
- * for `retryAt`, the start of the next hour, and gives back the attempt.
+ * The model can't be asked yet. Not a failure: the job runner queues the job again for `retryAt`, the
+ * start of the next hour, and gives back the attempt.
+ * - over_budget: the hourly ceiling on model calls is reached.
+ * - config_error: the provider refused the app's setup (decision 5); someone has to fix it first.
  */
 export class ExtractionDeferredError extends Error {
   readonly retryAt: Date;
+  readonly reason: "over_budget" | "config_error";
 
-  constructor(retryAt: Date) {
-    super("The hourly model-call ceiling has been reached.");
+  constructor(retryAt: Date, reason: "over_budget" | "config_error" = "over_budget") {
+    super(reason === "config_error" ? "The model provider refused the app's setup." : "The hourly model-call ceiling has been reached.");
     this.name = "ExtractionDeferredError";
     this.retryAt = retryAt;
+    this.reason = reason;
   }
 }
 
 type InterviewRow = typeof interviews.$inferSelect;
 type FinishedStatus = "done" | "skipped";
 
-/** Why an interview gets no items. Logged as a fixed code. */
-type SkipReason =
+/** Why an interview gets no items. Logged as a fixed code; the test environment shows it (TEST_SKIP_REASONS). */
+export type SkipReason =
   | "safety_flagged"
   | "self_harm"
   | "minor"
@@ -98,11 +106,15 @@ interface ExtractionSubject {
   ownerFirstName: string | null;
 }
 
-interface ModelResult {
+/** What a usable reply gives: the flag, the turning point, the themes to store and how many were dropped. */
+interface UsableResult {
   safetyFlag: boolean;
   turningPointStage: Stage | null;
   items: ThemeItemDraft[];
   dropped: number;
+}
+
+interface ModelResult extends UsableResult {
   attempts: number;
 }
 
@@ -127,7 +139,7 @@ export async function runExtraction(ctx: AppContext, interviewId: string): Promi
   // The job is queued when the interview ends; one that runs earlier waits for the job runner's retry.
   if (subject.interview.endedAt === null) throw new ExtractionError("interview_open", "Extraction ran before the interview ended.");
 
-  const early = reasonToSkip(subject);
+  const early = skipReasonFor(subject);
   if (early) return finishSkipped(ctx, interviewId, early);
 
   const transcript = readTranscript(ctx, subject.interview);
@@ -165,7 +177,7 @@ function finishedStatusOf(interview: InterviewRow): FinishedStatus | null {
 }
 
 /** Anything that keeps an interview from being coded, in the order it is checked. */
-function reasonToSkip(subject: ExtractionSubject): SkipReason | null {
+export function skipReasonFor(subject: Pick<ExtractionSubject, "interview" | "isShadow" | "excludedReason">): SkipReason | null {
   return reasonToStoreNothing(subject) ?? reasonNothingToCode(subject.interview);
 }
 
@@ -176,7 +188,7 @@ function reasonToSkip(subject: ExtractionSubject): SkipReason | null {
  * - An excluded response (a safety report through the link, say) can never be pooled.
  * - A second device's shadow response is never pooled; the interview service doesn't queue it either.
  */
-function reasonToStoreNothing(subject: ExtractionSubject): SkipReason | null {
+function reasonToStoreNothing(subject: Pick<ExtractionSubject, "interview" | "isShadow" | "excludedReason">): SkipReason | null {
   const { interview } = subject;
   if (interview.safetyFlag) return "safety_flagged";
   if (interview.selfHarmFlag) return "self_harm";
@@ -211,44 +223,155 @@ function readTranscript(ctx: AppContext, interview: InterviewRow): Transcript {
 }
 
 // ---------------------------------------------------------------------------
-// The model
+// The model: one attempt loop for production, and for the test environment's re-runs and test cases
 // ---------------------------------------------------------------------------
 
-type LlmFailureReason = Extract<LlmJsonResult, { ok: false }>["reason"];
-/** Why a model result couldn't be used, as logged: a failed call or an unusable reply. */
-type RejectionProblem = `llm_${LlmFailureReason}` | ReplyProblem;
+/** What one extraction reads: the chat, and whose link it was (for the scrubber). */
+export interface ExtractionInput {
+  context: ResponderContext;
+  entries: readonly TranscriptEntry[];
+  /** The requester's first name, which the scrubber removes from paraphrases and labels. Never sent anywhere. */
+  requesterFirstName: string | null;
+  /** The ids the loop's warnings carry (extraction_reply_rejected, extraction_llm_threw): never content. */
+  logFields: Record<string, string>;
+}
 
-type Verdict =
-  | { ok: true; result: Omit<ModelResult, "attempts"> }
-  | { ok: false; problem: RejectionProblem; note: string };
+/** Which model codes the chat, at what effort, and under which purpose the ceiling counts it. */
+export interface ExtractionSettings {
+  model: string;
+  effort: LlmEffort;
+  purpose: "extraction" | "extraction_experiment";
+  /** Left out, the request takes the server-side fallback, as production's always do. */
+  serverSideFallback?: boolean;
+  /** Called after each attempt, before the loop decides what comes next. */
+  onAttempt?: (attempt: ExtractionAttemptRecord) => Promise<void>;
+}
+
+/** One attempt: what was asked, what came back and what the server made of it. */
+export interface ExtractionAttemptRecord {
+  attempt: number;
+  model: string;
+  effort: LlmEffort;
+  purpose: LlmPurpose;
+  /** System prompt plus user message length of the request sent. */
+  promptChars: number;
+  promptFingerprint: string;
+  result: LlmJsonResult;
+  judgement: ExtractionJudgement;
+}
+
+export type ExtractionAttemptsOutcome =
+  | { kind: "usable"; result: UsableResult; explained: ExplainedItems; attempts: ExtractionAttemptRecord[] }
+  /** No call can get through before `retryAt`: the hour's calls ran out, or the provider refused the setup. */
+  | { kind: "deferred"; why: "over_budget" | "config_error"; retryAt: Date; configProblem: LlmConfigProblem | null; attempts: ExtractionAttemptRecord[] }
+  | { kind: "unusable"; attempts: ExtractionAttemptRecord[] };
+
+/** Production's settings: the configured extraction model and effort, as every production request is sent. */
+export function productionExtractionSettings(config: AppConfig): ExtractionSettings {
+  return { model: config.llm.extractionModel, effort: config.llm.extractionEffort, purpose: "extraction" };
+}
 
 /**
  * Asks the model, retrying once with a note on why the first reply couldn't be used. Over the
- * hourly ceiling it defers instead: no call can get through before the next hour.
+ * hourly ceiling, or when the provider refuses the setup, it defers instead: no call can get through
+ * before the next hour, and a refused setup stays refused until someone changes it.
  */
-async function extractThemes(ctx: AppContext, subject: ExtractionSubject, transcript: Transcript): Promise<ModelResult> {
-  const context = contextOf(subject.interview);
+export async function runExtractionAttempts(ctx: AppContext, input: ExtractionInput, settings: ExtractionSettings): Promise<ExtractionAttemptsOutcome> {
+  const attempts: ExtractionAttemptRecord[] = [];
   let retryNote: string | null = null;
   for (let attempt = 1; attempt <= EXTRACTION_ATTEMPTS; attempt += 1) {
-    const request = buildExtractionRequest(ctx.config, { context, entries: transcript.entries, retryNote });
-    const result = await callModel(ctx, subject.interview.id, request);
-    if (!result.ok && result.reason === "over_budget") throw new ExtractionDeferredError(nextCallHour(ctx.clock.now()));
-    const verdict = judgeResult(result, subject, context);
-    if (verdict.ok) return { ...verdict.result, attempts: attempt };
-    ctx.logger.warn("extraction_reply_rejected", { interview_id: subject.interview.id, attempt, problem: verdict.problem });
-    retryNote = verdict.note;
+    const request = buildExtractionRequest(
+      ctx.config,
+      { context: input.context, entries: input.entries, retryNote },
+      { model: settings.model, effort: settings.effort, purpose: settings.purpose, serverSideFallback: settings.serverSideFallback },
+    );
+    const result = await callModel(ctx, input.logFields, request);
+    const { note, ...judgement } = judgeExtractionResult(result, input);
+    const record: ExtractionAttemptRecord = {
+      attempt,
+      model: request.model,
+      effort: request.effort,
+      purpose: request.purpose,
+      promptChars: promptCharsOf(request),
+      promptFingerprint: extractionPromptFingerprint(),
+      result,
+      judgement,
+    };
+    attempts.push(record);
+    if (settings.onAttempt) await settings.onAttempt(record);
+    if (!result.ok && (result.reason === "over_budget" || result.reason === "config_error")) {
+      return { kind: "deferred", why: result.reason, retryAt: nextCallHour(ctx.clock.now()), configProblem: result.configProblem ?? null, attempts };
+    }
+    if (judgement.kind === "usable") return { kind: "usable", result: usableResultOf(judgement), explained: judgement.explained, attempts };
+    ctx.logger.warn("extraction_reply_rejected", { ...input.logFields, attempt, problem: judgement.outcome });
+    retryNote = note ?? null;
   }
-  throw new ExtractionError("invalid_reply", `No usable model reply after ${EXTRACTION_ATTEMPTS} attempts.`);
+  return { kind: "unusable", attempts };
+}
+
+/** Production's run of the attempt loop: the configured model, and in the test environment, every attempt recorded. */
+async function extractThemes(ctx: AppContext, subject: ExtractionSubject, transcript: Transcript): Promise<ModelResult> {
+  const interviewId = subject.interview.id;
+  const runId = randomUUID();
+  const record = (attempt: ExtractionAttemptRecord) =>
+    recordQuietly(ctx, "extraction_attempt", (recorder) => recorder.extractionAttempt(extractionAttemptEvent(attempt, { interviewId, experimentId: null, runId })));
+  const outcome = await runExtractionAttempts(
+    ctx,
+    { context: contextOf(subject.interview), entries: transcript.entries, requesterFirstName: subject.ownerFirstName, logFields: { interview_id: interviewId } },
+    { ...productionExtractionSettings(ctx.config), ...(ctx.testRecorder ? { onAttempt: record } : {}) },
+  );
+  switch (outcome.kind) {
+    case "usable":
+      return { ...outcome.result, attempts: outcome.attempts.length };
+    case "deferred":
+      if (outcome.why === "config_error") logConfigError(ctx, interviewId, outcome);
+      throw new ExtractionDeferredError(outcome.retryAt, outcome.why);
+    case "unusable":
+      throw new ExtractionError("invalid_reply", `No usable model reply after ${EXTRACTION_ATTEMPTS} attempts.`);
+  }
+}
+
+/** What the test environment's recorder keeps of one attempt (src/server/test-recorder.ts). */
+export function extractionAttemptEvent(
+  attempt: ExtractionAttemptRecord,
+  ids: { interviewId: string; experimentId: string | null; runId: string },
+): ExtractionAttemptEvent {
+  return {
+    ...ids,
+    attempt: attempt.attempt,
+    model: attempt.model,
+    effort: attempt.effort,
+    purpose: attempt.purpose,
+    extractionVersion: EXTRACTION_VERSION,
+    promptFingerprint: attempt.promptFingerprint,
+    promptChars: attempt.promptChars,
+    call: recordedCallOf(attempt.result),
+    judgement: attempt.judgement,
+  };
+}
+
+/** Decision 5: the setup has to be fixed before any extraction can run, so this is an error, with what to fix. */
+function logConfigError(ctx: AppContext, interviewId: string, outcome: Extract<ExtractionAttemptsOutcome, { kind: "deferred" }>): void {
+  const last = outcome.attempts.at(-1)?.result;
+  ctx.logger.error("extraction_model_config_error", {
+    interview_id: interviewId,
+    config_problem: outcome.configProblem,
+    provider_status: last && !last.ok ? last.httpStatus : undefined,
+  });
 }
 
 /** The client reports failures as results; one that throws anyway counts as a provider error. */
-async function callModel(ctx: AppContext, interviewId: string, request: LlmJsonRequest): Promise<LlmJsonResult> {
+async function callModel(ctx: AppContext, logFields: Record<string, string>, request: LlmJsonRequest): Promise<LlmJsonResult> {
   try {
     return await ctx.llm.completeJson(request);
   } catch (error) {
-    ctx.logger.warn("extraction_llm_threw", { interview_id: interviewId, ...errorFields(error) });
+    ctx.logger.warn("extraction_llm_threw", { ...logFields, ...errorFields(error) });
     return { ok: false, reason: "provider_error", latencyMs: 0 };
   }
+}
+
+function promptCharsOf(request: LlmJsonRequest): number {
+  return request.system.length + request.messages.reduce((sum, message) => sum + message.content.length, 0);
 }
 
 const FAILURE_NOTES: Record<LlmFailureReason, string> = {
@@ -257,35 +380,48 @@ const FAILURE_NOTES: Record<LlmFailureReason, string> = {
   max_tokens: "it was cut off before the end, so keep paraphrases short",
   provider_error: "the request failed",
   empty: "it was empty",
-  // Never used for a note: an over-budget call defers the job before a retry (extractThemes).
+  // Never used for a note: over budget, or with a refused setup, the loop defers before a retry.
   over_budget: "the request was not sent",
+  config_error: "the request was not sent",
 };
 
 function retryNote(reason: string): string {
   return `Your previous reply could not be used: ${reason}. Reply again with only JSON that matches the schema.`;
 }
 
-/** Turns one model result into theme items, or a problem code and a retry note (fixed wording, schema paths). */
-function judgeResult(result: LlmJsonResult, subject: ExtractionSubject, context: ResponderContext): Verdict {
-  if (!result.ok) return { ok: false, problem: `llm_${result.reason}`, note: retryNote(FAILURE_NOTES[result.reason]) };
+/**
+ * What the server makes of one model result: a usable reply with the themes kept and dropped (each
+ * with why), or why it can't be used, with the note for the retry (fixed wording, schema paths).
+ */
+export function judgeExtractionResult(
+  result: LlmJsonResult,
+  options: { requesterFirstName: string | null; context: ResponderContext },
+): ExtractionJudgement & { note?: string } {
+  if (!result.ok) return { kind: "rejected", outcome: `llm_${result.reason}`, issues: [], note: retryNote(FAILURE_NOTES[result.reason]) };
   const parsed = parseExtractionReply(result.text);
   if (!parsed.ok) {
     const why = parsed.problem === "not_json" ? "it was not valid JSON" : `it did not match the schema (${parsed.issues.join("; ")})`;
-    return { ok: false, problem: parsed.problem, note: retryNote(why) };
+    return { kind: "rejected", outcome: parsed.problem, issues: parsed.issues, note: retryNote(why) };
   }
   const { reply } = parsed;
   // A flagged reply's items are never looked at: nothing from a safety case is stored.
-  const cleaned = reply.safety_flag
-    ? { items: [], dropped: reply.items.length }
-    : cleanExtractionItems(reply.items, { requesterFirstName: subject.ownerFirstName });
+  const explained = reply.safety_flag
+    ? explainFlaggedItems(reply.items)
+    : explainExtractionItems(reply.items, { requesterFirstName: options.requesterFirstName });
   return {
-    ok: true,
-    result: {
-      safetyFlag: reply.safety_flag,
-      turningPointStage: readTurningPointStage(reply.turning_point_stage, context),
-      items: cleaned.items,
-      dropped: cleaned.dropped,
-    },
+    kind: "usable",
+    safetyFlag: reply.safety_flag,
+    turningPointStage: readTurningPointStage(reply.turning_point_stage, options.context),
+    explained,
+  };
+}
+
+function usableResultOf(judgement: Extract<ExtractionJudgement, { kind: "usable" }>): UsableResult {
+  return {
+    safetyFlag: judgement.safetyFlag,
+    turningPointStage: judgement.turningPointStage,
+    items: judgement.explained.kept.map(({ item }) => item),
+    dropped: judgement.explained.dropped.length,
   };
 }
 

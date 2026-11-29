@@ -9,6 +9,7 @@ import type { LlmJsonRequest, LlmJsonResult } from "../llm/types";
 import { createSafetyReport, type SafetySource } from "../moderation/safety";
 import { raiseMinorSignal } from "../moderation/rules";
 import { ensureResponse, excludeResponse, refreshResponse, type ResponseRow } from "../responses/lifecycle";
+import { recordQuietly, type InterviewAttemptNote, type InterviewStepDecision } from "../test-recorder";
 import type { ChatMessage } from "@/lib/contracts";
 import { INTERVIEW_SAFETY_MESSAGE, INTERVIEW_SELF_HARM_MESSAGE, UNDER_18_MESSAGE, interviewClosing, interviewOpening } from "@/lib/copy";
 import { INTERVIEW_LIMITS, RETENTION, STAGES, type Pronoun, type ResponderContext, type Stage } from "@/lib/domain";
@@ -26,6 +27,8 @@ import {
   readState,
   withModelFailures,
   type InterviewState,
+  type NextStep,
+  type Replacement,
   type ReplyVerdict,
 } from "./engine";
 import { buildInterviewTurnRequest, buildSystemPrompt, buildUserMessage, namesAMoment, parseInterviewerReply, type QuickTaps } from "./prompt";
@@ -45,9 +48,14 @@ import { decryptTranscript, encryptTranscript, visibleMessages, type TranscriptE
  *    answer, so it survives a slow or failed model call.
  * 2. Ask the model (retry once, then the script's question). Over the app-wide hourly ceiling on
  *    model calls (llm/ceiling.ts) the call fails as over_budget and the script's question comes
- *    straight away, as for any failed call.
+ *    straight away, as for any failed call. So it does when the provider refuses the app's setup
+ *    (config_error: no retry could succeed), which is logged as an error so someone fixes it.
  * 3. Lock again and apply the server's decision. If the chat changed in the meantime (End, the
  *    sweep, a second answer), a model flag still applies and anything else is dropped.
+ *
+ * In the test environment, after step 3 commits, its recorder is told whose words the new line is
+ * and why (ctx.testRecorder, through recordQuietly), the same way for every device. Nothing about it
+ * reaches the turn's result, which the responder's browser gets as it is.
  *
  * Privacy: transcripts are field-encrypted on every write and never logged; interviews.state holds
  * counters only; logs carry ids, counts and reason codes. A chat on a response that can never be
@@ -166,7 +174,20 @@ export async function submitAnswer(ctx: AppContext, p: InterviewParticipants, te
   const taken = await inTransaction(ctx, (tx) => takeAnswer(tx, p, answer));
   if (taken.kind === "finished") return taken.result;
   const outcome = await askInterviewer(ctx, p, taken);
-  return inTransaction(ctx, (tx) => applyReply(tx, p, taken, outcome));
+  const applied = await inTransaction(ctx, (tx) => applyReply(tx, p, taken, outcome));
+  // After the commit and outside any transaction, for every device alike; it never changes the result.
+  const step = applied.step;
+  if (step) {
+    await recordQuietly(ctx, "interview_step", (recorder) =>
+      recorder.interviewStep({
+        interviewId: taken.interviewId,
+        ...step,
+        attempts: outcome.attempts,
+        rejectedReplies: rejectedRepliesOf(outcome, step.replaced),
+      }),
+    );
+  }
+  return applied.result;
 }
 
 /** The responder tapped End. */
@@ -211,6 +232,17 @@ interface ModelOutcome {
   /** Null when the model failed twice: the script takes over. */
   verdict: ReplyVerdict | null;
   failures: number;
+  /** How each attempt went, in codes and numbers, for the test environment's recorder. */
+  attempts: InterviewAttemptNote[];
+  /** Each invalid reply's text, in attempt order (lead decision D-B): for the recorder only, never logged or returned. */
+  invalidReplies: string[];
+}
+
+/** The interviewer line a turn appended, as the recorder describes it. */
+interface AppliedStep {
+  entryIndex: number;
+  decision: InterviewStepDecision;
+  replaced: Replacement | null;
 }
 
 /** Step 1: append the answer, then the fixed checks in the order the spec gives them. */
@@ -245,7 +277,8 @@ async function takeAnswer(tx: AppContext, p: InterviewParticipants, answer: stri
 
 /**
  * Step 2, outside any transaction: the model call, retried once on any failure or unusable reply,
- * except over the hourly ceiling, which holds until the hour ends, so a retry couldn't get through.
+ * except over the hourly ceiling, which holds until the hour ends, and when the provider refuses the
+ * app's setup: a retry couldn't get through, and would be one more counted call.
  */
 async function askInterviewer(
   ctx: AppContext,
@@ -258,25 +291,81 @@ async function askInterviewer(
     user: buildUserMessage(promptStateFor(taken.draft.state, taken.draft.turns), taken.draft.entries),
   });
   let failures = 0;
+  const attempts: InterviewAttemptNote[] = [];
+  const invalidReplies: string[] = [];
   for (let attempt = 1; attempt <= MODEL_ATTEMPTS; attempt += 1) {
     const result = await callModel(ctx, request);
     if (result.ok) {
-      const verdict = judgeReply(parseInterviewerReply(result.text));
-      if (verdict.kind !== "invalid") return { verdict, failures };
+      const parsed = parseInterviewerReply(result.text);
+      const verdict = judgeReply(parsed);
+      const note = { configProblem: null, latencyMs: result.latencyMs, servedModel: result.model, usage: result.usage ?? null };
+      if (verdict.kind !== "invalid") {
+        attempts.push({ outcome: "ok", problem: null, ...note });
+        return { verdict, failures, attempts, invalidReplies };
+      }
+      attempts.push({ outcome: "invalid", problem: verdict.reason, ...note });
+      invalidReplies.push(parsed.ok ? parsed.reply.message : result.text);
       ctx.logger.warn("interview_reply_invalid", { interview_id: taken.interviewId, attempt, reason: verdict.reason });
     } else {
-      ctx.logger.warn("interview_model_failed", {
-        interview_id: taken.interviewId,
-        attempt,
-        reason: result.reason,
-        cause: result.detail,
-        latency_ms: result.latencyMs,
+      attempts.push({
+        outcome: result.reason,
+        problem: null,
+        configProblem: result.configProblem ?? null,
+        latencyMs: result.latencyMs,
+        servedModel: result.servedModel ?? null,
+        usage: result.usage ?? null,
       });
+      logModelFailure(ctx, taken.interviewId, attempt, result);
     }
     failures += 1;
-    if (!result.ok && result.reason === "over_budget") break;
+    if (!result.ok && (result.reason === "over_budget" || result.reason === "config_error")) break;
   }
-  return { verdict: null, failures };
+  return { verdict: null, failures, attempts, invalidReplies };
+}
+
+/** A refused setup (decision 5) needs someone to fix it, so it is an error, naming the problem; any other failure is a warning. */
+function logModelFailure(ctx: AppContext, interviewId: string, attempt: number, result: Extract<LlmJsonResult, { ok: false }>): void {
+  if (result.reason === "config_error") {
+    ctx.logger.error("interview_model_failed", {
+      interview_id: interviewId,
+      attempt,
+      reason: result.reason,
+      config_problem: result.configProblem,
+      provider_status: result.httpStatus,
+      latency_ms: result.latencyMs,
+    });
+    return;
+  }
+  ctx.logger.warn("interview_model_failed", {
+    interview_id: interviewId,
+    attempt,
+    reason: result.reason,
+    cause: result.detail,
+    latency_ms: result.latencyMs,
+  });
+}
+
+/**
+ * The AI's replies the server didn't use for the line (lead decision D-B), in the order
+ * src/server/staging/ai/lines.ts reads them: each invalid reply, then the valid question the
+ * script's took the place of, when a rule replaced it.
+ */
+function rejectedRepliesOf(outcome: ModelOutcome, replaced: Replacement | null): string[] {
+  const { verdict } = outcome;
+  const replacedByRule = replaced === "follow_up_not_allowed" || replaced === "topic_not_forward";
+  return replacedByRule && verdict?.kind === "question" ? [...outcome.invalidReplies, verdict.reply.message] : [...outcome.invalidReplies];
+}
+
+/** Whose words the line a step appended is: the AI's, the script's, or a fixed flag notice. */
+export function stepDecisionOf(step: NextStep): InterviewStepDecision {
+  switch (step.kind) {
+    case "flagged":
+      return "ai_flagged";
+    case "closing":
+      return step.replaced ? "script_closing" : "ai_closing";
+    case "question":
+      return step.fixed ? "script_question" : step.isProbe ? "ai_follow_up" : "ai_question";
+  }
 }
 
 /** The client contract says completeJson never throws; a turn still mustn't fail if one does. */
@@ -288,36 +377,44 @@ async function callModel(ctx: AppContext, request: LlmJsonRequest): Promise<LlmJ
   }
 }
 
-/** Step 3: the server's decision on the model's reply, applied to the interview as it is now. */
+/**
+ * Step 3: the server's decision on the model's reply, applied to the interview as it is now. Also
+ * says which line it appended, and why, for the test environment's recorder; none for a turn the
+ * chat had moved past.
+ */
 async function applyReply(
   tx: AppContext,
   p: InterviewParticipants,
   taken: Extract<TakenAnswer, { kind: "ask_model" }>,
   outcome: ModelOutcome,
-): Promise<InterviewTurnResult> {
+): Promise<{ result: InterviewTurnResult; step: AppliedStep | null }> {
   const now = tx.clock.now();
   const locked = await lockInterviewById(tx, taken.interviewId);
   if (!locked) throw conflict("This chat has ended.");
   const { row } = locked;
   const flags = outcome.verdict?.kind === "flagged" ? outcome.verdict.flags : null;
-  if (row.endedAt !== null || row.turns !== taken.draft.turns) return supersededTurn(tx, p, locked, flags, taken.draft.entries, now);
+  if (row.endedAt !== null || row.turns !== taken.draft.turns) {
+    return { result: await supersededTurn(tx, p, locked, flags, taken.draft.entries, now), step: null };
+  }
 
   const state = withModelFailures(readState(row.state), outcome.failures);
   const draft: Draft = { entries: readEntries(tx, row), state, turns: row.turns };
-  const step = decideNextStep(state, outcome.verdict, subjectOf(p, contextOf(row), taken.quick));
-  if (step.kind === "flagged") return endFlagged(tx, p, locked, draft, step.flags, "interviewer_flag", now);
-  if (step.replaced && step.replaced !== "model_failed") {
-    tx.logger.info("interview_reply_replaced", { interview_id: row.id, rule: step.replaced });
+  const next = decideNextStep(state, outcome.verdict, subjectOf(p, contextOf(row), taken.quick));
+  // Each path below appends its one line (question, closing or flag notice) to these entries.
+  const step: AppliedStep = { entryIndex: draft.entries.length, decision: stepDecisionOf(next), replaced: next.kind === "flagged" ? null : next.replaced };
+  if (next.kind === "flagged") return { result: await endFlagged(tx, p, locked, draft, next.flags, "interviewer_flag", now), step };
+  if (next.replaced && next.replaced !== "model_failed") {
+    tx.logger.info("interview_reply_replaced", { interview_id: row.id, rule: next.replaced });
   }
-  if (step.kind === "closing") return endNormally(tx, locked, draft, "completed", interviewClosing(p.firstName), now);
+  if (next.kind === "closing") return { result: await endNormally(tx, locked, draft, "completed", interviewClosing(p.firstName), now), step };
 
-  const question = interviewerEntry("question", step.text, now, { topic: step.topic, isProbe: step.isProbe, fixed: step.fixed });
+  const question = interviewerEntry("question", next.text, now, { topic: next.topic, isProbe: next.isProbe, fixed: next.fixed });
   const entries = [...draft.entries, question];
   await tx.db
     .update(interviews)
-    .set({ state: afterQuestion(state, step), transcriptEnc: seal(tx, row.id, entries) })
+    .set({ state: afterQuestion(state, next), transcriptEnc: seal(tx, row.id, entries) })
     .where(eq(interviews.id, row.id));
-  return { messages: chat([question]), ended: false, endKind: null };
+  return { result: { messages: chat([question]), ended: false, endKind: null }, step };
 }
 
 /**

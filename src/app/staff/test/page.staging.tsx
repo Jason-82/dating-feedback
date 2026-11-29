@@ -1,17 +1,22 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
 import { Card } from "@/components/ui";
 import { LINK_TTL_DAYS, POOLING, RETENTION } from "@/lib/domain";
-import { isStaging, isStagingEnv, type SelfAnswerCheck } from "@/server/config";
-import { getAppContext } from "@/server/context";
+import { realNow } from "@/server/clock";
+import { isStagingEnv, type SelfAnswerCheck } from "@/server/config";
 import { listOutboxEmails, OUTBOX_PAGE_SIZE } from "@/server/email/outbox";
 import { testClockState } from "@/server/staging";
-import { requireStaffPage } from "../_components/staff-page";
+import { getModelStatus } from "@/server/staging/ai/model-status";
+import { testToolsOverview } from "@/server/staging/ai/overview";
 import { StaffShell } from "../_components/StaffShell";
+import { AiTestingLinks } from "./_components/AiTestingLinks";
 import { ClockPanel } from "./_components/ClockPanel";
+import { ExportLinks } from "./_components/ExportLinks";
+import { ModelStatus } from "./_components/ModelStatus";
 import { Outbox } from "./_components/Outbox";
 import { ResetForm } from "./_components/ResetForm";
 import { RunJobs } from "./_components/RunJobs";
+import { requireTestStaffPage } from "./_components/ai/test-page";
+import { TestNav } from "./_components/ai/TestNav";
 
 /** Who the reports count as one person here (SELF_ANSWER_CHECK; off unless set otherwise). */
 const WHO_COUNTS_AS_ONE_PERSON: Record<SelfAnswerCheck, string> = {
@@ -27,21 +32,51 @@ export function generateMetadata(): Metadata {
 }
 
 /**
- * The test panel (test environment only, staff only): the test clock and its jumps, running due
- * jobs now, the outbox, and a reset. Only the test environment's build has this page (it is
- * page.staging.tsx, see pageExtensions in next.config.ts), so its path is an unknown URL everywhere
- * else; should a request still get here, it is a 404 for everyone, before the staff check. The API
- * under /api/staff/test is handled the same way.
+ * The test panel (test environment only, staff only): whether the AI is answering, the way into the
+ * AI testing tools and the test data download, the test clock and its jumps, running due jobs now,
+ * the outbox, and a reset. Only the test environment's build has this page (it is page.staging.tsx,
+ * see pageExtensions in next.config.ts), so its path is an unknown URL everywhere else; should a
+ * request still get here, it is a 404 for everyone, before the staff check. The API under
+ * /api/staff/test is handled the same way. Nothing here reads a chat, so opening it writes no
+ * access-log row; each download does.
  */
 export default async function TestPanelPage() {
-  if (!isStaging((await getAppContext()).config)) notFound();
-  const { ctx } = await requireStaffPage();
+  const { ctx, staff } = await requireTestStaffPage("/staff/test");
   const clock = testClockState(ctx);
   const emails = await listOutboxEmails(ctx, OUTBOX_PAGE_SIZE);
+  const status = await getModelStatus(ctx, staff);
+  const overview = await testToolsOverview(ctx, staff);
 
   return (
-    <StaffShell current="test" title="Test panel" subtitle="Test environment only. Move time forward, run background jobs, read the emails, start over.">
+    <StaffShell
+      current="test"
+      title="Test panel"
+      subtitle="Test environment only. Check the AI, grade and compare what it did, move time forward, run background jobs, read the emails, start over."
+    >
       <div className="flex flex-col gap-10">
+        <TestNav current="panel" />
+
+        <section aria-labelledby="test-ai-status" className="flex flex-col gap-3">
+          <h2 id="test-ai-status" className="text-lg font-semibold">
+            Is the AI answering?
+          </h2>
+          <Card>
+            <ModelStatus status={status} now={realNow(ctx.clock).toISOString()} />
+          </Card>
+        </section>
+
+        <section aria-labelledby="test-ai-tools" className="flex flex-col gap-3">
+          <h2 id="test-ai-tools" className="text-lg font-semibold">
+            AI testing
+          </h2>
+          <p className="text-sm text-muted">
+            See what the AI did with each answer and grade it, try other models on a chat, and keep chats as test cases to run
+            again after a prompt change.
+          </p>
+          <AiTestingLinks overview={overview} />
+          <ExportLinks parts={overview.exportParts} />
+        </section>
+
         <section aria-labelledby="test-time" className="flex flex-col gap-3">
           <h2 id="test-time" className="text-lg font-semibold">
             Test time
@@ -79,6 +114,10 @@ export default async function TestPanelPage() {
             {RETENTION.paraphraseDays} days (paraphrases) of real time after the interview, as everywhere. The purge itself is
             covered by the unit tests.
           </p>
+          <p className="text-sm">
+            What the AI testing tools record about a chat (raw replies, dropped themes, re-runs, your notes) goes with its
+            transcript. Test cases are copies you save on purpose: they stay until you delete them, even through Start over.
+          </p>
         </section>
 
         <section aria-labelledby="test-outbox" className="flex flex-col gap-3">
@@ -94,8 +133,9 @@ export default async function TestPanelPage() {
             Start over
           </h2>
           <p className="text-sm text-muted">
-            Deletes every account, date, link, answer, report, safety case and email, and puts the clock back on real time. Staff
-            accounts and the taxonomy stay.
+            Deletes every account, date, link, answer, report, safety case and email, what the AI testing tools recorded about
+            them, and the staff access log, and puts the clock back on real time. Staff accounts, the taxonomy and your test cases
+            stay.
           </p>
           <Card>
             <ResetForm />

@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
@@ -17,7 +17,11 @@ import { signedInStaff } from "./support";
 
 /**
  * The test panel's API (/api/staff/test/*): 404 outside the test environment for everyone, before
- * any other check; in the test environment, staff only, with the Origin check on every change.
+ * any other check; in the test environment, staff only, with the Origin check on every change. The
+ * last two groups read the test environment's folders as they are, so a page or route added there
+ * is held to the same locks without this file changing: built only for the test environment, routes
+ * stagingOnly and staff-only, pages behind requireTestStaffPage, links that never prefetch, and
+ * nothing rendered as raw HTML.
  */
 
 const NOW = "2026-11-20T10:00:00.000Z";
@@ -150,27 +154,31 @@ describe("the test panel's API in the test environment", () => {
   });
 });
 
+/** Every file under the test panel's folders, relative to the repository. */
+const TEST_ENVIRONMENT_FILES = ["src/app/staff/test", "src/app/api/staff/test"].flatMap((dir) =>
+  readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name)),
+);
+/** Names Next gives a meaning to inside the app folder. */
+const SPECIAL_FILE = /^(page|route|layout|template|default|loading|error|not-found|forbidden|unauthorized)\./;
+const SPECIAL_FILES = TEST_ENVIRONMENT_FILES.filter((file) => SPECIAL_FILE.test(basename(file))).sort();
+
 describe("the test environment's paths in every other build", () => {
   const STANDARD = ["tsx", "ts", "jsx", "js"];
-  /** Every file under the test panel's folders, relative to the repository. */
-  const TEST_ENVIRONMENT_FILES = ["src/app/staff/test", "src/app/api/staff/test"].flatMap((dir) =>
-    readdirSync(dir, { recursive: true, withFileTypes: true })
-      .filter((entry) => entry.isFile())
-      .map((entry) => join(entry.parentPath, entry.name)),
-  );
-  /** Names Next gives a meaning to inside the app folder. */
-  const SPECIAL_FILE = /^(page|route|layout|template|default|loading|error|not-found|forbidden|unauthorized)\./;
 
-  it("are page.staging.tsx and route.staging.ts files, every special file in their folders", () => {
-    const special = TEST_ENVIRONMENT_FILES.filter((file) => SPECIAL_FILE.test(basename(file)));
-    expect(special.sort()).toEqual([
-      "src/app/api/staff/test/clock/route.staging.ts",
-      "src/app/api/staff/test/jobs/route.staging.ts",
-      "src/app/api/staff/test/outbox/route.staging.ts",
-      "src/app/api/staff/test/reset/route.staging.ts",
-      "src/app/staff/test/not-found.staging.tsx",
-      "src/app/staff/test/page.staging.tsx",
-    ]);
+  it("are page.staging.tsx and route.staging.ts files, every special file in their folders, the panel's first six among them", () => {
+    expect(SPECIAL_FILES.filter((file) => !/\.staging\.tsx?$/.test(file))).toEqual([]);
+    expect(SPECIAL_FILES).toEqual(
+      expect.arrayContaining([
+        "src/app/api/staff/test/clock/route.staging.ts",
+        "src/app/api/staff/test/jobs/route.staging.ts",
+        "src/app/api/staff/test/outbox/route.staging.ts",
+        "src/app/api/staff/test/reset/route.staging.ts",
+        "src/app/staff/test/not-found.staging.tsx",
+        "src/app/staff/test/page.staging.tsx",
+      ]),
+    );
   });
 
   it("are left out of every other build: no page or route there, so each is an unknown URL whatever the request", () => {
@@ -193,7 +201,67 @@ describe("the test environment's paths in every other build", () => {
       for (const name of ["clock", "jobs", "outbox", "reset"]) {
         expect(matcher.isAppRouterRoute(`src/app/api/staff/test/${name}/route.staging.ts`), name).toBe(true);
       }
+      for (const file of SPECIAL_FILES.filter((f) => /^(page|route)\./.test(basename(f)))) {
+        expect(matcher.isAppRouterPage(file), file).toBe(true);
+      }
       expect(matcher.isAppRouterPage("src/app/staff/page.tsx")).toBe(true);
     }
   });
 });
+
+describe("every entry point of the test environment", () => {
+  const read = (file: string) => readFileSync(file, "utf8");
+  const ROUTE_FILES = SPECIAL_FILES.filter((file) => basename(file) === "route.staging.ts");
+  const PAGE_FILES = SPECIAL_FILES.filter((file) => basename(file) === "page.staging.tsx");
+  const HANDLER = /export\s+(?:const|(?:async\s+)?function)\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b/g;
+
+  it("is a route() handler that is stagingOnly and asks for signed-in staff, for every method of every route", () => {
+    expect(ROUTE_FILES.length).toBeGreaterThanOrEqual(4);
+    for (const file of ROUTE_FILES) {
+      const text = read(file);
+      const handlers = [...text.matchAll(HANDLER)];
+      expect(handlers.length, file).toBeGreaterThan(0);
+      handlers.forEach((handler, i) => {
+        const block = text.slice(handler.index, handlers[i + 1]?.index ?? text.length);
+        const name = `${file} ${handler[1]}`;
+        expect(block, name).toMatch(/^export\s+const\s+\w+\s*=\s*route\(/);
+        expect(block, name).toContain("stagingOnly: true");
+        expect(block, name).toContain("requireStaff(");
+      });
+    }
+  });
+
+  it("is a page that starts with requireTestStaffPage(, or checks isStaging( and then requireStaffPage(", () => {
+    expect(PAGE_FILES.length).toBeGreaterThanOrEqual(1);
+    for (const file of PAGE_FILES) {
+      const text = read(file);
+      expect(text.includes("requireTestStaffPage(") || (text.includes("isStaging(") && text.includes("requireStaffPage(")), file).toBe(true);
+    }
+  });
+
+  it("renders no raw HTML, and links without prefetching (opening a page can write the access log)", () => {
+    const pages = TEST_ENVIRONMENT_FILES.filter((file) => file.startsWith(join("src", "app", "staff", "test")) && /\.tsx?$/.test(file));
+    expect(pages.filter((file) => read(file).includes("dangerouslySetInnerHTML"))).toEqual([]);
+    const prefetching: string[] = [];
+    for (const file of pages.filter((f) => f.endsWith(".tsx"))) {
+      const text = read(file);
+      for (const match of text.matchAll(/<Link(?:Button)?\b/g)) {
+        const tag = openingTag(text, match.index);
+        if (!tag.includes("prefetch={false}")) prefetching.push(`${file}: ${tag.slice(0, 60)}`);
+      }
+    }
+    expect(prefetching).toEqual([]);
+  });
+});
+
+/** The opening JSX tag starting at `start`: up to its ">", skipping any inside {...}. */
+function openingTag(text: string, start: number): string {
+  let depth = 0;
+  for (let i = start; i < text.length; i += 1) {
+    const char = text[i];
+    if (char === "{") depth += 1;
+    else if (char === "}") depth -= 1;
+    else if (char === ">" && depth === 0) return text.slice(start, i + 1);
+  }
+  return text.slice(start);
+}

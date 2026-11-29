@@ -7,6 +7,7 @@ import { createMemoryEmailSender } from "@/server/email/dev";
 import { createFakeLlm, type FakeLlm } from "@/server/llm/fake";
 import { createMemoryLogger } from "@/server/logger";
 import { offsetClockOf } from "@/server/staging";
+import type { TestRecorder } from "@/server/test-recorder";
 
 export interface TestContext {
   ctx: AppContext;
@@ -99,15 +100,19 @@ export interface StagingTestContext {
 /**
  * createTestContext for the test environment (APP_ENV=staging): its real config, the offset clock
  * over a fake real-time clock, and the outbox as the email sender (no memory sender), over an
- * in-memory PGlite standing in for its Postgres. The fake LLM stands in for Anthropic.
+ * in-memory PGlite standing in for its Postgres. The fake LLM stands in for Anthropic, with the
+ * AI testing tools' call log around it, and their recorder is on: pass `testRecorder` to swap in
+ * another (one that fails, say), or null for none.
  */
-export async function createStagingTestContext(options: { now?: string; env?: Record<string, string> } = {}): Promise<StagingTestContext> {
+export async function createStagingTestContext(
+  options: { now?: string; env?: Record<string, string>; testRecorder?: TestRecorder | null } = {},
+): Promise<StagingTestContext> {
   const config = { ...loadConfig({ ...STAGING_ENV, ...options.env }), databaseUrl: null, pgliteDataDir: "memory://" };
   const start = options.now ?? "2026-11-02T15:00:00.000Z";
   const clock = new FakeClock(start);
   const llm = createFakeLlm();
   const logger = createMemoryLogger();
-  const ctx = await createAppContext(config, { clock, llm, logger });
+  const ctx = await createAppContext(config, { clock, llm, logger, ...(options.testRecorder === undefined ? {} : { testRecorder: options.testRecorder }) });
   return {
     ctx,
     clock,

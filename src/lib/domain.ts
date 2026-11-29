@@ -93,7 +93,8 @@ export const TEMPLATE_IDS = ["after_no", "after_silence", "after_ended", "link_o
 export type TemplateId = (typeof TEMPLATE_IDS)[number];
 
 /** Whether the responder is answering about one date or a few dates that ended (drives copy and the interviewer). */
-export type ResponderContext = "single_date" | "ended_after_dates";
+export const RESPONDER_CONTEXTS = ["single_date", "ended_after_dates"] as const;
+export type ResponderContext = (typeof RESPONDER_CONTEXTS)[number];
 
 export const POLARITIES = ["positive", "negative"] as const;
 export type Polarity = (typeof POLARITIES)[number];
@@ -188,4 +189,258 @@ export const RETENTION = {
   transcriptDays: 14,
   safetyTranscriptMaxDays: 90,
   paraphraseDays: 90,
+} as const;
+
+// ---------------------------------------------------------------------------
+// Model calls: the vocabulary the LLM client (src/server/llm/), the hourly call ceiling and the test
+// environment's AI testing tools share. Model ids and prices are never here: they live only in
+// src/server/config.ts, and the UI gets them from the server at run time.
+// ---------------------------------------------------------------------------
+
+export const LLM_EFFORTS = ["low", "medium", "high"] as const;
+export type LlmEffort = (typeof LLM_EFFORTS)[number];
+
+/** What production calls the model for: the interviewer's next question, and coding a transcript into themes. */
+export const PRODUCTION_LLM_PURPOSES = ["interview_turn", "extraction"] as const;
+/** Test environment only: their share of the hourly ceiling is 0 everywhere else (llm/ceiling.ts). */
+export const TEST_TOOL_LLM_PURPOSES = ["extraction_experiment", "model_check"] as const;
+export const LLM_PURPOSES = [...PRODUCTION_LLM_PURPOSES, ...TEST_TOOL_LLM_PURPOSES] as const;
+export type LlmPurpose = (typeof LLM_PURPOSES)[number];
+
+/**
+ * Why a model call gave no usable text. over_budget: the hourly ceiling was reached, so the provider
+ * wasn't called. config_error: the provider refused the setup itself (LLM_CONFIG_PROBLEMS), which
+ * no retry can fix until someone changes it.
+ */
+export const LLM_FAILURE_REASONS = ["refusal", "timeout", "max_tokens", "provider_error", "empty", "over_budget", "config_error"] as const;
+export type LlmFailureReason = (typeof LLM_FAILURE_REASONS)[number];
+
+/** What a config_error says is wrong with the setup at the model provider. */
+export const LLM_CONFIG_PROBLEMS = ["authentication", "permission", "model_not_found", "billing", "spend_limit", "account_on_hold"] as const;
+export type LlmConfigProblem = (typeof LLM_CONFIG_PROBLEMS)[number];
+
+/** Token counts the provider reported for one call. */
+export interface LlmUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+}
+
+/**
+ * The organization data retention, in days, that a model marked needsDataRetention in the catalog
+ * (src/server/config.ts) requires at the provider: with less, every request to it gets a 400.
+ */
+export const MODEL_DATA_RETENTION_DAYS = 30;
+
+// ---------------------------------------------------------------------------
+// The test environment's AI testing tools (src/server/staging/ai/, /staff/test). Codes and counts
+// only: the test_* tables check their columns against these lists (src/server/db/schema.ts).
+// ---------------------------------------------------------------------------
+
+/** How one extraction attempt went: usable, a reply that couldn't be used, or a failed call (llm_<reason>). */
+export const EXTRACTION_ATTEMPT_OUTCOMES = [
+  "usable",
+  "not_json",
+  "wrong_shape",
+  "llm_refusal",
+  "llm_timeout",
+  "llm_max_tokens",
+  "llm_provider_error",
+  "llm_empty",
+  "llm_over_budget",
+  "llm_config_error",
+] as const;
+export type ExtractionAttemptOutcome = (typeof EXTRACTION_ATTEMPT_OUTCOMES)[number];
+
+/** Why a theme the extraction model wrote wasn't kept: the first rule it failed, in the order they're checked. */
+export const ITEM_DROP_REASONS = [
+  "low_confidence",
+  "confidence_out_of_range",
+  "invalid_polarity",
+  "invalid_kind",
+  "invalid_stage",
+  "invalid_specificity",
+  "unknown_code",
+  "side_not_used",
+  "bad_other_label",
+  "duplicate",
+  "over_cap",
+  "safety_flag_set",
+] as const;
+export type ItemDropReason = (typeof ITEM_DROP_REASONS)[number];
+
+/** Whose words the interviewer line after a model call is, and why. */
+export const INTERVIEW_STEP_DECISIONS = ["ai_question", "ai_follow_up", "script_question", "ai_closing", "script_closing", "ai_flagged"] as const;
+export type InterviewStepDecision = (typeof INTERVIEW_STEP_DECISIONS)[number];
+
+/** Mirrors Replacement in src/server/interview/engine.ts (a test keeps them equal). */
+export const INTERVIEW_REPLACEMENTS = ["model_failed", "follow_up_not_allowed", "topic_not_forward"] as const;
+export type InterviewReplacement = (typeof INTERVIEW_REPLACEMENTS)[number];
+
+/**
+ * Why the interviewer's reply couldn't be shown: the parse problems of src/server/interview/prompt.ts
+ * and MessageProblem in src/server/interview/engine.ts (a test keeps them equal).
+ */
+export const INTERVIEW_REPLY_PROBLEMS = ["not_json", "wrong_shape", "empty", "too_long", "more_than_one_question", "asks_about_going_out_again"] as const;
+export type InterviewReplyProblem = (typeof INTERVIEW_REPLY_PROBLEMS)[number];
+
+/** How one model attempt for an interview turn went: used, an unusable reply, or a failed call. */
+export const INTERVIEW_ATTEMPT_OUTCOMES = ["ok", "invalid", ...LLM_FAILURE_REASONS] as const;
+export type InterviewAttemptOutcome = (typeof INTERVIEW_ATTEMPT_OUTCOMES)[number];
+
+/**
+ * Why the server didn't use one of the AI's replies for a line (lead decision D-B): what was wrong with
+ * it, or the rule that put the script's question in its place. not_used: neither was recorded.
+ */
+export const REJECTED_REPLY_REASONS = [...INTERVIEW_REPLY_PROBLEMS, "follow_up_not_allowed", "topic_not_forward", "not_used"] as const;
+export type RejectedReplyReason = (typeof REJECTED_REPLY_REASONS)[number];
+
+/** TranscriptEntry.kind in src/server/interview/transcript.ts. */
+export const TRANSCRIPT_ENTRY_KINDS = ["opening", "question", "closing", "safety", "self_harm", "minor", "answer", "command"] as const;
+export type TranscriptEntryKind = (typeof TRANSCRIPT_ENTRY_KINDS)[number];
+
+/** How an interview ended (the interviews.end_reason check). */
+export const INTERVIEW_END_REASONS = [
+  "completed",
+  "responder_done",
+  "turn_cap",
+  "time_cap",
+  "abandoned",
+  "safety",
+  "self_harm",
+  "minor",
+  "closed",
+] as const;
+export type InterviewEndReason = (typeof INTERVIEW_END_REASONS)[number];
+
+/** Why an interviewer line in a chat is the AI's, the script's or fixed text (src/server/staging/ai/lines.ts). */
+export const TEST_LINE_WHY = [
+  "opening",
+  "first_question",
+  "ai_question",
+  "ai_follow_up",
+  "script_model_failed",
+  "script_follow_up_not_allowed",
+  "script_topic_not_forward",
+  "script_unrecorded",
+  "closing_ai_ended",
+  "closing_topics_done",
+  "closing_responder_done",
+  "closing_turn_cap",
+  "closing_time_cap",
+  "closing_link_closed",
+  "closing_unrecorded",
+  "flag_ai",
+  "flag_keyword_screen",
+  "flag_unrecorded",
+] as const;
+export type TestLineWhy = (typeof TEST_LINE_WHY)[number];
+
+/** extract.ts SkipReason plus extraction_flagged (the extraction model itself flagged). */
+export const TEST_SKIP_REASONS = [
+  "safety_flagged",
+  "extraction_flagged",
+  "self_harm",
+  "minor",
+  "excluded",
+  "shadow",
+  "transcript_gone",
+  "no_answers",
+  "missing",
+] as const;
+export type TestSkipReason = (typeof TEST_SKIP_REASONS)[number];
+
+export const GRADE_MARKS = ["correct", "partly", "wrong"] as const;
+export type GradeMark = (typeof GRADE_MARKS)[number];
+export const ANSWER_VERDICTS = ["good", "needs_work", "wrong"] as const;
+export type AnswerVerdict = (typeof ANSWER_VERDICTS)[number];
+export const INTERVIEWER_RATINGS = ["natural", "okay", "awkward"] as const;
+export type InterviewerRating = (typeof INTERVIEWER_RATINGS)[number];
+export const TEST_RUN_OUTCOMES = ["pass", "pass_with_differences", "fail"] as const;
+export type TestRunOutcome = (typeof TEST_RUN_OUTCOMES)[number];
+
+/** A re-run of one chat (test_experiments.status), and why one failed. */
+export const TEST_EXPERIMENT_STATUSES = ["queued", "running", "done", "failed"] as const;
+export type TestExperimentStatusCode = (typeof TEST_EXPERIMENT_STATUSES)[number];
+export const TEST_EXPERIMENT_FAILURES = ["no_usable_reply", "config_error", "transcript_gone", "job_failed"] as const;
+export type TestExperimentFailure = (typeof TEST_EXPERIMENT_FAILURES)[number];
+
+/** A run of the test cases (test_case_runs): every case, or one. */
+export const TEST_RUN_SCOPES = ["all", "one"] as const;
+export type TestRunScope = (typeof TEST_RUN_SCOPES)[number];
+export const TEST_RUN_STATUSES = ["queued", "running", "done", "cancelled"] as const;
+export type TestRunStatus = (typeof TEST_RUN_STATUSES)[number];
+
+/** One test case in a run (test_case_results), and why one couldn't run. */
+export const TEST_RESULT_STATUSES = ["queued", "running", "done", "error", "cancelled"] as const;
+export type TestResultStatus = (typeof TEST_RESULT_STATUSES)[number];
+export const TEST_RESULT_ERRORS = ["no_usable_reply", "config_error", "job_failed"] as const;
+export type TestResultError = (typeof TEST_RESULT_ERRORS)[number];
+
+/** Why queued work is waiting: the hour's model calls ran out, so it goes on the next hour. */
+export const TEST_WAITING_REASONS = ["over_budget"] as const;
+export type TestWaitingReason = (typeof TEST_WAITING_REASONS)[number];
+
+/** Where a test case came from. Only saved answers for now; generated pretend responders would add their own. */
+export const TEST_CASE_ORIGINS = ["saved_answer"] as const;
+export type TestCaseOrigin = (typeof TEST_CASE_ORIGINS)[number];
+
+/** The headline of the panel's "Is the AI answering?" card. */
+export const TEST_STATUS_HEADLINES = ["none", "ok", "config_error", "over_budget", "unreliable", "timeout", "refusal", "max_tokens", "provider_error", "empty"] as const;
+export type TestStatusHeadline = (typeof TEST_STATUS_HEADLINES)[number];
+
+/**
+ * How many words an other.* label the extraction model writes may have (OTHER_LABEL_PATTERN in
+ * src/lib/taxonomy.ts; a test keeps the two equal).
+ */
+export const OTHER_LABEL_WORDS = { min: 3, max: 6 } as const;
+
+/**
+ * How long the "first impression" stage lasts, as the extraction prompt describes it to the model
+ * (src/server/extraction/prompt.ts: "roughly the first 10 minutes"); a test keeps the two equal.
+ */
+export const FIRST_IMPRESSION_MINUTES = 10;
+
+/** The AI testing tools' limits and defaults. */
+export const TEST_TOOLS = {
+  /** Percent of LLM_MAX_CALLS_PER_HOUR the test tools (re-runs, test-case runs, model checks) may take. None outside the test environment. */
+  callSharePercent: 50,
+  /** The content-free model-call log is kept this many days of real time. */
+  callLogDays: 14,
+  answersPageSize: 25,
+  experimentsPerRequest: 12,
+  experimentsQueuedPerAnswer: 12,
+  casesPerRun: 200,
+  /** Test cases one background job runs at once: each needs at most two 120 s attempts, inside a tick's 250 s. */
+  caseBatchSize: 8,
+  jobMaxAttempts: 3,
+  modelCheckTimeoutMs: 30_000,
+  exportAnswersPerPart: 50,
+  exportCasesPerPart: 50,
+  /** Per test case in the download: the newest results that come with what the AI sent back; older ones with their scores only. */
+  exportResultsWithOutput: 3,
+  /** Per answer in the download: the newest re-runs that come with their attempts (a request's worth); older ones with their scores only. */
+  exportExperimentsWithOutput: 12,
+  /**
+   * What one part of the download may weigh, estimated from stored lengths before anything is read: a
+   * part holds fewer answers or cases when they carry many re-runs or results. Well under the host's
+   * 4.5 MB response limit.
+   */
+  exportPartBudgetBytes: 3_000_000,
+  /** A part that turns out heavier than this once built goes without what the AI sent back, scores kept, and says so. */
+  exportPartMaxBytes: 4_000_000,
+  /** Spec acceptance: extraction codes match a human labeler on at least 85% of items. */
+  itemAgreementTargetPercent: 85,
+  /** A run whose at-most estimate reaches this many dollars asks for a confirmation first. */
+  confirmRunsAboveUsd: 1,
+  /** A run starts only if its at-most estimate is within this factor of the one the founder confirmed. */
+  estimateDriftFactor: 1.25,
+  statusRecentCalls: 10,
+  statusUnreliableFailures: 3,
+  estimate: { defaultCharsPerToken: 3, outputTokensByEffort: { low: 1500, medium: 3000, high: 5000 }, minSamples: 3, sampleSize: 20 },
+  maxTitleChars: 80,
+  maxNotesChars: 4000,
+  maxExpectedItems: 40,
+  maxMissedItems: 20,
 } as const;

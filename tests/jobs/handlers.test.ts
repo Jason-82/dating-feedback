@@ -4,14 +4,14 @@ import { eq } from "drizzle-orm";
 import { users } from "@/server/db/schema";
 import { moderationNoticeEmail } from "@/server/email/templates";
 import { sendStaffSignInLink } from "@/server/auth/magic-link";
-import { DeferJobError, InvalidJobPayloadError, jobHandlers } from "@/server/jobs/handlers";
+import { DeferJobError, InvalidJobPayloadError, jobHandlers, PermanentJobError } from "@/server/jobs/handlers";
 import type { JobKind, JobPayload, JobRecord } from "@/server/jobs/queue";
 import { sendNoReplyReminder } from "@/server/dates/reminders";
 import { ExtractionDeferredError, markExtractionFailed, runExtraction } from "@/server/extraction/extract";
 import { sweepStaleInterviews } from "@/server/interview/service";
 import { releaseMonthlyReports, sendReportReadyEmail } from "@/server/reports/release";
 import { purgeDueTranscripts, runDailyMaintenance } from "@/server/retention/maintenance";
-import { createTestContext, type TestContext } from "../helpers/context";
+import { createStagingTestContext, createTestContext, type StagingTestContext, type TestContext } from "../helpers/context";
 import { makeDate, makeUser } from "../helpers/fixtures";
 
 // Each entry point is stubbed: these tests check what the registry dispatches, not what the
@@ -28,6 +28,13 @@ vi.mock("@/server/reports/release", () => ({ releaseMonthlyReports: vi.fn(), sen
 vi.mock("@/server/interview/service", () => ({ sweepStaleInterviews: vi.fn() }));
 vi.mock("@/server/retention/maintenance", () => ({ runDailyMaintenance: vi.fn(), purgeDueTranscripts: vi.fn() }));
 vi.mock("@/server/auth/magic-link", () => ({ sendStaffSignInLink: vi.fn() }));
+// The test environment's run engine, which the handler loads only there, by dynamic import. Nothing
+// here imports it, so `loaded` says whether the handler did.
+const runEngine = vi.hoisted(() => ({ loaded: false, runTestExtractionJob: vi.fn(), failTestExtractionJob: vi.fn() }));
+vi.mock("@/server/staging/ai/runs", () => {
+  runEngine.loaded = true;
+  return { runTestExtractionJob: runEngine.runTestExtractionJob, failTestExtractionJob: runEngine.failTestExtractionJob };
+});
 
 function jobOf(kind: JobKind, payload: JobPayload): JobRecord {
   return { id: randomUUID(), kind, payload, runAt: new Date(), attempts: 1, maxAttempts: 5, dedupeKey: null };
@@ -173,6 +180,69 @@ describe("job handlers", () => {
 
       expect(error).toBeInstanceOf(Error);
       expect(error).not.toBeInstanceOf(InvalidJobPayloadError);
+    });
+  });
+
+  describe("run_test_extraction (the test environment's re-runs and test-case runs)", () => {
+    const target = () => ({ target: "case_batch", id: randomUUID(), batch: 2 });
+
+    it("refuses outside the test environment, before reading the payload or loading anything", async () => {
+      const payloads: JobPayload[] = [target(), { target: "nonsense" }, {}];
+      for (const payload of payloads) {
+        const error = await jobHandlers.run_test_extraction.run(t.ctx, jobOf("run_test_extraction", payload)).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(PermanentJobError);
+        expect(error).not.toBeInstanceOf(InvalidJobPayloadError);
+        expect((error as Error).message).toBe("Test environment only.");
+      }
+      await expect(jobHandlers.run_test_extraction.onFinalFailure!(t.ctx, jobOf("run_test_extraction", target()))).resolves.toBeUndefined();
+      expect(runEngine.loaded).toBe(false);
+      expect(runEngine.runTestExtractionJob).not.toHaveBeenCalled();
+      expect(runEngine.failTestExtractionJob).not.toHaveBeenCalled();
+    });
+
+    describe("in the test environment", () => {
+      let s: StagingTestContext;
+      beforeAll(async () => {
+        s = await createStagingTestContext();
+      });
+      afterAll(async () => {
+        await s.close();
+      });
+
+      it("hands the run engine its target, and defers the job to the hour the engine names", async () => {
+        const payload = target();
+        runEngine.runTestExtractionJob.mockResolvedValueOnce({ kind: "done" });
+        await jobHandlers.run_test_extraction.run(s.ctx, jobOf("run_test_extraction", payload));
+        expect(runEngine.runTestExtractionJob).toHaveBeenCalledWith(s.ctx, payload);
+
+        const retryAt = new Date("2026-11-02T16:00:00.000Z");
+        runEngine.runTestExtractionJob.mockResolvedValueOnce({ kind: "deferred", retryAt });
+        const error = await jobHandlers.run_test_extraction
+          .run(s.ctx, jobOf("run_test_extraction", { target: "experiments", id: payload.id }))
+          .catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(DeferJobError);
+        expect(error).toMatchObject({ runAt: retryAt });
+        expect(runEngine.runTestExtractionJob).toHaveBeenLastCalledWith(s.ctx, { target: "experiments", id: payload.id });
+
+        await jobHandlers.run_test_extraction.onFinalFailure!(s.ctx, jobOf("run_test_extraction", payload));
+        expect(runEngine.failTestExtractionJob).toHaveBeenCalledWith(s.ctx, payload);
+      });
+
+      it.each([
+        [{ target: "experiments" }, "id"],
+        [{ target: "experiments", id: "not-a-uuid" }, "id"],
+        [{ target: "everything", id: randomUUID() }, "target"],
+        [{ id: randomUUID() }, "target"],
+        [{ target: "case_batch", id: randomUUID() }, "batch"],
+        [{ target: "case_batch", id: randomUUID(), batch: -1 }, "batch"],
+        [{ target: "case_batch", id: randomUUID(), batch: 1.5 }, "batch"],
+        [{ target: "case_batch", id: randomUUID(), batch: "1" }, "batch"],
+      ] as [JobPayload, string][])("rejects the malformed payload %j, naming %s, before running anything", async (payload, field) => {
+        const error = await jobHandlers.run_test_extraction.run(s.ctx, jobOf("run_test_extraction", payload)).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(InvalidJobPayloadError);
+        expect(error).toMatchObject({ field });
+        expect(runEngine.runTestExtractionJob).not.toHaveBeenCalled();
+      });
     });
   });
 });

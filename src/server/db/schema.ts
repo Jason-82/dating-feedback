@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import {
   boolean,
   check,
@@ -14,7 +14,41 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
+// Relative imports: drizzle-kit loads this file on its own, without the app's path aliases.
+import type {
+  TestCaseExpected,
+  TestCaseQuickTaps,
+  TestCaseResultAttempt,
+  TestExpectedTheme,
+  TestGradeMark,
+  TestRunEstimate,
+  TestScore,
+} from "../../lib/contracts";
+import {
+  ANSWER_VERDICTS,
+  EXTRACTION_ATTEMPT_OUTCOMES,
+  INTERVIEW_REPLACEMENTS,
+  INTERVIEW_STEP_DECISIONS,
+  INTERVIEWER_RATINGS,
+  LLM_CONFIG_PROBLEMS,
+  LLM_EFFORTS,
+  LLM_FAILURE_REASONS,
+  LLM_PURPOSES,
+  RESPONDER_CONTEXTS,
+  STAGES,
+  TEST_CASE_ORIGINS,
+  TEST_EXPERIMENT_FAILURES,
+  TEST_EXPERIMENT_STATUSES,
+  TEST_RESULT_ERRORS,
+  TEST_RESULT_STATUSES,
+  TEST_RUN_OUTCOMES,
+  TEST_RUN_SCOPES,
+  TEST_RUN_STATUSES,
+  TEST_WAITING_REASONS,
+} from "../../lib/domain";
+import type { InterviewAttemptNote } from "../test-recorder";
 
 /**
  * Database schema (spec revision 2: Data model and retention).
@@ -32,6 +66,15 @@ import {
  */
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
+
+/** `column in (...)` over a vocabulary list from src/lib/domain.ts, so a check and its list can't drift apart. */
+function oneOf(column: AnyPgColumn, values: readonly string[]): SQL {
+  return sql`${column} in (${sql.raw(values.map((value) => `'${value.replace(/'/g, "''")}'`).join(","))})`;
+}
+
+function nullOrOneOf(column: AnyPgColumn, values: readonly string[]): SQL {
+  return sql`${column} is null or ${oneOf(column, values)}`;
+}
 
 // ---------------------------------------------------------------------------
 // Requesters and auth
@@ -650,6 +693,344 @@ export const testSettings = pgTable("test_settings", {
   key: text("key").primaryKey(),
   value: jsonb("value").notNull(),
 });
+
+// The AI testing tools (src/server/staging/ai/). Content only in _enc columns; plain columns and jsonb
+// hold codes, counts, token numbers and taxonomy (or other.*) codes. Everything about a chat goes the
+// first job tick after its transcript does; test cases, runs and results stay until staff delete
+// them, through a reset too. Every other environment empties these tables daily.
+
+/**
+ * Every model call the test environment makes, for "Is the AI answering?" (decision 6): what it was
+ * for, the model, how it went and its token counts. No ids of people, interviews or responses, and
+ * no content. Kept 14 days of real time.
+ */
+export const testLlmCalls = pgTable(
+  "test_llm_calls",
+  {
+    id: uuid("id").primaryKey(),
+    /** Real time (realNow), so neither a jump nor a reset of the test clock moves the 14 days. */
+    calledAt: ts("called_at").notNull(),
+    purpose: text("purpose").notNull(),
+    /** The model the request named. */
+    model: text("model").notNull(),
+    /** The model that answered (response.model), when one did. */
+    servedModel: text("served_model"),
+    effort: text("effort").notNull(),
+    /** ok, or why the call failed (LLM_FAILURE_REASONS). */
+    outcome: text("outcome").notNull(),
+    configProblem: text("config_problem"),
+    /** The result's detail reduced to [A-Za-z0-9_.:-], at most 80 characters: an error class or stop reason. */
+    errorClass: text("error_class"),
+    httpStatus: smallint("http_status"),
+    fallbackUsed: boolean("fallback_used").notNull().default(false),
+    latencyMs: integer("latency_ms").notNull(),
+    inputTokens: integer("input_tokens"),
+    outputTokens: integer("output_tokens"),
+    cacheReadTokens: integer("cache_read_tokens"),
+    cacheWriteTokens: integer("cache_write_tokens"),
+  },
+  (t) => [
+    index("test_llm_calls_called_idx").on(t.calledAt),
+    check("test_llm_calls_purpose_check", oneOf(t.purpose, LLM_PURPOSES)),
+    check("test_llm_calls_effort_check", oneOf(t.effort, LLM_EFFORTS)),
+    check("test_llm_calls_outcome_check", oneOf(t.outcome, ["ok", ...LLM_FAILURE_REASONS])),
+    check("test_llm_calls_config_problem_check", nullOrOneOf(t.configProblem, LLM_CONFIG_PROBLEMS)),
+  ],
+).enableRLS();
+
+/**
+ * Why each interviewer line written after a model call is the AI's or the script's: codes and
+ * numbers, and the AI's replies the server didn't use, encrypted.
+ */
+export const testInterviewSteps = pgTable(
+  "test_interview_steps",
+  {
+    id: uuid("id").primaryKey(),
+    interviewId: uuid("interview_id")
+      .notNull()
+      .references(() => interviews.id, { onDelete: "cascade" }),
+    /** Index in the transcript's entries of the interviewer line this step appended. */
+    entryIndex: integer("entry_index").notNull(),
+    decision: text("decision").notNull(),
+    /** Why the script's question took the AI's place (INTERVIEW_REPLACEMENTS), when it did. */
+    replaced: text("replaced"),
+    /** Each model attempt for the turn: outcome, problem code, latency, served model and tokens; no text. */
+    attempts: jsonb("attempts").$type<InterviewAttemptNote[]>().notNull(),
+    /**
+     * The AI's replies the server didn't use for this line (lead decision D-B), in attempt order:
+     * encrypted JSON array of strings (AAD test_interview_steps:replies:<id>). Null when there were none.
+     */
+    repliesEnc: text("replies_enc"),
+    /** Test time. */
+    createdAt: ts("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("test_interview_steps_entry_unique").on(t.interviewId, t.entryIndex),
+    check("test_interview_steps_entry_index_check", sql`${t.entryIndex} >= 0`),
+    check("test_interview_steps_decision_check", oneOf(t.decision, INTERVIEW_STEP_DECISIONS)),
+    check("test_interview_steps_replaced_check", nullOrOneOf(t.replaced, INTERVIEW_REPLACEMENTS)),
+  ],
+).enableRLS();
+
+/** One re-run of one chat's extraction with a chosen model and effort (decision 7). Never touches anything stored for the chat. */
+export const testExperiments = pgTable(
+  "test_experiments",
+  {
+    id: uuid("id").primaryKey(),
+    interviewId: uuid("interview_id")
+      .notNull()
+      .references(() => interviews.id, { onDelete: "cascade" }),
+    /** The re-runs one request created; one background job runs a batch. */
+    batchId: uuid("batch_id").notNull(),
+    /** A catalog model (config.ts). */
+    model: text("model").notNull(),
+    effort: text("effort").notNull(),
+    status: text("status").notNull().default("queued"),
+    /** Set while it waits for the next hour's model calls. */
+    waiting: text("waiting"),
+    failure: text("failure"),
+    configProblem: text("config_problem"),
+    /** As run. */
+    extractionVersion: text("extraction_version"),
+    promptFingerprint: text("prompt_fingerprint"),
+    requestedByStaffId: uuid("requested_by_staff_id").references(() => staffUsers.id, { onDelete: "set null" }),
+    /** Test time, as are the other two. */
+    createdAt: ts("created_at").notNull(),
+    startedAt: ts("started_at"),
+    finishedAt: ts("finished_at"),
+  },
+  (t) => [
+    index("test_experiments_interview_created_idx").on(t.interviewId, t.createdAt),
+    index("test_experiments_batch_idx").on(t.batchId),
+    check("test_experiments_effort_check", oneOf(t.effort, LLM_EFFORTS)),
+    check("test_experiments_status_check", oneOf(t.status, TEST_EXPERIMENT_STATUSES)),
+    check("test_experiments_waiting_check", nullOrOneOf(t.waiting, TEST_WAITING_REASONS)),
+    check("test_experiments_failure_check", nullOrOneOf(t.failure, TEST_EXPERIMENT_FAILURES)),
+    check("test_experiments_config_problem_check", nullOrOneOf(t.configProblem, LLM_CONFIG_PROBLEMS)),
+  ],
+).enableRLS();
+
+/**
+ * Every attempt of the app's own extraction in the test environment (experiment_id null), and of
+ * every re-run: the reply as it came back and the themes it kept and dropped, both encrypted.
+ */
+export const testExtractionAttempts = pgTable(
+  "test_extraction_attempts",
+  {
+    id: uuid("id").primaryKey(),
+    interviewId: uuid("interview_id")
+      .notNull()
+      .references(() => interviews.id, { onDelete: "cascade" }),
+    /** Null: the app's own extraction. */
+    experimentId: uuid("experiment_id").references(() => testExperiments.id, { onDelete: "cascade" }),
+    /** One run of the extraction loop (its attempts share it). */
+    runId: uuid("run_id").notNull(),
+    attempt: smallint("attempt").notNull(),
+    model: text("model").notNull(),
+    servedModel: text("served_model"),
+    effort: text("effort").notNull(),
+    extractionVersion: text("extraction_version").notNull(),
+    promptFingerprint: text("prompt_fingerprint").notNull(),
+    /** Length of the system prompt plus the user message sent, for estimates. */
+    promptChars: integer("prompt_chars").notNull(),
+    outcome: text("outcome").notNull(),
+    configProblem: text("config_problem"),
+    /** The provider's HTTP status for a failed call, when it gave one. */
+    httpStatus: smallint("http_status"),
+    /** Why a reply had the wrong shape: schema paths and zod codes only (string[]). */
+    issues: jsonb("issues").$type<string[]>(),
+    /** Usable attempts only, as are the two counts. */
+    safetyFlag: boolean("safety_flag"),
+    turningPointStage: text("turning_point_stage"),
+    keptCount: smallint("kept_count"),
+    droppedCount: smallint("dropped_count"),
+    latencyMs: integer("latency_ms").notNull(),
+    fallbackUsed: boolean("fallback_used").notNull().default(false),
+    inputTokens: integer("input_tokens"),
+    outputTokens: integer("output_tokens"),
+    cacheReadTokens: integer("cache_read_tokens"),
+    cacheWriteTokens: integer("cache_write_tokens"),
+    /** The reply text, or what came back of a cut-off one (AAD test_extraction_attempts:raw_reply:<id>). Null when the call failed. */
+    rawReplyEnc: text("raw_reply_enc"),
+    /** Kept and dropped themes of a usable reply (AAD test_extraction_attempts:items:<id>). */
+    itemsEnc: text("items_enc"),
+    /** Test time. */
+    createdAt: ts("created_at").notNull(),
+  },
+  (t) => [
+    index("test_extraction_attempts_interview_created_idx").on(t.interviewId, t.createdAt),
+    index("test_extraction_attempts_experiment_idx").on(t.experimentId),
+    // 1 to EXTRACTION_ATTEMPTS (src/server/extraction/extract.ts), which a test keeps at 2.
+    check("test_extraction_attempts_attempt_check", sql`${t.attempt} between 1 and 2`),
+    check("test_extraction_attempts_effort_check", oneOf(t.effort, LLM_EFFORTS)),
+    check("test_extraction_attempts_outcome_check", oneOf(t.outcome, EXTRACTION_ATTEMPT_OUTCOMES)),
+    check("test_extraction_attempts_config_problem_check", nullOrOneOf(t.configProblem, LLM_CONFIG_PROBLEMS)),
+    check("test_extraction_attempts_stage_check", nullOrOneOf(t.turningPointStage, STAGES)),
+  ],
+).enableRLS();
+
+/** The founder's grading of one chat (decision 4): marks and codes, and notes (encrypted, gone with the transcript). */
+export const testGrades = pgTable(
+  "test_grades",
+  {
+    /** Stable across saves, so the notes' ciphertext stays bound to it. */
+    id: uuid("id").primaryKey(),
+    interviewId: uuid("interview_id")
+      .notNull()
+      .references(() => interviews.id, { onDelete: "cascade" }),
+    verdict: text("verdict"),
+    interviewerRating: text("interviewer_rating"),
+    /** Per stored interview theme: correct, partly or wrong, and what it should have been. */
+    marks: jsonb("marks").$type<TestGradeMark[]>().notNull().default([]),
+    /** Themes the AI missed: taxonomy codes only. */
+    missed: jsonb("missed").$type<TestExpectedTheme[]>().notNull().default([]),
+    /** Null: agrees with what happened. */
+    expectedSafetyFlag: boolean("expected_safety_flag"),
+    /** Transcript entry indexes of interviewer questions marked as bad. */
+    badQuestions: jsonb("bad_questions").$type<number[]>().notNull().default([]),
+    /** AAD test_grades:notes:<id>; nulled once the transcript is gone. */
+    notesEnc: text("notes_enc"),
+    /** The test case saved from this chat, for the "Saved as test case" badge. */
+    savedTestCaseId: uuid("saved_test_case_id").references(() => testCases.id, { onDelete: "set null" }),
+    gradedByStaffId: uuid("graded_by_staff_id").references(() => staffUsers.id, { onDelete: "set null" }),
+    /** Test time. */
+    createdAt: ts("created_at").notNull(),
+    updatedAt: ts("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("test_grades_interview_unique").on(t.interviewId),
+    check("test_grades_verdict_check", nullOrOneOf(t.verdict, ANSWER_VERDICTS)),
+    check("test_grades_interviewer_rating_check", nullOrOneOf(t.interviewerRating, INTERVIEWER_RATINGS)),
+  ],
+).enableRLS();
+
+/**
+ * A chat staff saved on purpose, after confirming a tester wrote it, with what the AI should find:
+ * the one thing here kept past its transcript, until staff delete it, through a reset too. No
+ * reference to the response, link, interview or account it came from. Real time.
+ */
+export const testCases = pgTable(
+  "test_cases",
+  {
+    id: uuid("id").primaryKey(),
+    origin: text("origin").notNull().default("saved_answer"),
+    /** AAD test_cases:title:<id>. */
+    titleEnc: text("title_enc").notNull(),
+    context: text("context").notNull(),
+    /** The chat's entries without their times (AAD test_cases:transcript:<id>). */
+    transcriptEnc: text("transcript_enc").notNull(),
+    /** The requester's first name (the scrubber needs it), pronoun and the date's day (AAD test_cases:responder:<id>). */
+    responderEnc: text("responder_enc").notNull(),
+    /** Length of the extraction user message at save time, so estimates needn't decrypt. */
+    userMessageChars: integer("user_message_chars").notNull(),
+    /** The quick option's codes and stage, if they used it. */
+    quickTaps: jsonb("quick_taps").$type<TestCaseQuickTaps>(),
+    expected: jsonb("expected").$type<TestCaseExpected>().notNull(),
+    /** AAD test_cases:notes:<id>. */
+    notesEnc: text("notes_enc"),
+    /** The chat's own extraction attempts at save time (AAD test_cases:original:<id>). */
+    originalEnc: text("original_enc"),
+    sourceExtractionVersion: text("source_extraction_version"),
+    sourcePromptFingerprint: text("source_prompt_fingerprint"),
+    sourceInterviewPromptVersion: text("source_interview_prompt_version"),
+    createdByStaffId: uuid("created_by_staff_id").references(() => staffUsers.id, { onDelete: "set null" }),
+    /** Real time. */
+    createdAt: ts("created_at").notNull(),
+    updatedAt: ts("updated_at").notNull(),
+  },
+  (t) => [
+    index("test_cases_created_idx").on(t.createdAt),
+    check("test_cases_origin_check", oneOf(t.origin, TEST_CASE_ORIGINS)),
+    check("test_cases_context_check", oneOf(t.context, RESPONDER_CONTEXTS)),
+  ],
+).enableRLS();
+
+/** One run of the test cases (all of them, or one) on a model and effort. Kept with the cases. Real time. */
+export const testCaseRuns = pgTable(
+  "test_case_runs",
+  {
+    id: uuid("id").primaryKey(),
+    model: text("model").notNull(),
+    effort: text("effort").notNull(),
+    extractionVersion: text("extraction_version").notNull(),
+    promptFingerprint: text("prompt_fingerprint").notNull(),
+    scope: text("scope").notNull(),
+    status: text("status").notNull().default("queued"),
+    waiting: text("waiting"),
+    caseCount: integer("case_count").notNull(),
+    batchCount: integer("batch_count").notNull(),
+    /** The cost estimate the run started on. */
+    estimate: jsonb("estimate").$type<TestRunEstimate>().notNull(),
+    createdByStaffId: uuid("created_by_staff_id").references(() => staffUsers.id, { onDelete: "set null" }),
+    /** Real time, as is finished_at. */
+    createdAt: ts("created_at").notNull(),
+    finishedAt: ts("finished_at"),
+  },
+  (t) => [
+    index("test_case_runs_created_idx").on(t.createdAt),
+    check("test_case_runs_effort_check", oneOf(t.effort, LLM_EFFORTS)),
+    check("test_case_runs_scope_check", oneOf(t.scope, TEST_RUN_SCOPES)),
+    check("test_case_runs_status_check", oneOf(t.status, TEST_RUN_STATUSES)),
+    check("test_case_runs_waiting_check", nullOrOneOf(t.waiting, TEST_WAITING_REASONS)),
+  ],
+).enableRLS();
+
+/** One test case in one run: its score, its attempts (content-free) and what the AI sent back (encrypted). Real time. */
+export const testCaseResults = pgTable(
+  "test_case_results",
+  {
+    id: uuid("id").primaryKey(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => testCaseRuns.id, { onDelete: "cascade" }),
+    caseId: uuid("case_id")
+      .notNull()
+      .references(() => testCases.id, { onDelete: "cascade" }),
+    /** floor(position / TEST_TOOLS.caseBatchSize): the background job that runs it. */
+    batch: smallint("batch").notNull(),
+    position: integer("position").notNull(),
+    status: text("status").notNull().default("queued"),
+    error: text("error"),
+    configProblem: text("config_problem"),
+    outcome: text("outcome"),
+    /** Codes and counts. */
+    score: jsonb("score").$type<TestScore>(),
+    /** Each attempt's model, outcome, timing and tokens; no text. */
+    attempts: jsonb("attempts").$type<TestCaseResultAttempt[]>().notNull().default([]),
+    /** The replies, the kept and dropped themes, the flag and turning point (AAD test_case_results:output:<id>). */
+    outputEnc: text("output_enc"),
+    /** Real time, as is finished_at. */
+    startedAt: ts("started_at"),
+    finishedAt: ts("finished_at"),
+  },
+  (t) => [
+    uniqueIndex("test_case_results_run_case_unique").on(t.runId, t.caseId),
+    index("test_case_results_run_batch_idx").on(t.runId, t.batch),
+    index("test_case_results_case_finished_idx").on(t.caseId, t.finishedAt),
+    check("test_case_results_status_check", oneOf(t.status, TEST_RESULT_STATUSES)),
+    check("test_case_results_error_check", nullOrOneOf(t.error, TEST_RESULT_ERRORS)),
+    check("test_case_results_config_problem_check", nullOrOneOf(t.configProblem, LLM_CONFIG_PROBLEMS)),
+    check("test_case_results_outcome_check", nullOrOneOf(t.outcome, TEST_RUN_OUTCOMES)),
+  ],
+).enableRLS();
+
+/**
+ * Every test environment table, children before the tables they reference: what every other
+ * environment empties daily (retention/test-tables.ts). An array, so nothing that looks for tables
+ * among this module's exports counts it as one.
+ */
+export const TEST_ENVIRONMENT_TABLES = [
+  testCaseResults,
+  testCaseRuns,
+  testGrades,
+  testCases,
+  testExtractionAttempts,
+  testExperiments,
+  testInterviewSteps,
+  testLlmCalls,
+  testOutbox,
+  testSettings,
+] as const;
 
 // ---------------------------------------------------------------------------
 // Whose database this is (db/environment-marker.ts)

@@ -69,7 +69,7 @@ export function StaffShell({
         </div>
       </header>
       <div id="staff-content" tabIndex={-1} className="flex flex-1 flex-col outline-none">
-        <PageShell title={title} subtitle={subtitle} back={back} width="lg">
+        <PageShell title={title} subtitle={subtitle} back={back ? { ...back, prefetch: false } : undefined} width="lg">
           {children}
         </PageShell>
       </div>

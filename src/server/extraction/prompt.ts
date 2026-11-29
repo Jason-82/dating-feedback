@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import type { AppConfig } from "../config";
 import type { TranscriptEntry } from "../interview/transcript";
 import type { LlmJsonRequest } from "../llm/types";
-import type { ResponderContext } from "@/lib/domain";
+import type { LlmEffort, ResponderContext } from "@/lib/domain";
 import { TAXONOMY_V1, type TaxonomyEntry } from "@/lib/taxonomy";
 import { EXTRACTION_JSON_SCHEMA, EXTRACTION_MAX_ITEMS, EXTRACTION_MIN_CONFIDENCE } from "./schema";
 import { PARAPHRASE_MAX_WORDS } from "./scrub";
@@ -142,17 +143,54 @@ export function buildExtractionUserMessage(input: ExtractionPromptInput): string
   return parts.join("\n");
 }
 
-export function buildExtractionRequest(config: AppConfig, input: ExtractionPromptInput): LlmJsonRequest {
+/**
+ * What the test environment's AI testing tools may change about an extraction request: the model, its
+ * effort, the purpose the ceiling counts it under, and whether it takes the server-side fallback.
+ * Everything else, the prompt, schema, token room and timeout included, is production's.
+ */
+export interface ExtractionRequestOverrides {
+  model?: string;
+  effort?: LlmEffort;
+  purpose?: "extraction" | "extraction_experiment";
+  serverSideFallback?: boolean;
+}
+
+/** The request for one extraction attempt. Without overrides it is production's, with no other key. */
+export function buildExtractionRequest(config: AppConfig, input: ExtractionPromptInput, overrides: ExtractionRequestOverrides = {}): LlmJsonRequest {
   return {
-    purpose: "extraction",
-    model: config.llm.extractionModel,
+    purpose: overrides.purpose ?? "extraction",
+    model: overrides.model ?? config.llm.extractionModel,
     system: EXTRACTION_SYSTEM_PROMPT,
     messages: [{ role: "user", content: buildExtractionUserMessage(input) }],
     jsonSchema: EXTRACTION_JSON_SCHEMA,
     maxTokens: EXTRACTION_MAX_TOKENS,
-    effort: config.llm.extractionEffort,
+    effort: overrides.effort ?? config.llm.extractionEffort,
     timeoutMs: EXTRACTION_TIMEOUT_MS,
+    ...(overrides.serverSideFallback === undefined ? {} : { serverSideFallback: overrides.serverSideFallback }),
   };
+}
+
+let fingerprint: string | undefined;
+
+/**
+ * A short hash of everything fixed that the extraction model is sent: the system prompt (which holds
+ * the taxonomy), the schema, the user message around the transcript for both link contexts, and the
+ * token room. The AI testing tools store it with every attempt and run, so results from different
+ * prompts are never compared as if they were the same.
+ */
+export function extractionPromptFingerprint(): string {
+  fingerprint ??= createHash("sha256")
+    .update(
+      JSON.stringify({
+        system: EXTRACTION_SYSTEM_PROMPT,
+        schema: EXTRACTION_JSON_SCHEMA,
+        user: [buildExtractionUserMessage({ context: "single_date", entries: [] }), buildExtractionUserMessage({ context: "ended_after_dates", entries: [] })],
+        maxTokens: EXTRACTION_MAX_TOKENS,
+      }),
+    )
+    .digest("hex")
+    .slice(0, 12);
+  return fingerprint;
 }
 
 // ---------------------------------------------------------------------------

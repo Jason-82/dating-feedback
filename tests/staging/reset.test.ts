@@ -1,23 +1,41 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { is, sql } from "drizzle-orm";
+import { asc, is, sql } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { createSession, getStaffForSession } from "@/server/auth";
-import { addDays } from "@/server/clock";
+import { addDays, realNow } from "@/server/clock";
+import { DEFAULT_MODEL } from "@/server/config";
+import type { AppContext } from "@/server/context";
 import { rowsOf } from "@/server/db/client";
 import { claimDatabaseEnvironment, DatabaseEnvironmentMismatch, readDatabaseOwner } from "@/server/db/environment-marker";
 import * as schema from "@/server/db/schema";
 import { enqueueJob } from "@/server/jobs/queue";
 import { createSafetyReport } from "@/server/moderation";
 import { jumpTestClock, readClockOffset, RESET_TABLES, resetTestEnvironment, WRONG_PASSCODE_MESSAGE } from "@/server/staging";
+import {
+  attemptRowFromEvent,
+  callLogRow,
+  caseTranscriptOf,
+  openCaseTitle,
+  sealCaseResponder,
+  sealCaseTitle,
+  sealCaseTranscript,
+  sealGradeNotes,
+  sealStepReplies,
+} from "@/server/staging/ai/codecs";
 import { createStagingTestContext, createTestContext, STAGING_PASSCODE, type StagingTestContext, type TestContext } from "../helpers/context";
 import { makeDate, makeRequest, makeResponderSession, makeResponse, makeStaff, makeUser } from "../helpers/fixtures";
+import { makeInterview } from "../retention/support";
 
 /**
  * The test panel's reset: all app data goes but the staff accounts, the taxonomy, the mark saying the
- * database is the test environment's, and the migration history, and the clock goes back on real
- * time. It asks for the passcode again, and checks the database is still the test environment's.
+ * database is the test environment's, the AI testing tools' test cases (with their runs and results)
+ * and the migration history, and the clock goes back on real time. It asks for the passcode again,
+ * and checks the database is still the test environment's.
  */
+
+/** What a reset keeps: the three app tables, and the test cases with their runs and results. */
+const KEPT = ["database_environment", "staff_users", "taxonomy", "test_case_results", "test_case_runs", "test_cases"];
 
 const REAL_NOW = "2026-11-20T10:00:00.000Z";
 const SCHEMA_TABLES = Object.values(schema as Record<string, unknown>)
@@ -51,7 +69,7 @@ async function migrationsApplied(): Promise<number> {
 }
 
 /** One row (at least) in every table, written the way the app writes them where that's simple. */
-async function fillEveryTable(): Promise<{ staffId: string }> {
+async function fillEveryTable() {
   const { ctx } = t;
   const now = ctx.clock.now();
   await claimDatabaseEnvironment(ctx, "staging");
@@ -78,8 +96,129 @@ async function fillEveryTable(): Promise<{ staffId: string }> {
   await ctx.db.insert(schema.llmCallCounters).values({ hour: now, calls: 1 });
   await ctx.email.send({ to: user.email, subject: "Pretend", text: "Pretend", tag: "account" });
   await enqueueJob(ctx, { kind: "send_report_ready", payload: { reportId }, runAt: addDays(now, 30) });
+  const testCase = await fillAiTestingTables(ctx, { user, staffId: staff.id });
   await jumpTestClock(ctx, { jump: "to", at: "2026-11-20T11:00:00.000Z" });
-  return { staffId: staff.id };
+  return { staffId: staff.id, testCase };
+}
+
+/**
+ * A row in each of the AI testing tools' tables: what they recorded about a chat whose transcript is
+ * still there (so no purge on the jump's run takes them first), a recent model-call log row (real
+ * time), and a test case with a run still queued, a finished run and their results.
+ */
+async function fillAiTestingTables(ctx: AppContext, input: { user: { id: string }; staffId: string }) {
+  const now = ctx.clock.now();
+  const real = realNow(ctx.clock);
+  const date = await makeDate(ctx, input.user.id);
+  const request = await makeRequest(ctx, date);
+  const response = await makeResponse(ctx, request);
+  const interview = await makeInterview(ctx, { id: response.id, requestId: request.id }, { startedAt: now, endedAt: now });
+
+  const stepId = randomUUID();
+  await ctx.db.insert(schema.testInterviewSteps).values({
+    id: stepId,
+    interviewId: interview.id,
+    entryIndex: 3,
+    decision: "script_question",
+    replaced: "follow_up_not_allowed",
+    attempts: [{ outcome: "ok", problem: null, configProblem: null, latencyMs: 800, servedModel: DEFAULT_MODEL, usage: null }],
+    repliesEnc: sealStepReplies(ctx.crypto, stepId, ["Pretend follow-up?"]),
+    createdAt: now,
+  });
+  const experimentId = randomUUID();
+  await ctx.db.insert(schema.testExperiments).values({
+    id: experimentId,
+    interviewId: interview.id,
+    batchId: randomUUID(),
+    model: DEFAULT_MODEL,
+    effort: "high",
+    status: "done",
+    requestedByStaffId: input.staffId,
+    createdAt: now,
+  });
+  await ctx.db.insert(schema.testExtractionAttempts).values(
+    attemptRowFromEvent(
+      ctx.crypto,
+      {
+        interviewId: interview.id,
+        experimentId,
+        runId: randomUUID(),
+        attempt: 1,
+        model: DEFAULT_MODEL,
+        effort: "high",
+        purpose: "extraction_experiment",
+        extractionVersion: "extraction-test",
+        promptFingerprint: "abc123",
+        promptChars: 5000,
+        call: { ok: true, failure: null, configProblem: null, httpStatus: null, errorClass: null, latencyMs: 900, servedModel: DEFAULT_MODEL, usage: null, fallbackUsed: false, text: "{}" },
+        judgement: { kind: "usable", safetyFlag: false, turningPointStage: null, explained: { kept: [], dropped: [] } },
+      },
+      { id: randomUUID(), createdAt: now },
+    ),
+  );
+  await ctx.db.insert(schema.testLlmCalls).values(
+    callLogRow(
+      { purpose: "interview_turn", model: DEFAULT_MODEL, effort: "low" },
+      { ok: true, failure: null, configProblem: null, httpStatus: null, errorClass: null, latencyMs: 700, servedModel: DEFAULT_MODEL, usage: null, fallbackUsed: false, text: null },
+      real,
+    ),
+  );
+
+  const caseId = randomUUID();
+  await ctx.db.insert(schema.testCases).values({
+    id: caseId,
+    titleEnc: sealCaseTitle(ctx.crypto, caseId, "Pretend saved chat"),
+    context: "single_date",
+    transcriptEnc: sealCaseTranscript(ctx.crypto, caseId, caseTranscriptOf([{ role: "responder", kind: "answer", text: "Pretend answer", at: now.toISOString() }])),
+    responderEnc: sealCaseResponder(ctx.crypto, caseId, { requesterFirstName: "Alex", pronoun: "they", dateOfDate: "2026-11-01" }),
+    userMessageChars: 400,
+    expected: { safetyFlag: false, items: [{ code: "positive.fun", polarity: "positive", kind: null, stage: null }] },
+    createdByStaffId: input.staffId,
+    createdAt: real,
+    updatedAt: real,
+  });
+  const gradeId = randomUUID();
+  await ctx.db.insert(schema.testGrades).values({
+    id: gradeId,
+    interviewId: interview.id,
+    verdict: "good",
+    notesEnc: sealGradeNotes(ctx.crypto, gradeId, "Pretend notes"),
+    savedTestCaseId: caseId,
+    gradedByStaffId: input.staffId,
+    createdAt: now,
+    updatedAt: now,
+  });
+  const run = (status: "queued" | "done") => ({
+    id: randomUUID(),
+    model: DEFAULT_MODEL,
+    effort: "medium" as const,
+    extractionVersion: "extraction-test",
+    promptFingerprint: "abc123",
+    scope: "one" as const,
+    status,
+    waiting: status === "queued" ? ("over_budget" as const) : null,
+    caseCount: 1,
+    batchCount: 1,
+    estimate: { aboutUsd: 0.01, atMostUsd: 0.05, basis: "typical" as const },
+    createdByStaffId: input.staffId,
+    createdAt: real,
+    finishedAt: status === "done" ? real : null,
+  });
+  const [queued, done] = [run("queued"), run("done")];
+  await ctx.db.insert(schema.testCaseRuns).values([queued, done]);
+  const result = (runId: string, status: "queued" | "running" | "done") => ({
+    id: randomUUID(),
+    runId,
+    caseId,
+    batch: 0,
+    position: 0,
+    status,
+    outcome: status === "done" ? ("pass" as const) : null,
+    startedAt: status === "queued" ? null : real,
+    finishedAt: status === "done" ? real : null,
+  });
+  await ctx.db.insert(schema.testCaseResults).values([result(queued.id, "queued"), result(done.id, "done")]);
+  return { caseId, queuedRunId: queued.id, doneRunId: done.id, at: real };
 }
 
 describe("resetting the test environment", () => {
@@ -100,6 +239,9 @@ describe("resetting the test environment", () => {
       taxonomy: before.taxonomy,
       database_environment: 1,
       auth_sessions: 1,
+      test_cases: before.test_cases,
+      test_case_runs: before.test_case_runs,
+      test_case_results: before.test_case_results,
     });
     expect(await readDatabaseOwner(t.ctx.db)).toBe("staging");
     expect(await migrationsApplied()).toBe(migrations);
@@ -111,9 +253,45 @@ describe("resetting the test environment", () => {
     expect(session.expiresAt.toISOString()).toBe("2026-11-20T22:00:00.000Z");
   });
 
-  it("covers every table the schema has but the three it keeps, so a new table is emptied too", () => {
-    expect([...RESET_TABLES, "database_environment", "staff_users", "taxonomy"].sort()).toEqual(SCHEMA_TABLES);
-    expect(RESET_TABLES).toEqual(expect.arrayContaining(["test_outbox", "test_settings", "jobs", "users", "safety_reports"]));
+  it("covers every table the schema has but the six it keeps, so a new table is emptied too", () => {
+    expect([...RESET_TABLES, ...KEPT].sort()).toEqual(SCHEMA_TABLES);
+    expect(RESET_TABLES).toEqual(
+      expect.arrayContaining([
+        "test_outbox",
+        "test_settings",
+        "jobs",
+        "users",
+        "safety_reports",
+        "test_llm_calls",
+        "test_interview_steps",
+        "test_experiments",
+        "test_extraction_attempts",
+        "test_grades",
+      ]),
+    );
+  });
+
+  it("keeps the test cases as they were, and cancels what was still to run of their runs, on real time", async () => {
+    const { staffId, testCase } = await fillEveryTable();
+    const runs = () => t.ctx.db.select().from(schema.testCaseRuns).orderBy(asc(schema.testCaseRuns.createdAt), asc(schema.testCaseRuns.status));
+    const results = () => t.ctx.db.select().from(schema.testCaseResults);
+    const [savedCase] = await t.ctx.db.select().from(schema.testCases);
+    const finishedBefore = (await results()).find((result) => result.runId === testCase.doneRunId);
+
+    await resetTestEnvironment(t.ctx, { passcode: STAGING_PASSCODE, staffId });
+
+    const [keptCase] = await t.ctx.db.select().from(schema.testCases);
+    expect(keptCase).toEqual(savedCase);
+    expect(openCaseTitle(t.ctx.crypto, keptCase!.id, keptCase!.titleEnc)).toBe("Pretend saved chat");
+    // The reset ran on real time (10:00), an hour behind where the test clock had been moved.
+    const at = new Date(REAL_NOW);
+    expect(Object.fromEntries((await runs()).map((run) => [run.id, [run.status, run.waiting, run.finishedAt?.toISOString()]]))).toEqual({
+      [testCase.queuedRunId]: ["cancelled", null, at.toISOString()],
+      [testCase.doneRunId]: ["done", null, testCase.at.toISOString()],
+    });
+    const after = await results();
+    expect(after.find((result) => result.runId === testCase.queuedRunId)).toMatchObject({ status: "cancelled", finishedAt: at });
+    expect(after.find((result) => result.runId === testCase.doneRunId)).toEqual(finishedBefore);
   });
 
   it("asks for the passcode again: a wrong one changes nothing", async () => {

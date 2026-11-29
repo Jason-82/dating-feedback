@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { LINKS_PER_30_DAYS, TEST_ENVIRONMENT_LINKS_PER_30_DAYS } from "@/lib/domain";
+import { LINKS_PER_30_DAYS, LLM_EFFORTS, TEST_ENVIRONMENT_LINKS_PER_30_DAYS, type LlmEffort } from "@/lib/domain";
 import { parseFieldKeyRing, type FieldKey } from "./crypto/fields";
 
 /**
@@ -21,7 +21,7 @@ export type AppEnv = "development" | "test" | "staging" | "production";
 export type LlmProvider = "anthropic" | "fake";
 /** outbox: the test environment's stand-in for sending (email/outbox.ts); no other environment may use it. */
 export type EmailProvider = "console" | "resend" | "memory" | "outbox";
-export type Effort = "low" | "medium" | "high";
+export type Effort = LlmEffort;
 /** What the self-answering check (responder/grouping.ts) goes by: see AppConfig.selfAnswerCheck. */
 export type SelfAnswerCheck = "full" | "browser" | "off";
 
@@ -142,6 +142,74 @@ const EnvSchema = z.object({
 type Env = z.infer<typeof EnvSchema>;
 
 export const DEFAULT_MODEL = "claude-opus-5-5";
+
+/** A model's list prices, in US dollars per million tokens. */
+export interface ModelPrice {
+  inputPerMTok: number;
+  outputPerMTok: number;
+  cacheReadPerMTok: number;
+}
+
+/**
+ * A model the test environment's AI testing tools can compare. This file is the only home of model
+ * ids and prices: tests, docs and copy read them from here, and the UI gets them from the server.
+ */
+export interface ModelSpec {
+  id: string;
+  label: string;
+  /** Takes the server-side refusal fallback (its beta header and `fallbacks: "default"`); false: the request leaves both out. */
+  serverSideFallback: boolean;
+  /** Needs the organization's data retention at 30 days or more: zero data retention gets a 400 on every request. */
+  needsDataRetention: boolean;
+  price: ModelPrice;
+  /** A dearer card for prompts (input + cache read + cache write) over aboveInputTokens. */
+  longPromptPrice?: ModelPrice & { aboveInputTokens: number };
+}
+
+/** 5-minute cache writes, which top-level cache_control makes, cost this times the input price. */
+export const CACHE_WRITE_PRICE_MULTIPLIER = 1.25;
+
+/**
+ * The models the AI testing tools compare (lead decision 7), DEFAULT_MODEL first. Claude Haiku 5.5
+ * has no server-side refusal fallback; Claude Fable 5.2 needs 30-day data retention at the provider
+ * and has no structured outputs under customer-managed keys, both of which show as a 400.
+ */
+export const TEST_MODEL_CATALOG: readonly ModelSpec[] = [
+  {
+    id: "claude-opus-5-5",
+    label: "Claude Opus 5.5",
+    serverSideFallback: true,
+    needsDataRetention: false,
+    price: { inputPerMTok: 4, outputPerMTok: 20, cacheReadPerMTok: 0.2 },
+  },
+  {
+    id: "claude-sonnet-5-5",
+    label: "Claude Sonnet 5.5",
+    serverSideFallback: true,
+    needsDataRetention: false,
+    price: { inputPerMTok: 2, outputPerMTok: 10, cacheReadPerMTok: 0.1 },
+  },
+  {
+    id: "claude-haiku-5-5",
+    label: "Claude Haiku 5.5",
+    serverSideFallback: false,
+    needsDataRetention: false,
+    price: { inputPerMTok: 0.1, outputPerMTok: 0.5, cacheReadPerMTok: 0.01 },
+    longPromptPrice: { aboveInputTokens: 100_000, inputPerMTok: 0.5, outputPerMTok: 2.5, cacheReadPerMTok: 0.05 },
+  },
+  {
+    id: "claude-fable-5-2",
+    label: "Claude Fable 5.2",
+    serverSideFallback: true,
+    needsDataRetention: true,
+    price: { inputPerMTok: 8, outputPerMTok: 40, cacheReadPerMTok: 0.2 },
+  },
+];
+
+/** The catalog entry for a model id, or undefined for a model the catalog doesn't list. */
+export function modelSpec(id: string): ModelSpec | undefined {
+  return TEST_MODEL_CATALOG.find((spec) => spec.id === id);
+}
 /** Default ceiling on model calls app-wide per clock hour (LLM_MAX_CALLS_PER_HOUR). */
 export const DEFAULT_MAX_LLM_CALLS_PER_HOUR = 2000;
 /** The lowest LLM_MAX_CALLS_PER_HOUR: one call an hour for interview turns, and one only extraction can take. */
@@ -345,7 +413,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
         }
       : null;
 
-  const efforts = ["low", "medium", "high"] as const;
+  const efforts = LLM_EFFORTS;
   const timeout = Number(e.LLM_INTERVIEW_TIMEOUT_MS ?? "15000");
   if (!Number.isFinite(timeout) || timeout < 1000 || timeout > MAX_INTERVIEW_TIMEOUT_MS) {
     throw new Error(`LLM_INTERVIEW_TIMEOUT_MS must be a number of ms from 1000 to ${MAX_INTERVIEW_TIMEOUT_MS}`);

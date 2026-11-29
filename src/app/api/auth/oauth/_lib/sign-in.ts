@@ -1,3 +1,4 @@
+import { requesterLanding } from "@/lib/return-path";
 import {
   clearOAuthCookies,
   completeOAuth,
@@ -18,9 +19,10 @@ import { errorFields } from "@/server/logger";
  * The flow itself (state, nonce, PKCE, the code exchange, account linking) lives in @/server/auth.
  *
  * Callbacks are browser navigations, so they always answer with a redirect, never JSON: to the
- * next page with a session cookie, or to /login?error=<code>, where <code> is "cancelled" or the
- * AppError code ("unauthorized", "forbidden", "unavailable"...); the login page maps each to fixed
- * copy. Either way the flow cookies are cleared.
+ * next page with a session cookie (onboarding first, else the page the sign-in started from, else the
+ * dashboard), or to /login?error=<code>, where <code> is "cancelled" or the AppError code
+ * ("unauthorized", "forbidden", "unavailable"...); the login page maps each to fixed copy. Either way
+ * the flow cookies are cleared.
  */
 
 export interface CallbackParams {
@@ -66,13 +68,11 @@ export async function finishOAuthSignIn(
   }
 
   try {
-    const signIn = await completeOAuth(ctx, provider, {
-      code: params.code,
-      state: params.state,
-      cookies: readOAuthCookies(request, provider),
-    });
+    const flow = readOAuthCookies(request, provider);
+    const signIn = await completeOAuth(ctx, provider, { code: params.code, state: params.state, cookies: flow });
     cookies.push(sessionCookie(ctx, SESSION_COOKIE, signIn.sessionToken, signIn.sessionExpiresAt));
-    return seeOther(`${ctx.config.appUrl}${signIn.next}`, cookies);
+    // The `next` cookie came back from the browser, so requesterLanding checks it again.
+    return seeOther(`${ctx.config.appUrl}${requesterLanding(signIn.next, flow.next)}`, cookies);
   } catch (error) {
     // Expected failures were already logged with a reason by the auth module.
     if (!isAppError(error)) ctx.logger.error("unhandled_route_error", { route: `auth.oauth.${provider}.callback`, ...errorFields(error) });

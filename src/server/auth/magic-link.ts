@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, gt, isNotNull, isNull, lte, or } from "drizzle-orm";
 import { MagicLinkBody, type TestSignIn } from "@/lib/contracts";
+import { requesterReturnPath } from "@/lib/return-path";
 import type { AppContext } from "../context";
 import { addMs, DAY_MS, HOUR_MS, MINUTE_MS } from "../clock";
 import { hashToken, isWellFormedToken, randomToken, SECRET_TOKEN_BYTES } from "../crypto/tokens";
@@ -33,6 +34,9 @@ import {
  * - The token travels in the URL fragment (`#t=`), which browsers never send to servers: it stays
  *   out of access logs and Referer headers, and email scanners that prefetch links can't use it up.
  *   The verify page reads the fragment and POSTs it after a tap.
+ * - A requester's link may also name the page to land on once signed in (`?next=`, decision 9):
+ *   only an allowed requester page (src/lib/return-path.ts), so it holds a path or an id, never a
+ *   label. Anything else is dropped without a word, and staff links never carry one.
  * - Only the token's hash is stored. Links work once and expire after 15 minutes.
  * - Rate limits are kept in Postgres, shared by every app instance, under keyed hashes
  *   (ctx.crypto.keyedHash): no IP address or email is stored for them.
@@ -66,8 +70,8 @@ const VERIFY_PATHS: Record<MagicLinkPurpose, string> = {
 
 /**
  * Sends a requester link, or queues a staff link, if limits allow. Resolves the same way whether or
- * not an account exists. Throws only for an invalid email, the per-network limit, or (requester
- * purpose) an email provider failure.
+ * not an account exists, and whatever `next` is. Throws only for an invalid email, the per-network
+ * limit, or (requester purpose) an email provider failure.
  *
  * Resolves to nothing, unless this is the test environment and `passcode` is its passcode (and
  * guessing hasn't locked it): then to the link itself (a requester's is emailed to the outbox as
@@ -76,7 +80,7 @@ const VERIFY_PATHS: Record<MagicLinkPurpose, string> = {
  */
 export async function requestMagicLink(
   ctx: AppContext,
-  input: { email: string; purpose: MagicLinkPurpose; ip: string; passcode?: string },
+  input: { email: string; purpose: MagicLinkPurpose; ip: string; passcode?: string; next?: string },
 ): Promise<TestSignIn | undefined> {
   const email = normalizeEmail(input.email);
   if (!MagicLinkBody.shape.email.safeParse(email).success) {
@@ -95,7 +99,7 @@ export async function requestMagicLink(
     await queueStaffSignInLink(ctx, email);
     return undefined;
   }
-  const url = await deliverMagicLink(ctx, email, input.purpose);
+  const url = await deliverMagicLink(ctx, email, input.purpose, requesterReturnPath(input.next));
   return testSignIn ? { url } : undefined;
 }
 
@@ -205,8 +209,8 @@ async function issueStaffSignInLinkNow(ctx: AppContext, email: string): Promise<
  * thrown: a requester request always reaches this point, so its caller can be told without revealing
  * anything, and a staff link is sent by a job, which retries.
  */
-async function deliverMagicLink(ctx: AppContext, email: string, purpose: MagicLinkPurpose): Promise<string> {
-  const link = await issueMagicLink(ctx, email, purpose);
+async function deliverMagicLink(ctx: AppContext, email: string, purpose: MagicLinkPurpose, returnPath: string | null = null): Promise<string> {
+  const link = await issueMagicLink(ctx, email, purpose, returnPath);
   const template = purpose === "staff" ? staffMagicLinkEmail : magicLinkEmail;
   try {
     await ctx.email.send(template({ to: email, url: link.url, appName: ctx.config.appName, minutesValid: MAGIC_LINK_TTL_MINUTES }));
@@ -219,7 +223,12 @@ async function deliverMagicLink(ctx: AppContext, email: string, purpose: MagicLi
   return link.url;
 }
 
-async function issueMagicLink(ctx: AppContext, email: string, purpose: MagicLinkPurpose): Promise<{ id: string; url: string }> {
+async function issueMagicLink(
+  ctx: AppContext,
+  email: string,
+  purpose: MagicLinkPurpose,
+  returnPath: string | null = null,
+): Promise<{ id: string; url: string }> {
   const id = randomUUID();
   const token = randomToken(SECRET_TOKEN_BYTES);
   const now = ctx.clock.now();
@@ -231,7 +240,17 @@ async function issueMagicLink(ctx: AppContext, email: string, purpose: MagicLink
     expiresAt: addMs(now, MAGIC_LINK_TTL_MINUTES * MINUTE_MS),
     createdAt: now,
   });
-  return { id, url: `${ctx.config.appUrl}${VERIFY_PATHS[purpose]}#t=${token}` };
+  return { id, url: verifyUrl(ctx, purpose, token, returnPath) };
+}
+
+/**
+ * The link's address. A requester's return path goes in the query, which the verify page reads; the
+ * token stays in the fragment. Staff links never carry one (the console's own return path is added
+ * only by the test environment's passcode screen).
+ */
+function verifyUrl(ctx: AppContext, purpose: MagicLinkPurpose, token: string, returnPath: string | null): string {
+  const query = purpose === "requester" && returnPath !== null ? `?next=${encodeURIComponent(returnPath)}` : "";
+  return `${ctx.config.appUrl}${VERIFY_PATHS[purpose]}${query}#t=${token}`;
 }
 
 /** An undelivered link is useless and holds an email address, so it goes straight away. */

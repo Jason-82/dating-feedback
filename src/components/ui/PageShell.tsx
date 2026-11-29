@@ -13,7 +13,8 @@ export function PageShell({
 }: {
   title?: string;
   subtitle?: ReactNode;
-  back?: { href: string; label: string };
+  /** `prefetch: false` for a page whose opening must be the person's own doing (the staff console's). */
+  back?: { href: string; label: string; prefetch?: false };
   actions?: ReactNode;
   children: ReactNode;
   width?: "md" | "lg";
@@ -21,7 +22,7 @@ export function PageShell({
   return (
     <main className={cx("mx-auto w-full flex-1 px-4 pb-16 pt-6", width === "lg" ? "max-w-3xl" : "max-w-md")}>
       {back ? (
-        <Link href={back.href} className="mb-4 inline-flex min-h-11 items-center text-sm text-muted hover:text-foreground">
+        <Link href={back.href} prefetch={back.prefetch} className="mb-4 inline-flex min-h-11 items-center text-sm text-muted hover:text-foreground">
           ← {back.label}
         </Link>
       ) : null}

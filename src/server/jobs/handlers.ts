@@ -1,5 +1,6 @@
 import type { AppContext } from "../context";
 import { sendStaffSignInLink } from "../auth/magic-link";
+import { isStaging } from "../config";
 import { sendNoReplyReminder } from "../dates/reminders";
 import { ExtractionDeferredError, markExtractionFailed, runExtraction } from "../extraction/extract";
 import { sweepStaleInterviews } from "../interview/service";
@@ -7,7 +8,7 @@ import { InvalidNoticePayloadError, sendModerationNotice } from "../moderation/a
 import { isPeriod } from "../reports/periods";
 import { releaseMonthlyReports, sendReportReadyEmail } from "../reports/release";
 import { purgeDueTranscripts, runDailyMaintenance } from "../retention/maintenance";
-import type { JobKind, JobRecord } from "./queue";
+import type { JobKind, JobRecord, TestExtractionTarget } from "./queue";
 import { isUtcDay } from "./scheduler";
 
 /**
@@ -21,7 +22,10 @@ import { isUtcDay } from "./scheduler";
  *   `onFinalFailure`, so the subject can be left in a terminal state.
  * - Throwing a PermanentJobError (a malformed payload) fails the job at once: no retry could succeed.
  * - Throwing a DeferJobError queues the job again for a later time and gives back its attempt: the
- *   work can't run yet, but nothing failed (extraction while the hourly model-call ceiling is reached).
+ *   work can't run yet, but nothing failed (extraction while the hourly model-call ceiling is reached,
+ *   or while the model provider refuses the app's setup).
+ * - The test environment's job (run_test_extraction) loads its code only there, by dynamic import;
+ *   anywhere else a stray row fails at once, with no retry and nothing loaded.
  *
  * Payloads hold ids only (CLAUDE.md: Jobs). Every id is checked before it reaches a query (here, or
  * by the moderation module's own payload schema), so a malformed one is a recorded failure rather
@@ -72,7 +76,8 @@ export const jobHandlers: JobHandlers = {
       try {
         await runExtraction(ctx, interviewId);
       } catch (error) {
-        // Over the hourly model-call ceiling: wait for the next hour, which isn't a failed attempt.
+        // Over the hourly model-call ceiling, or with the provider refusing the setup: wait for the next
+        // hour, which isn't a failed attempt.
         if (error instanceof ExtractionDeferredError) throw new DeferJobError(error.retryAt);
         throw error;
       }
@@ -128,6 +133,23 @@ export const jobHandlers: JobHandlers = {
       await sendStaffSignInLink(ctx, uuidField(job, "staffUserId"));
     },
   },
+  run_test_extraction: {
+    // The run engine reports a deferral as its outcome rather than as an error class of its own, so
+    // nothing here depends on code that only the test environment loads.
+    async run(ctx, job) {
+      if (!isStaging(ctx.config)) throw new PermanentJobError("Test environment only.");
+      const target = testTargetOf(job);
+      const { runTestExtractionJob } = await import("../staging/ai/runs");
+      const outcome = await runTestExtractionJob(ctx, target);
+      if (outcome.kind === "deferred") throw new DeferJobError(outcome.retryAt);
+    },
+    // Re-runs and test cases still waiting are marked as failed, so the panel stops showing them as running.
+    async onFinalFailure(ctx, job) {
+      if (!isStaging(ctx.config)) return;
+      const { failTestExtractionJob } = await import("../staging/ai/runs");
+      await failTestExtractionJob(ctx, testTargetOf(job));
+    },
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -146,6 +168,21 @@ function dayField(job: JobRecord): string {
   const value = job.payload.day;
   if (!isUtcDay(value)) throw new InvalidJobPayloadError("day");
   return value;
+}
+
+function testTargetOf(job: JobRecord): TestExtractionTarget {
+  const id = uuidField(job, "id");
+  switch (job.payload.target) {
+    case "experiments":
+      return { target: "experiments", id };
+    case "case_batch": {
+      const batch = job.payload.batch;
+      if (typeof batch !== "number" || !Number.isInteger(batch) || batch < 0) throw new InvalidJobPayloadError("batch");
+      return { target: "case_batch", id, batch };
+    }
+    default:
+      throw new InvalidJobPayloadError("target");
+  }
 }
 
 function periodField(job: JobRecord): string {

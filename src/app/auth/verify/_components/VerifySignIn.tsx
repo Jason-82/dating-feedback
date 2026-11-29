@@ -6,6 +6,7 @@ import type { z } from "zod";
 import { Button, LinkButton, Notice } from "@/components/ui";
 import { api, ApiError } from "@/lib/api-client";
 import type { VerifyMagicLinkResponse } from "@/lib/contracts";
+import { requesterLanding } from "@/lib/return-path";
 
 type Failure =
   /** The link can't be used (expired, used, garbled): only a new one helps. */
@@ -17,8 +18,9 @@ type Failure =
 
 /**
  * Reads the sign-in token from the URL fragment (#t=...) and exchanges it for a session only when
- * the person taps "Sign in", then goes where the server says (onboarding or the dashboard). The
- * navigation replaces this history entry, so the token doesn't stay in the browser's history.
+ * the person taps "Sign in", then goes to onboarding when the server says so, else to the page the
+ * link asked for (`?next=`), else the dashboard. The navigation replaces this history entry, so the
+ * token doesn't stay in the browser's history.
  */
 export function VerifySignIn({ appName }: { appName: string }) {
   const router = useRouter();
@@ -35,7 +37,7 @@ export function VerifySignIn({ appName }: { appName: string }) {
     try {
       const { next } = await api<z.infer<typeof VerifyMagicLinkResponse>>("/api/auth/verify", { body: { token } });
       // Stays pending until the next page replaces this one.
-      router.replace(safeAppPath(next));
+      router.replace(landingAfterVerify(next, window.location.search));
     } catch (error) {
       setFailure(failureFor(error));
       setPending(false);
@@ -90,6 +92,14 @@ function readFragment(): string {
 function tokenFrom(fragment: string): string | null {
   const token = new URLSearchParams(fragment.replace(/^#/, "")).get("t");
   return token && /^[A-Za-z0-9_-]{10,200}$/.test(token) ? token : null;
+}
+
+/**
+ * Where a verified sign-in goes: onboarding first when the server says so, else the link's `?next=`
+ * (anyone can edit a link, so it is checked again here), else the server's choice.
+ */
+export function landingAfterVerify(serverNext: string, search: string): string {
+  return requesterLanding(safeAppPath(serverNext), new URLSearchParams(search).get("next"));
 }
 
 /** Only same-app paths: never follow anything that could leave the site. */

@@ -1,6 +1,7 @@
 import { createHash, createPrivateKey, randomUUID, sign, type KeyObject } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { MagicLinkBody } from "@/lib/contracts";
+import { requesterReturnPath } from "@/lib/return-path";
 import type { AppConfig } from "../config";
 import type { AppContext } from "../context";
 import { constantTimeEqual, randomToken, SECRET_TOKEN_BYTES } from "../crypto/tokens";
@@ -25,7 +26,9 @@ import {
  * with fetch and node:crypto only (no OAuth library).
  *
  * - `state` (CSRF), `nonce` (ties the ID token to this browser) and, for Google, a PKCE S256
- *   verifier are kept in 10-minute HttpOnly cookies scoped to the provider's OAuth routes.
+ *   verifier are kept in 10-minute HttpOnly cookies scoped to the provider's OAuth routes. So is
+ *   `next`, the requester page to land on afterwards (decision 9), when the sign-in started with an
+ *   allowed one; it is checked again where it is used.
  * - Only the `email` scope (plus `openid` for Google) is requested: no name, photo or profile ever
  *   reaches us. Apple's form_post `user` field and its front-channel `id_token` are ignored.
  * - Provider tokens are used once to read the ID token and never stored.
@@ -68,16 +71,18 @@ const PROVIDERS: Record<OAuthProvider, ProviderEndpoints> = {
   },
 };
 
-type OAuthCookieKind = "state" | "nonce" | "verifier";
+type OAuthCookieKind = "state" | "nonce" | "verifier" | "next";
 const COOKIE_KINDS: Record<OAuthProvider, readonly OAuthCookieKind[]> = {
-  google: ["state", "nonce", "verifier"],
-  apple: ["state", "nonce"],
+  google: ["state", "nonce", "verifier", "next"],
+  apple: ["state", "nonce", "next"],
 };
 
 export interface OAuthCookieValues {
   state?: string;
   nonce?: string;
   verifier?: string;
+  /** The page to land on once signed in, as the browser sent it back: check it with requesterReturnPath before use. */
+  next?: string;
 }
 
 export interface OAuthCallbackInput {
@@ -107,8 +112,16 @@ export function oauthCallbackUrl(ctx: Pick<AppContext, "config">, provider: OAut
   return `${ctx.config.appUrl}/api/auth/oauth/${provider}/callback`;
 }
 
-/** Starts a sign-in: where to send the browser, and the cookies that let the callback check it. */
-export function beginOAuth(ctx: AppContext, provider: OAuthProvider): { redirectUrl: string; setCookies: string[] } {
+/**
+ * Starts a sign-in: where to send the browser, and the cookies that let the callback check it. `next`
+ * (the start route's `?next=`) is kept only when it is an allowed requester page; anything else is
+ * dropped, and the callback lands where it would have anyway.
+ */
+export function beginOAuth(
+  ctx: AppContext,
+  provider: OAuthProvider,
+  options: { next?: string | null } = {},
+): { redirectUrl: string; setCookies: string[] } {
   const clientId = clientIdFor(ctx, provider);
   const state = randomToken(SECRET_TOKEN_BYTES);
   const nonce = randomToken(SECRET_TOKEN_BYTES);
@@ -133,6 +146,12 @@ export function beginOAuth(ctx: AppContext, provider: OAuthProvider): { redirect
     // Apple requires form_post whenever a scope is requested; its callback is a cross-site POST.
     params.set("response_mode", "form_post");
   }
+  const returnPath = requesterReturnPath(options.next);
+  // Every flow replaces or removes the page to come back to, so a flow given up on earlier in this
+  // browser can't send the next sign-in, maybe someone else's, to its page.
+  setCookies.push(
+    returnPath ? oauthCookie(ctx, provider, "next", returnPath) : clearCookie(oauthCookieName(provider, "next"), oauthCookieOptions(ctx, provider)),
+  );
   return { redirectUrl: `${PROVIDERS[provider].authorizeUrl}?${params.toString()}`, setCookies };
 }
 

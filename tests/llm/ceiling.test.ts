@@ -11,9 +11,9 @@ import { callHourOf, callLimitFor, nextCallHour, withHourlyCallCeiling } from "@
 import { createFakeLlm } from "@/server/llm/fake";
 import type { LlmJsonRequest } from "@/server/llm/types";
 import { createMemoryLogger } from "@/server/logger";
-import { INTERVIEW_CALL_SHARE_PERCENT } from "@/lib/domain";
+import { INTERVIEW_CALL_SHARE_PERCENT, TEST_TOOL_LLM_PURPOSES, TEST_TOOLS } from "@/lib/domain";
 import { MIN_LLM_CALLS_PER_HOUR } from "@/server/config";
-import { createTestContext, type TestContext } from "../helpers/context";
+import { createStagingTestContext, createTestContext, type StagingTestContext, type TestContext } from "../helpers/context";
 import { interviewItems, interviewRow, makeEndedInterview, reply } from "../extraction/helpers";
 import { forwardModel, interviewCalls, interviewFor, makeInterviewLink, transcriptOf } from "../interview/helpers";
 
@@ -292,6 +292,109 @@ describe("hourly model-call ceiling", () => {
       expect(await interviewItems(t, fx.interviewId)).toHaveLength(1);
       expect(t.llm.calls.filter((call) => call.purpose === "extraction")).toHaveLength(1);
       expect(await counters()).toEqual([{ hour: HOUR, calls: MAX }]);
+    });
+  });
+});
+
+/**
+ * The test environment's AI testing tools (re-runs, test-case runs, model checks) take their share of
+ * the same hourly count there, and get no calls at all anywhere else (final design 3.4, guardrail G6).
+ */
+describe("the AI testing tools' share of the ceiling", () => {
+  const TOOLS_MAX = 4;
+  /** Half of 4. */
+  const TOOLS_SHARE = 2;
+
+  it(`is ${TEST_TOOLS.callSharePercent}% of the hour, rounded down and at least one call, where they are allowed, and none elsewhere`, () => {
+    expect(TEST_TOOLS.callSharePercent).toBe(50);
+    for (const purpose of TEST_TOOL_LLM_PURPOSES) {
+      expect(callLimitFor(purpose, TOOLS_MAX, { testToolsAllowed: true })).toBe(TOOLS_SHARE);
+      expect(callLimitFor(purpose, 2000, { testToolsAllowed: true })).toBe(1000);
+      expect(callLimitFor(purpose, 3, { testToolsAllowed: true })).toBe(1);
+      expect(callLimitFor(purpose, 2000)).toBe(0);
+      expect(callLimitFor(purpose, 2000, { testToolsAllowed: false })).toBe(0);
+    }
+    // Production's limits don't depend on the option.
+    for (const testToolsAllowed of [true, false]) {
+      expect(callLimitFor("interview_turn", 2000, { testToolsAllowed })).toBe(1600);
+      expect(callLimitFor("extraction", 2000, { testToolsAllowed })).toBe(2000);
+    }
+  });
+
+  describe("in the test environment", () => {
+    let s: StagingTestContext;
+    beforeAll(async () => {
+      s = await createStagingTestContext({ env: { LLM_MAX_CALLS_PER_HOUR: String(TOOLS_MAX) } });
+    });
+    beforeEach(async () => {
+      await s.reset("2026-11-02T15:30:00.000Z");
+      for (const purpose of ["extraction_experiment", "model_check", "extraction"] as const) s.llm.setHandler(purpose, () => '{"ok":true}');
+    });
+    afterAll(async () => {
+      await s.close();
+    });
+
+    it("lets re-runs and model checks take their share between them, from the same count, leaving production the rest", async () => {
+      const results = [];
+      for (const purpose of ["extraction_experiment", "model_check", "extraction_experiment", "model_check"] as const) {
+        results.push(await s.ctx.llm.completeJson(request(purpose)));
+      }
+      expect(results.map((result) => result.ok)).toEqual([true, true, false, false]);
+      expect(results[2]).toEqual({ ok: false, reason: "over_budget", latencyMs: 0 });
+      // Extraction still gets the rest of the hour.
+      expect((await s.ctx.llm.completeJson(request("extraction"))).ok).toBe(true);
+      expect((await s.ctx.llm.completeJson(request("extraction"))).ok).toBe(true);
+      expect((await s.ctx.llm.completeJson(request("extraction"))).ok).toBe(false);
+      expect(s.llm.calls.map((call) => call.purpose)).toEqual(["extraction_experiment", "model_check", "extraction", "extraction"]);
+      const [row] = await s.ctx.db.select().from(llmCallCounters);
+      expect(row?.calls).toBe(TOOLS_MAX);
+    });
+
+    it("warns once when the tools' share is reached, as for production's limits", async () => {
+      for (let i = 0; i < TOOLS_SHARE + 1; i += 1) await s.ctx.llm.completeJson(request("extraction_experiment"));
+      const warned = s.logger.entries.filter((entry) => entry.event === "llm_call_ceiling_reached").map((entry) => entry.fields);
+      // Both tool purposes share one limit, so the call that reaches it warns for each.
+      expect(warned).toEqual([
+        { purpose: "extraction_experiment", calls: TOOLS_SHARE, max_calls_per_hour: TOOLS_MAX },
+        { purpose: "model_check", calls: TOOLS_SHARE, max_calls_per_hour: TOOLS_MAX },
+      ]);
+    });
+  });
+
+  describe("everywhere else", () => {
+    let t: TestContext;
+    beforeAll(async () => {
+      t = await createTestContext({ env: { LLM_MAX_CALLS_PER_HOUR: String(TOOLS_MAX) } });
+    });
+    beforeEach(async () => {
+      await t.reset("2026-11-02T15:30:00.000Z");
+      for (const purpose of TEST_TOOL_LLM_PURPOSES) t.llm.setHandler(purpose, () => '{"ok":true}');
+    });
+    afterAll(async () => {
+      await t.close();
+    });
+
+    it("refuses every test-tool call as over_budget, before counting it or calling the provider, even on a fresh hour", async () => {
+      for (const purpose of TEST_TOOL_LLM_PURPOSES) {
+        expect(await t.ctx.llm.completeJson(request(purpose))).toEqual({ ok: false, reason: "over_budget", latencyMs: 0 });
+      }
+      expect(t.llm.calls).toEqual([]);
+      // No hour's row was opened, so production's count is untouched.
+      expect(await t.ctx.db.select().from(llmCallCounters)).toEqual([]);
+      expect(t.logger.entries.filter((entry) => entry.event === "llm_call_ceiling_reached")).toEqual([]);
+    });
+
+    it("leaves production's limits and warnings as they were", async () => {
+      t.llm.setHandler("interview_turn", () => '{"ok":true}');
+      t.llm.setHandler("extraction", () => '{"ok":true}');
+      const turns = [];
+      for (let i = 0; i < TOOLS_MAX; i += 1) turns.push((await t.ctx.llm.completeJson(request("interview_turn"))).ok);
+      expect(turns).toEqual([true, true, true, false]);
+      expect((await t.ctx.llm.completeJson(request("extraction"))).ok).toBe(true);
+      expect(t.logger.entries.filter((entry) => entry.event === "llm_call_ceiling_reached").map((entry) => entry.fields)).toEqual([
+        { purpose: "interview_turn", calls: 3, max_calls_per_hour: TOOLS_MAX },
+        { purpose: "extraction", calls: TOOLS_MAX, max_calls_per_hour: TOOLS_MAX },
+      ]);
     });
   });
 });

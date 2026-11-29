@@ -10,8 +10,9 @@ import { TestPasscodeField, TestSignInResult } from "../../_components/TestSignI
  * Email sign-in: sends a magic link and shows "check your email". The server answers the same
  * whether or not an account exists, so this always shows the same confirmation too. In the test
  * environment (`testPasscode`) it also asks for the passcode, whose answer carries the link itself.
+ * `next` (a requester page, already checked by the login page) rides along, so the link lands there.
  */
-export function EmailSignInForm({ minutesValid, testPasscode = false }: { minutesValid: number; testPasscode?: boolean }) {
+export function EmailSignInForm({ minutesValid, testPasscode = false, next }: { minutesValid: number; testPasscode?: boolean; next?: string }) {
   const [email, setEmail] = useState("");
   const [passcode, setPasscode] = useState("");
   const [sentTo, setSentTo] = useState<string | null>(null);
@@ -24,7 +25,7 @@ export function EmailSignInForm({ minutesValid, testPasscode = false }: { minute
     setPending(true);
     setError(null);
     try {
-      const body = testPasscode && passcode !== "" ? { email: address, passcode } : { email: address };
+      const body = magicLinkRequestBody({ email: address, passcode: testPasscode ? passcode : "", next });
       const answer = await api<MagicLinkResponse>("/api/auth/magic-link", { body });
       setTestSignIn(answer.testSignIn ?? null);
       setSentTo(address);
@@ -54,7 +55,7 @@ export function EmailSignInForm({ minutesValid, testPasscode = false }: { minute
   }
 
   if (sentTo !== null && testSignIn !== null) {
-    return <TestSignInResult result={testSignIn} minutesValid={minutesValid} onDone={changeEmail} />;
+    return <TestSignInResult result={testSignIn} minutesValid={minutesValid} onDone={changeEmail} next={next} />;
   }
 
   if (sentTo !== null) {
@@ -122,6 +123,18 @@ export function EmailSignInForm({ minutesValid, testPasscode = false }: { minute
 }
 
 const INVALID_EMAIL = "Enter a valid email address, like name@example.com.";
+
+/**
+ * The sign-in request: the passcode only when one was typed, `next` only when there is a page to come
+ * back to. The server checks `next` again and ignores anything else, answering the same either way.
+ */
+export function magicLinkRequestBody(input: { email: string; passcode: string; next?: string }): { email: string; passcode?: string; next?: string } {
+  return {
+    email: input.email,
+    ...(input.passcode !== "" ? { passcode: input.passcode } : {}),
+    ...(input.next ? { next: input.next } : {}),
+  };
+}
 
 /** Moves focus to the confirmation when it replaces the form, so it is announced and nobody is left on a vanished field. */
 function focusOnMount(node: HTMLElement | null) {

@@ -12,7 +12,8 @@ import { EXTRACTION_MAX_ITEMS, type ExtractionReply, type Specificity } from "./
  * the responder's words. Its replies pass the module's own validation unchanged.
  *
  * Registered as the default "extraction" handler when this file is imported (llm/fake-defaults.ts
- * does that for local development; tests import it directly).
+ * does that for local development; tests import it directly), and for "extraction_experiment" too, so
+ * the test environment's re-runs code a chat the same way.
  */
 
 interface PhraseRule {
@@ -102,3 +103,4 @@ export function fakeExtractionReply(request: LlmJsonRequest): string {
 export const fakeExtractionHandler: FakeHandler = (request) => fakeExtractionReply(request);
 
 registerDefaultFakeHandler("extraction", fakeExtractionHandler);
+registerDefaultFakeHandler("extraction_experiment", fakeExtractionHandler);

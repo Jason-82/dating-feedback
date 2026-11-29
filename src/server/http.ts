@@ -109,6 +109,19 @@ export function assertSameOrigin(request: Request, appUrl: string): void {
   throw crossSiteError(appUrl);
 }
 
+/**
+ * For a GET whose answer is a file of chat content to save: refuses a request the browser says
+ * another site started (Sec-Fetch-Site cross-site, or same-site for a neighbouring subdomain). That
+ * site can't read the file, but it could make a signed-in staff member's browser save one, and log a
+ * read they never chose. The app's own pages, an address typed in or a bookmark ("same-origin",
+ * "none"), and clients that send no Sec-Fetch-Site go through. A top-level GET carries no Origin, and
+ * the app sends no Referer, so this header is what a browser says about where it came from.
+ */
+export function assertNotFromAnotherSite(request: Request, appUrl: string): void {
+  const site = request.headers.get("sec-fetch-site");
+  if (site === "cross-site" || site === "same-site") throw crossSiteError(appUrl);
+}
+
 function crossSiteError(appUrl: string): AppError {
   return new AppError("forbidden", `Cross-site request blocked. Use the app at ${appUrl} and try again.`);
 }
@@ -175,12 +188,15 @@ export interface RouteOptions {
    * route.staging.ts, see pageExtensions in next.config.ts), so their paths reach no route there.
    */
   stagingOnly?: boolean;
+  /** Also for GET: refuses a request another site started (assertNotFromAnotherSite). For downloads of chat content. */
+  refuseOtherSites?: boolean;
 }
 
 /**
  * Wraps a route handler: resolves the AppContext (its clock up to date, see getAppContext), answers
  * 404 outside the test environment for `stagingOnly` routes, enforces the same-origin check on
- * state-changing methods (unless `skipOriginCheck`), and maps errors to JSON.
+ * state-changing methods (unless `skipOriginCheck`) and, with `refuseOtherSites`, refuses any
+ * request another site started, and maps errors to JSON.
  */
 export function route<P = Record<string, never>>(
   name: string,
@@ -192,6 +208,7 @@ export function route<P = Record<string, never>>(
     try {
       ctx = await getAppContext();
       if (options.stagingOnly && !ctx.config.staging) throw new AppError("not_found", "Not found.");
+      if (options.refuseOtherSites) assertNotFromAnotherSite(request, ctx.config.appUrl);
       if (!options.skipOriginCheck && !SAFE_METHODS.has(request.method)) assertSameOrigin(request, ctx.config.appUrl);
       const params = (await routeContext?.params) ?? ({} as P);
       return await handler(request, ctx, params);

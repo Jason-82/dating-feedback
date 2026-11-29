@@ -9,6 +9,8 @@ import { callHourOf, purgeCallCountersBefore } from "../llm/ceiling";
 import { errorFields } from "../logger";
 import { purgeExpiredRateLimits } from "../ratelimit";
 import { purgeExpiredGroupingSignals } from "../responder/grouping";
+import { recordQuietly } from "../test-recorder";
+import { emptyTestTablesOutsideTestEnvironment } from "./test-tables";
 
 /**
  * Daily maintenance (spec: Data model and retention > Retention; Architecture > Scheduled jobs):
@@ -24,6 +26,8 @@ import { purgeExpiredGroupingSignals } from "../responder/grouping";
  *   time: a jump moves their purge times forward with it (staging/time-travel.ts). An age on that
  *   clock says nothing about real time, so there the backstops below catch only what a purge time
  *   can't: rows that never got one.
+ * - Everywhere but the test environment, the last step empties the test environment's tables
+ *   (retention/test-tables.ts), which nothing there writes.
  */
 
 /** Retention periods for operational rows, which the spec leaves to the implementation. */
@@ -56,7 +60,7 @@ export interface MaintenanceCounts {
   jobsDeleted: number;
 }
 
-type StepName = "reminders" | "links" | "transcripts" | "shadows" | "excluded" | "paraphrases" | "safety" | "auth" | "jobs";
+type StepName = "reminders" | "links" | "transcripts" | "shadows" | "excluded" | "paraphrases" | "safety" | "auth" | "jobs" | "test_tables";
 
 /** Thrown after every step has run when at least one failed, so the job retries. Names steps only. */
 export class MaintenanceIncompleteError extends Error {
@@ -118,6 +122,9 @@ export async function runDailyMaintenance(ctx: AppContext, day: string): Promise
   });
   await step("jobs", async () => {
     counts.jobsDeleted = await deleteFinishedJobs(ctx, now);
+  });
+  await step("test_tables", async () => {
+    await emptyTestTablesOutsideTestEnvironment(ctx);
   });
 
   logRun(ctx, day, counts, failed);
@@ -374,8 +381,10 @@ export interface ShortLivedPurgeCounts {
  * in-process loop alike), so the keyed hashes of IP addresses, cookies and emails in the first two
  * never outlive their window by more than a tick. Each delete runs whether or not another failed; a
  * failure is logged and left for the next tick, so cleanup never stops a tick from running jobs.
+ * In the test environment its recorder then deletes what it kept about chats whose transcript is
+ * gone (recordQuietly: nothing happens elsewhere, and a fault there is logged and dropped).
  */
-export async function purgeShortLivedRows(ctx: Pick<AppContext, "db" | "clock" | "logger">): Promise<ShortLivedPurgeCounts> {
+export async function purgeShortLivedRows(ctx: Pick<AppContext, "db" | "clock" | "logger" | "testRecorder">): Promise<ShortLivedPurgeCounts> {
   const counts: ShortLivedPurgeCounts = { rateLimitBuckets: 0, groupingSignals: 0, llmCallCounters: 0 };
   const purge = async (table: keyof ShortLivedPurgeCounts, work: () => Promise<number>) => {
     try {
@@ -389,6 +398,7 @@ export async function purgeShortLivedRows(ctx: Pick<AppContext, "db" | "clock" |
   await purge("llmCallCounters", () =>
     purgeCallCountersBefore(ctx, addDays(callHourOf(ctx.clock.now()), -OPERATIONAL_RETENTION.llmCallCounterDays)),
   );
+  await recordQuietly(ctx, "purge", (recorder) => recorder.purgeExpired());
   return counts;
 }
 

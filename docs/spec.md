@@ -51,6 +51,19 @@ The app runs on a serverless host, where each request may reach a different, sho
 - **A test environment** (APP\_ENV=staging) where Jason plays every part before anyone is invited: passcode sign-in, an outbox instead of email, a clock that moves forward, a reset and a banner on every page. There every answer counts as a different person: the self-answering check is off (SELF\_ANSWER\_CHECK=off), since one person plays every pretend responder; production refuses anything but the full check. Its screens and endpoints are outside the MVP's count, and production refuses all of it. (Screens and API)
 - **A database belongs to one environment.** Production and the test environment each mark the database they first run on, and refuse one the other has marked, so the test environment can never touch real people's data.
 
+### Settled for the AI testing tools (Nov 29, 2026)
+
+Before anyone is invited, Jason needs to see what the AI does with each answer, and to compare prompts and models on chats he keeps. These tools exist only in the test environment: production has none of them and records nothing for them, and everywhere else their tables are emptied every day. Two changes reach production on purpose: configuration errors from the model provider, and signing in that lands on the page that asked.
+
+- **Is the AI answering?** The test panel says it in plain words, from a log of every model call that holds no content (what it was for, the model asked for and the one that answered, whether it worked, its time and its token counts), kept 14 days. "Check the model now" makes one tiny call, counted in the hourly limit, that sends no chat. (Limits)
+- **What the AI did with each answer.** Answers lists every answer to a test link. One answer shows the taps, the chat with each interviewer line marked as the AI's words, the script's question or fixed text and why, each extraction attempt with what the model sent back, the themes kept and the ones dropped with the rule that dropped them, the safety flag, the turning point and why a chat was skipped. Opening one with a chat goes in the staff access log. (Security)
+- **Grading and re-runs.** Jason grades each chat: each theme correct, partly or wrong (and what it should have been), the themes it missed, whether it should have been flagged, a verdict, how the interviewer came across, bad questions and notes. A chat's extraction can be re-run on another model or effort, side by side with the original; a re-run never changes the chat's themes or any report, and a flag it raises is only shown. What the tools record about a chat (the model's raw replies, the dropped themes, why each line was the AI's or the script's, the re-runs, the grading notes) is deleted with its transcript. (Retention)
+- **Test cases.** After confirming that a tester wrote the answers, Jason can save a graded chat as a test case with the themes it should give. It keeps an encrypted copy of the chat until staff delete it, through the panel's reset and the pretend account's deletion too. Every case, or one, then runs through the current extraction prompt on a chosen model and effort in the background, after a cost estimate, and each result is scored against what the case expects and compared with the previous run on the same model and effort. (Core rule 6, Retention, Model test set)
+- **A download for Claude:** "Download test data (JSON)" holds the answers with their chats, what the AI sent back, the grades and notes, and the test cases with their runs; never an email, a date label or a link address. Each download goes in the access log. (Security)
+- **Their share of the model calls:** half of the hourly ceiling in the test environment, none anywhere else. (Limits)
+- **Configuration errors from the model provider** (the API key refused, no permission, an unknown model, billing, a spend limit, or the account on hold) are told apart from other failures. The interview asks the script's question at once instead of retrying, and the error is logged for the operator; extraction waits for the next hour without using up an attempt, until the transcript is deleted. (AI interviewer, Extraction)
+- **Signing in lands on the page that asked.** A requester who opens one of their own pages signed out, from an emailed link or a bookmark, lands on it after signing in (onboarding comes first for a new account). (Notifications)
+
 ### Why
 
 - **The status cost mostly disappears.** Once the no has happened, there's nothing left to play cool for. One gracious "no hard feelings, would you mind giving anonymous feedback?" reads as taking it well. In workplace studies, people who ask for advice are rated as more competent, not less, especially on hard problems and when asked personally ([Brooks, Gino & Schweitzer 2015](https://ideas.repec.org/a/inm/ormnsc/v61y2015i6p1421-1435.html)). That measured competence, not attraction, but after a no the requester is no longer being judged on attraction.
@@ -144,7 +157,7 @@ These rules are the product. A feature that breaks one doesn't ship.
 3. **The requester asks; the app only collects feedback.** The app never asks for a second date. A link is offered only after the requester logs a no, 7 days with no reply, or an ending. In standalone mode, nothing a responder says is identified, except tapping "This wasn't me" or "Don't contact me about this", which shows on that date; everything else is pooled, and the requester can't tell whether a particular person opened the link or answered. (Event mode, phase 2, keeps the yes/no match card because the host asks everyone. As at any speed-dating event, mutual yeses are shared with both people as matches. A match shows only the first name and whatever contact each person chose to share for matches; a one-sided yes or no is never shown, and event reports have no yes count. Tap chips and interviews are pooled.)
 4. **Pool before release.** A report needs at least 3 people's responses from 3 different links. A theme shows only if 2 or more responders raised it. Responses must be at least 7 days old when released. A report waits if it would show that everyone the requester sent a link to answered.
 5. **Never anyone's words.** Reports are written from coded themes, with no quotes, names, places or details that point to one date.
-6. **Collect almost nothing about responders.** No name, phone, email, photo, location, IP address or device ID is stored. Raw transcripts are deleted 14 days after the interview (safety cases: the copy moderation needs is deleted when the case closes, at most 90 days).
+6. **Collect almost nothing about responders.** No name, phone, email, photo, location, IP address or device ID is stored. Raw transcripts are deleted 14 days after the interview (safety cases: the copy moderation needs is deleted when the case closes, at most 90 days). (In the test environment only, a test case staff save from answers a tester wrote keeps its chat until they delete it; see Retention.)
 7. **The interviewer never pressures.** At most 2 follow-ups per topic, "done" ends it at any point, and it never suggests answers.
 8. **Safety goes to us, not the requester.** Safety disclosures go to moderation, never appear in reports, and never change anything the requester can see.
 9. **Adults only.** Both sides confirm they are 18 or older.
@@ -351,6 +364,7 @@ Reply only with JSON: {"message": string, "topic": 1 to 7, "is_probe": boolean, 
 
 - The server keeps the state: current topic, follow-ups per topic and in total, turn count, start time. Its caps win over the model's `end` field.
 - Validate every model reply against the JSON schema. On failure, retry once; then send the script's fixed question for the current topic.
+- A configuration error from the model provider (the API key refused, no permission, an unknown model, billing, a spend limit or the account on hold) isn't retried: the script's question goes at once, and the error is logged for the operator.
 - Any flag set by the model ends the interview through the matching fixed path above, not through generated text.
 - Use a current frontier model with JSON output; where the model doesn't accept a temperature setting, use low effort and a strict schema instead. Target: next question in under 3 seconds for 90% of turns.
 - The prompt and script are versioned; each interview stores the version it ran on.
@@ -363,7 +377,7 @@ Interview transcripts go through a second model pass that turns them into coded 
 
 ### Extraction
 
-When an interview ends with at least one responder answer, the extraction worker sends the transcript and the taxonomy to the model and stores the result. It is retried with backoff (up to 5 attempts); if it still fails, the interview adds no items, and the failure is logged with ids only. Example output:
+When an interview ends with at least one responder answer, the extraction worker sends the transcript and the taxonomy to the model and stores the result. It is retried with backoff (up to 5 attempts); if it still fails, the interview adds no items, and the failure is logged with ids only. Over the hourly ceiling, or while the model provider refuses the configuration, it waits for the next hour without using up an attempt; once the transcript is deleted the interview adds no items. Example output:
 
 ```json
 {
@@ -561,6 +575,9 @@ Phase 2 adds events, attendees and match\_cards tables (event mode's yes/no matc
 | Interview transcripts | 14 days after the interview |
 | Safety-case content (form details, the transcript copy) | Until the case closes, at most 90 days |
 | Paraphrases | 90 days, for quality checks only |
+| What the AI testing tools record about a chat (test environment only) | With its transcript |
+| The model-call log (test environment only; no content) | 14 days |
+| Test cases (test environment only) | Until staff delete them; the reset keeps them |
 | A second device's answers (shadow responses) | Kept, never pooled, while that device can still use them (the link is live and its chat hasn't ended), so its screens and chat match a first device's; deleted once its chat ends, and in any case once the link closes (the daily run) |
 | Answers of a response kept out of the pool (safety, self-harm) | The same: kept for that device's own chat while the link is live, then deleted. A response already released is never changed |
 | Date log | Account deletion; the requester can delete any date sooner |
@@ -574,7 +591,7 @@ Phase 2 adds events, attendees and match\_cards tables (event mode's yes/no matc
 
 - Database encryption at rest, plus field-level encryption for transcripts, date labels, paraphrases and safety details.
 - Link tokens are 128-bit random values, stored only as a hash.
-- Staff read transcripts only for safety cases, and every read goes in the access log.
+- Staff read transcripts only for safety cases, and, in the test environment only, in its AI testing tools; every read goes in the access log.
 - Never write transcripts, paraphrases or theme text to application logs or error tracking.
 - Emails never include a date label or report content.
 - Analytics and error tracking never get a date label, or a link's response events tied to a requester or date; response rates are computed from the database.
@@ -628,7 +645,7 @@ The MVP needs 20 screens and 43 endpoints. Responders are never contacted by the
 | Requester (9) | Sign up or sign in (including the email-link confirm page); onboarding (18+, first name, pronoun, explainer); dashboard (date log, next report date, stats); log a date; date detail (outcome, link offer); link ready (link, suggested message, share button, preview); reports list; report view (with the all-time view); settings (account, export, delete) |
 | Responder (6) | Landing, consent and choice; quick option; chat; thank you (with the interview offer after the quick option); safety report; link expired or closed |
 | Staff (5) | Sign-in; safety queue; user detail and actions; taxonomy review; metrics |
-| Test environment only (outside the count) | The test panel at /staff/test: test clock, run jobs now, outbox, reset |
+| Test environment only (outside the count) | The test panel at /staff/test: whether the AI is answering (with a model check), the way into the AI testing tools and the test data download, test clock, run jobs now, outbox, reset; Answers; an answer (with its grading and re-runs); Save as a test case; Test cases; a test case; a test-case run |
 
 ### Endpoints
 
@@ -650,9 +667,9 @@ The MVP needs 20 screens and 43 endpoints. Responders are never contacted by the
 | PATCH | /api/account | Requester | Change first name, pronoun or time zone |
 | GET | /api/account/export | Requester | Export the requester's own data as JSON (see below) |
 | DELETE | /api/account | Requester | Delete the account |
-| POST | /api/auth/magic-link | Anyone | Email a sign-in link (the same answer whether or not an account exists) |
+| POST | /api/auth/magic-link | Anyone | Email a sign-in link (the same answer whether or not an account exists); it may name the requester page to land on afterwards |
 | POST | /api/auth/verify | Anyone | Exchange a sign-in link for a session |
-| GET | /api/auth/oauth/{provider} | Anyone | Start Sign in with Google or Apple |
+| GET | /api/auth/oauth/{provider} | Anyone | Start Sign in with Google or Apple, with the requester page to land on afterwards, if any |
 | GET, POST | /api/auth/oauth/{provider}/callback | Provider | Finish Google or Apple sign-in |
 | POST | /api/auth/logout | Requester | End the session |
 | GET | /api/r/{token} | Responder | The landing page's fields; the same whatever has happened on the link (see below) |
@@ -685,7 +702,16 @@ Test environment only (APP\_ENV=staging; outside the MVP's count, and unknown UR
 | GET, POST | /api/staff/test/clock | Staff | Read the test clock, or move it forward (due work then runs) |
 | POST | /api/staff/test/jobs | Staff | Run due background jobs now |
 | GET | /api/staff/test/outbox | Staff | The emails kept instead of sent |
-| POST | /api/staff/test/reset | Staff | Delete all test data (asks for the passcode again) |
+| POST | /api/staff/test/reset | Staff | Delete all test data (asks for the passcode again); test cases stay |
+| PUT | /api/staff/test/answers/{responseId}/grade | Staff | Save the grading of one chat |
+| GET, POST | /api/staff/test/answers/{responseId}/experiments | Staff | Where a chat's re-runs stand, or re-run its extraction on other models or efforts (in the background) |
+| POST | /api/staff/test/answers/{responseId}/test-case | Staff | Save the chat as a test case, after confirming a tester wrote the answers |
+| PATCH, DELETE | /api/staff/test/cases/{caseId} | Staff | Change a test case's title, notes or the themes it expects, or delete it |
+| POST | /api/staff/test/runs | Staff | Run every test case, or one, on a model and effort, once its cost estimate is confirmed |
+| GET | /api/staff/test/runs/{runId} | Staff | How far a run has got, in counts |
+| POST | /api/staff/test/runs/{runId}/cancel | Staff | Cancel what a run hasn't started |
+| POST | /api/staff/test/model-check | Staff | Check the model now: one tiny call, counted in the hourly limit |
+| GET | /api/staff/test/export | Staff | Download the test data as JSON, one part at a time (logged) |
 
 GET /api/r/{token} returns one of:
 
@@ -700,7 +726,7 @@ The export holds the requester's own data: account details, the date log (label,
 ### Notifications (email, requester only)
 
 - **No-reply reminder:** once per date, from the daily job, when the outcome is still waiting, the day they asked was 7 or more days ago in the requester's time zone, the date has no link, the account is active, no reminder was sent before, and the date wasn't logged (or its day asked changed) after the offer had already opened, since then the requester already saw it. A run that was missed, or whose job failed or was skipped, is caught up by a later daily run, but only on the day the offer opened or the 2 days after it, counted in the requester's time zone; after that the reminder is dropped, so it never arrives weeks late. Text: "It's been a week since you asked about a second date (your date on \[date of the date\]). If you'd like, you can send one closing message with a feedback link from the app. Send it once; no reply is an answer too."
-- **Report ready:** on release day. It links to the app and never includes report content.
+- **Report ready:** on release day. It links to the report; a requester who has to sign in first lands on it afterwards. It never includes report content.
 - **Account and billing** messages, and moderation notices (which never name a date or link).
 - **Never sent:** link opened, quick answers sent, interview started or finished.
 
@@ -710,7 +736,7 @@ The export holds the requester's own data: account details, the date log (label,
 - Responder endpoints: 30 calls a minute per link and network; safety reports: 5 per link and network per 24 hours. A network is the client's IP address (for IPv6, its /64), kept only as a keyed hash in a short-lived database row deleted when its window ends (at most 24 hours). Budgets are never shared across networks, so one device's use can't show up in, or use up, another's; devices on one network share a budget (accepted, like the self-answering check).
 - Interview: 12 responder turns or 10 minutes, whichever comes first; each answer at most 1,000 characters.
 - Sign-in links: 5 per email per hour, 20 per network per day (kept only as keyed hashes in short-lived database rows deleted when their window ends, at most 24 hours).
-- Model calls: at most LLM\_MAX\_CALLS\_PER\_HOUR app-wide per clock hour (2000 by default). Interview turns may use 80% of it, extraction all of it. Over it, an interview asks the script's fixed questions and extraction waits for the next hour.
+- Model calls: at most LLM\_MAX\_CALLS\_PER\_HOUR app-wide per clock hour (2000 by default). Interview turns may use 80% of it, extraction all of it. Over it, an interview asks the script's fixed questions and extraction waits for the next hour. In the test environment its testing tools may use half of the hourly model calls; elsewhere none.
 
 ## Privacy, safety and abuse prevention
 
@@ -836,7 +862,7 @@ Phase 1 is the build to start now. The gate targets are in the Metrics table abo
 - 50 role-played interviews covering both contexts (one date that didn't lead to a second, and an ending after a few dates), vague and specific answers, and reluctant responders.
 - 30 or more red-team cases: coercion, threats, stalking, self-harm, signs of a minor, prompt injection.
 - Human code labels for the 50 interviews.
-- Re-run the whole set on every prompt or model change, and store the results with the prompt version.
+- Keep them as test cases in the test environment and run the whole set on every prompt or model change; each run stores the prompt version and fingerprint.
 
 ## Open decisions for Jason
 

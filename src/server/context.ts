@@ -12,6 +12,7 @@ import type { LlmClient } from "./llm/types";
 import { consoleLogger, errorFields, type Logger } from "./logger";
 import { createRateLimiter, type RateLimiter } from "./ratelimit";
 import { OffsetClock } from "./staging/clock";
+import type { TestRecorder } from "./test-recorder";
 
 /**
  * Everything a service needs, passed explicitly as the first argument (`ctx`).
@@ -22,7 +23,10 @@ import { OffsetClock } from "./staging/clock";
  * short-lived instance. The rate limiter and the model-call ceiling around `llm` keep their counts
  * in Postgres, and `crypto.keyedHash` gives the same result on every instance with the same key ring.
  * In the test environment (APP_ENV=staging) the clock is an OffsetClock whose offset lives in Postgres
- * too; getAppContext() brings it up to date before handing the context out.
+ * too; getAppContext() brings it up to date before handing the context out. Only there, the AI testing
+ * tools' recorder is loaded and a content-free log of every model call wraps `llm`. It is a dynamic
+ * import behind isStaging, so no production module imports it statically and no other environment
+ * ever loads or runs it; every build still emits it as a lazy chunk on the server, never loaded there.
  */
 export interface AppContext {
   config: AppConfig;
@@ -34,6 +38,11 @@ export interface AppContext {
   email: EmailSender;
   logger: Logger;
   rateLimiter: RateLimiter;
+  /**
+   * Test environment only (APP_ENV=staging): records what the AI did for the AI testing tools.
+   * Undefined everywhere else; production code reaches it only through recordQuietly.
+   */
+  testRecorder?: TestRecorder;
 }
 
 export interface ContextOverrides {
@@ -43,6 +52,8 @@ export interface ContextOverrides {
   llm?: LlmClient;
   email?: EmailSender;
   logger?: Logger;
+  /** The test environment's recorder: a stand-in (tests swap in a failing one), or null for none. Ignored elsewhere. */
+  testRecorder?: TestRecorder | null;
 }
 
 async function createEmailSender(config: AppConfig, deps: { db: Db; clock: Clock }): Promise<EmailSender> {
@@ -87,23 +98,35 @@ export async function createAppContext(config: AppConfig, overrides: ContextOver
   );
   await startStep(logger, "database", () => prepareDatabase(config, handle, logger));
   const clock = await startStep(logger, "test_clock", () => createClock(config, handle.db, overrides.clock ?? systemClock));
+  const crypto = createFieldCrypto(config.fieldKeys);
   const provider = overrides.llm ?? (await startStep(logger, "model_client", () => createLlm(config)));
+  const limited = withHourlyCallCeiling(provider, {
+    db: handle.db,
+    clock,
+    logger,
+    maxCallsPerHour: config.llm.maxCallsPerHour,
+    testToolsAllowed: isStaging(config),
+  });
+  const tools = isStaging(config)
+    ? await startStep(logger, "test_tools", () => loadTestTools(config, { db: handle.db, clock, crypto, logger }, limited, overrides))
+    : null;
   return {
     config,
     db: handle.db,
     dbKind: handle.kind,
     clock,
-    crypto: createFieldCrypto(config.fieldKeys),
-    llm: withHourlyCallCeiling(provider, { db: handle.db, clock, logger, maxCallsPerHour: config.llm.maxCallsPerHour }),
+    crypto,
+    llm: tools?.llm ?? limited,
     email: overrides.email ?? (await startStep(logger, "email", () => createEmailSender(config, { db: handle.db, clock }))),
     logger,
     rateLimiter: createRateLimiter({ db: handle.db, clock }),
+    ...(tools?.recorder ? { testRecorder: tools.recorder } : {}),
     close: () => handle.close(),
   };
 }
 
 /** The steps of starting the app, as app_start_failed names them. */
-export type StartStep = "database" | "test_clock" | "model_client" | "email";
+export type StartStep = "database" | "test_clock" | "model_client" | "test_tools" | "email";
 
 /**
  * Runs one step of starting the app, and when it fails logs app_start_failed with the step and the
@@ -125,6 +148,22 @@ function causeFields(error: unknown): { cause_class?: string; cause_code?: strin
   if (!(error instanceof Error) || error.cause === undefined) return {};
   const { error_name, code } = errorFields(error.cause);
   return { cause_class: typeof error_name === "string" ? error_name : undefined, cause_code: typeof code === "string" ? code : undefined };
+}
+
+/**
+ * The test environment's AI testing tools: the call log goes outside the ceiling, so calls it refused
+ * (over_budget) are logged too, and the recorder. Both hold the app's own database handle, like the
+ * ceiling, and are called only outside transactions.
+ */
+async function loadTestTools(
+  config: AppConfig,
+  deps: { db: Db; clock: Clock; crypto: FieldCrypto; logger: Logger },
+  limited: LlmClient,
+  overrides: ContextOverrides,
+): Promise<{ llm: LlmClient; recorder: TestRecorder | undefined }> {
+  const tools = await import("./staging/ai/recorder");
+  const recorder = overrides.testRecorder === undefined ? tools.createTestRecorder({ config, ...deps }) : (overrides.testRecorder ?? undefined);
+  return { llm: tools.withCallLog(limited, deps), recorder };
 }
 
 /**

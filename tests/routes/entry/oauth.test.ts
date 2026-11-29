@@ -145,11 +145,14 @@ describe("GET /api/auth/oauth/{provider}", () => {
       scope: "openid email",
       code_challenge_method: "S256",
     });
-    expect(Object.keys(cookies).sort()).toEqual(["oauth_google_nonce", "oauth_google_state", "oauth_google_verifier"]);
+    expect(Object.keys(cookies).sort()).toEqual(["oauth_google_next", "oauth_google_nonce", "oauth_google_state", "oauth_google_verifier"]);
     expect(cookies.oauth_google_state).toBe(state);
     expect(cookies.oauth_google_nonce).toBe(nonce);
+    // No page to come back to was asked for, so any an earlier flow left is cleared.
+    expect(cookies.oauth_google_next).toBe("");
     for (const cookie of setCookies(res.headers)) {
-      expect(cookie.attributes).toMatchObject({ httponly: true, samesite: "Lax", path: "/api/auth/oauth/google", "max-age": "600" });
+      const maxAge = cookie.name === "oauth_google_next" ? "0" : "600";
+      expect(cookie.attributes).toMatchObject({ httponly: true, samesite: "Lax", path: "/api/auth/oauth/google", "max-age": maxAge });
     }
     expect(res.headers.get("cache-control")).toBe("no-store");
   });

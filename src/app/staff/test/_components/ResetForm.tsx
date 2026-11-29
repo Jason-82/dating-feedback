@@ -7,6 +7,11 @@ import type { TestResetResponse } from "@/lib/contracts";
 import { consoleApi } from "../../_components/console-api";
 import { errorMessage } from "../../_components/format";
 
+/** What the reset says once it's done: what went, and what stayed. */
+export const RESET_DONE_TEXT =
+  "Done: everything except staff accounts, the taxonomy and your test cases is deleted, the staff access log included, " +
+  "and the clock is back on real time. You're still signed in here.";
+
 /** Starts the test environment over. The passcode is asked for again, as the confirmation. */
 export function ResetForm() {
   const router = useRouter();
@@ -54,7 +59,7 @@ export function ResetForm() {
       <Button type="submit" variant="danger" loading={pending} className="self-start">
         Delete all test data
       </Button>
-      {done ? <Notice tone="success">Everything is deleted and the clock is back on real time. You&apos;re still signed in here.</Notice> : null}
+      {done ? <Notice tone="success">{RESET_DONE_TEXT}</Notice> : null}
     </form>
   );
 }

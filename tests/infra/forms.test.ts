@@ -10,7 +10,10 @@ import { describe, expect, it } from "vitest";
  * the body, and the page just renders again.
  */
 
-/** Forms that GET on purpose: their fields are a date range and nothing else, or none at all. */
+/**
+ * Forms that GET on purpose: their fields are a date range, or only the allowed requester page to
+ * come back to after signing in (next), or none at all.
+ */
 const GET_FORMS = new Map([
   ["src/app/staff/metrics/page.tsx", 1],
   ["src/app/login/page.tsx", 1],
