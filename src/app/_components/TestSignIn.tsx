@@ -10,6 +10,10 @@ import type { TestSignIn } from "@/lib/contracts";
  * "check your email" screen.
  */
 
+/**
+ * The field has no name, so a form submitted before the page's script runs (the forms post to their
+ * own page then) never sends the passcode: only the script reads it, and posts it as JSON.
+ */
 export function TestPasscodeField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   return (
     <Field
@@ -19,7 +23,6 @@ export function TestPasscodeField({ value, onChange }: { value: string; onChange
       {({ id, describedBy }) => (
         <TextInput
           id={id}
-          name="test-passcode"
           type="password"
           autoComplete="off"
           value={value}
@@ -36,17 +39,19 @@ const NO_LINK: Record<"not_staff" | "email_limit", string> = {
   email_limit: "This address has asked for too many sign-in links in the last hour. Try again later.",
 };
 
-/** The link from a passcode sign-in, or why there is none. */
+/** The link from a passcode sign-in, or why there is none. With `next`, the link goes on there once it has signed in. */
 export function TestSignInResult({
   result,
   minutesValid,
   onDone,
+  next,
 }: {
   result: TestSignIn;
   minutesValid: number;
   onDone: () => void;
+  next?: string;
 }) {
-  const url = result.url !== null ? ownPageUrl(result.url) : null;
+  const url = result.url !== null ? ownPageUrl(result.url, next) : null;
   return (
     <div className="flex flex-col gap-4">
       {url ? (
@@ -70,10 +75,11 @@ export function TestSignInResult({
   );
 }
 
-/** Only a link to this app is ever offered, whatever the answer says. */
-function ownPageUrl(raw: string): string | null {
+/** Only a link to this app is ever offered, whatever the answer says. `next` goes in its query; the token stays in the fragment. */
+function ownPageUrl(raw: string, next: string | undefined): string | null {
   try {
     const url = new URL(raw, window.location.href);
+    if (next) url.searchParams.set("next", next);
     return url.origin === window.location.origin ? url.href : null;
   } catch {
     return null;

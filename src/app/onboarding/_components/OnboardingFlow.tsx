@@ -81,7 +81,7 @@ export function OnboardingFlow({ initialFirstName, initialPronoun }: { initialFi
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-6">
+    <form method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-6">
       <div>
         <p className="text-sm text-muted">Step 1 of 2</p>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight">Set up your account</h1>

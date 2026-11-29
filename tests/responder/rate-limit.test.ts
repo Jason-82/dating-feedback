@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { sql } from "drizzle-orm";
 import { createSession } from "@/server/auth/sessions";
 import { DAY_MS, HOUR_MS, MINUTE_MS } from "@/server/clock";
 import type { AppContext } from "@/server/context";
 import { createFieldCrypto } from "@/server/crypto/fields";
 import { hashToken, LINK_TOKEN_BYTES, randomToken } from "@/server/crypto/tokens";
+import { rowsOf } from "@/server/db/client";
 import { safetyReports } from "@/server/db/schema";
 import { createRateLimiter, type RateLimiter } from "@/server/ratelimit";
 import { closeLink } from "@/server/responder/close";
@@ -43,9 +45,9 @@ describe("responder rate limits", () => {
     const keys: string[] = [];
     const inner = t.ctx.rateLimiter;
     const rateLimiter: RateLimiter = {
-      hit: (key, limit, windowMs) => {
+      hit: (key, limit, windowMs, options) => {
         keys.push(key);
-        return inner.hit(key, limit, windowMs);
+        return inner.hit(key, limit, windowMs, options);
       },
     };
     return { ctx: { ...t.ctx, rateLimiter }, keys };
@@ -290,7 +292,7 @@ describe("responder rate limits", () => {
     expect((await getResponderState(t.ctx, quiet.token, phone)).state).toBe("live");
   });
 
-  it("keys budgets by the token's hash and a keyed hash of the network or cookie, never the raw token, IP or cookie", async () => {
+  it("keys each budget by its name and one keyed hash: never the token, its stored hash, the IP or the cookie", async () => {
     const { ctx, keys } = withRecordedKeys();
     const link = await makeLink(t.ctx);
     const other = await makeLink(t.ctx);
@@ -304,12 +306,16 @@ describe("responder rate limits", () => {
     await getResponderState(ctx, link.token, { ip: "2001:db8:1:2::a" });
     await getResponderState(ctx, link.token, { ip: "unknown", rbCookie });
     await getResponderState(ctx, other.token, phone);
+    await getResponderState(ctx, other.token, {});
 
-    expect(keys).toHaveLength(8);
+    expect(keys).toHaveLength(9);
+    const secrets = [link.token, other.token, hashToken(link.token), hashToken(other.token), resumeToken, rbCookie, PHONE, "2001:db8", "no-network"];
     for (const key of keys) {
-      for (const raw of [link.token, other.token, resumeToken, rbCookie, PHONE, "2001:db8"]) expect(key).not.toContain(raw);
+      for (const secret of secrets) expect(key).not.toContain(secret);
+      expect(key).toMatch(/^responder(-safety)?:[A-Za-z0-9_-]{43}$/);
     }
-    const [consentKey, stateKey, quickKey, closeKey, safetyKey, ipv6Key, cookieKey, otherLinkKey] = keys as [
+    const [consentKey, stateKey, quickKey, closeKey, safetyKey, ipv6Key, cookieKey, otherLinkKey, noNetworkKey] = keys as [
+      string,
       string,
       string,
       string,
@@ -319,15 +325,35 @@ describe("responder rate limits", () => {
       string,
       string,
     ];
-    const callerPart = (key: string) => key.slice(key.lastIndexOf(":") + 1);
-    expect(consentKey.startsWith(`responder:${hashToken(link.token)}:`)).toBe(true);
+    const hashPart = (key: string) => key.slice(key.indexOf(":") + 1);
     // The phone's calls share one bucket and its safety reports another; other networks and the cookie-only caller have their own.
     expect(new Set([consentKey, stateKey, quickKey, closeKey]).size).toBe(1);
-    expect(safetyKey).toBe(`responder-safety:${hashToken(link.token)}:${callerPart(consentKey)}`);
+    expect(safetyKey.startsWith("responder-safety:")).toBe(true);
     expect(new Set([consentKey, ipv6Key, cookieKey]).size).toBe(3);
-    // The same network's keys on two links can't be matched up.
-    expect(otherLinkKey.startsWith(`responder:${hashToken(other.token)}:`)).toBe(true);
-    expect(callerPart(otherLinkKey)).not.toBe(callerPart(consentKey));
+    // Nothing pairs up one caller's call and safety buckets, or the same network's buckets on two links.
+    expect(hashPart(safetyKey)).not.toBe(hashPart(consentKey));
+    expect(hashPart(otherLinkKey)).not.toBe(hashPart(consentKey));
+    // The shared bucket of a link's callers without a usable IP is a keyed hash too, one per link.
+    expect(noNetworkKey).not.toBe(otherLinkKey);
+  });
+
+  it("stores no bucket that can be matched to its link: a landing view leaves nothing that joins to requests", async () => {
+    const viewed = await makeLink(t.ctx);
+    await makeLink(t.ctx);
+    // Two people on two networks open the landing page; nobody consents or answers.
+    await resolveLink(t.ctx, viewed.token, { ip: "203.0.113.7" });
+    await resolveLink(t.ctx, viewed.token, { ip: PHONE });
+    await resolveLink(t.ctx, viewed.token, { ip: PHONE });
+    await fileSafetyReport(t.ctx, viewed.token, { ip: PHONE }, { category: "other" });
+
+    const buckets = rowsOf<{ key: string }>(await t.ctx.db.execute(sql`select key from rate_limit_buckets`));
+    expect(buckets).toHaveLength(3);
+    const joined = rowsOf<{ id: string }>(
+      await t.ctx.db.execute(sql`
+        select r.id from requests r join rate_limit_buckets b on position(r.token_hash in b.key) > 0
+      `),
+    );
+    expect(joined).toEqual([]);
   });
 
   it("takes at most 5 safety reports per link and network per 24 hours", async () => {

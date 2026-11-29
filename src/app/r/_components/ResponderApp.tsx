@@ -7,6 +7,7 @@ import type { ChatMessage, ResponderState } from "@/lib/contracts";
 import { CONSENT_VERSION } from "@/lib/copy";
 import { Chat } from "./Chat";
 import { FlowProvider, type Flow } from "./flow";
+import { inactiveScreenFor } from "./inactive";
 import { Landing, type LandingBusy } from "./Landing";
 import { QuickFlow } from "./QuickFlow";
 import { SafetyScreen } from "./SafetyForm";
@@ -64,14 +65,15 @@ function LiveApp({ token, link, appName }: { token: string | null; link: LiveSta
 
   /**
    * The message for a failed call, after any move it calls for: a link that closed or expired
-   * meanwhile shows that page; a device without its 18+ step goes back to the landing; a conflict
-   * (this device already did that) reloads the device's own progress from the server.
+   * meanwhile shows that page (the refusal says which); a device without its 18+ step goes back to
+   * the landing; a conflict (this device already did that) reloads the device's own progress from
+   * the server.
    */
   const fail = useCallback(
     (failure: unknown): string | null => {
       if (!(failure instanceof ApiError)) return GENERIC_ERROR;
       if (failure.code === "gone") {
-        go(Date.now() >= Date.parse(link.expiresAt) ? "expired" : "closed");
+        go(inactiveScreenFor(failure.details, link.expiresAt, Date.now()));
         return null;
       }
       if (failure.code === "unauthorized") {

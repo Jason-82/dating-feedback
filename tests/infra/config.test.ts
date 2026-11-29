@@ -31,21 +31,65 @@ const PRODUCTION = {
 const PEM = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUQ\n-----END CERTIFICATE-----\n";
 
 describe("config: the database", () => {
-  it("uses DATABASE_URL, else the Supabase–Vercel integration's POSTGRES_URL, else the embedded database", () => {
-    expect(loadDatabaseConfig({ DATABASE_URL: OWN, POSTGRES_URL: RUNTIME }).databaseUrl).toBe(OWN);
-    expect(loadDatabaseConfig({ POSTGRES_URL: RUNTIME }).databaseUrl).toBe(RUNTIME);
-    expect(loadDatabaseConfig({ DATABASE_URL: "  ", POSTGRES_URL: RUNTIME }).databaseUrl).toBe(RUNTIME);
+  it("uses DATABASE_URL, else (in production and staging) the Supabase–Vercel integration's POSTGRES_URL, else the embedded database", () => {
+    for (const APP_ENV of ["production", "staging"]) {
+      expect(loadDatabaseConfig({ APP_ENV, DATABASE_URL: OWN, POSTGRES_URL: RUNTIME }).databaseUrl).toBe(OWN);
+      expect(loadDatabaseConfig({ APP_ENV, POSTGRES_URL: RUNTIME }).databaseUrl).toBe(RUNTIME);
+      expect(loadDatabaseConfig({ APP_ENV, DATABASE_URL: "  ", POSTGRES_URL: RUNTIME }).databaseUrl).toBe(RUNTIME);
+      expect(loadDatabaseConfig({ APP_ENV }).databaseUrl).toBeNull();
+    }
     expect(loadDatabaseConfig({}).databaseUrl).toBeNull();
   });
 
-  it("migrates through DATABASE_MIGRATION_URL, else POSTGRES_URL_NON_POOLING, else the runtime URL", () => {
-    expect(loadDatabaseConfig({ POSTGRES_URL: RUNTIME, POSTGRES_URL_NON_POOLING: SESSION, DATABASE_MIGRATION_URL: OWN_MIGRATION }).databaseMigrationUrl).toBe(
-      OWN_MIGRATION,
-    );
-    expect(loadDatabaseConfig({ POSTGRES_URL: RUNTIME, POSTGRES_URL_NON_POOLING: SESSION }).databaseMigrationUrl).toBe(SESSION);
-    expect(loadDatabaseConfig({ POSTGRES_URL: RUNTIME }).databaseMigrationUrl).toBe(RUNTIME);
+  it("migrates through DATABASE_MIGRATION_URL, else (in production and staging) POSTGRES_URL_NON_POOLING, else the runtime URL", () => {
+    const deployed = { APP_ENV: "production" };
+    expect(
+      loadDatabaseConfig({ ...deployed, POSTGRES_URL: RUNTIME, POSTGRES_URL_NON_POOLING: SESSION, DATABASE_MIGRATION_URL: OWN_MIGRATION }).databaseMigrationUrl,
+    ).toBe(OWN_MIGRATION);
+    expect(loadDatabaseConfig({ ...deployed, POSTGRES_URL: RUNTIME, POSTGRES_URL_NON_POOLING: SESSION }).databaseMigrationUrl).toBe(SESSION);
+    expect(loadDatabaseConfig({ ...deployed, POSTGRES_URL: RUNTIME }).databaseMigrationUrl).toBe(RUNTIME);
+    expect(loadDatabaseConfig({ APP_ENV: "staging", POSTGRES_URL: RUNTIME, POSTGRES_URL_NON_POOLING: SESSION }).databaseMigrationUrl).toBe(SESSION);
     expect(loadDatabaseConfig({ DATABASE_URL: OWN }).databaseMigrationUrl).toBe(OWN);
+    expect(loadDatabaseConfig({ DATABASE_URL: OWN, DATABASE_MIGRATION_URL: OWN_MIGRATION }).databaseMigrationUrl).toBe(OWN_MIGRATION);
     expect(loadDatabaseConfig({}).databaseMigrationUrl).toBeNull();
+  });
+
+  it("never reads the integration's names in development or test, where a .env.local from `vercel env pull` may hold them", () => {
+    for (const env of [{}, { APP_ENV: "development" }, { APP_ENV: "test" }, { NODE_ENV: "development" }, { NODE_ENV: "test" }]) {
+      const integration = { POSTGRES_URL: RUNTIME, POSTGRES_URL_NON_POOLING: SESSION };
+      expect(loadDatabaseConfig({ ...env, ...integration })).toMatchObject({ databaseUrl: null, databaseMigrationUrl: null });
+      expect(loadDatabaseConfig({ ...env, ...integration, DATABASE_URL: OWN })).toMatchObject({ databaseUrl: OWN, databaseMigrationUrl: OWN });
+      // Not read, so not checked either.
+      expect(() => loadDatabaseConfig({ ...env, POSTGRES_URL: "secret-password", POSTGRES_URL_NON_POOLING: "secret-password" })).not.toThrow();
+    }
+    expect(loadConfig({ APP_ENV: "development", POSTGRES_URL: RUNTIME, POSTGRES_URL_NON_POOLING: SESSION })).toMatchObject({
+      databaseUrl: null,
+      databaseMigrationUrl: null,
+      runJobsInProcess: true,
+    });
+  });
+
+  it("treats a Vercel build machine, which sets neither APP_ENV nor NODE_ENV, as production, as Vercel runs the app", () => {
+    expect(loadDatabaseConfig({ VERCEL: "1", POSTGRES_URL: RUNTIME, POSTGRES_URL_NON_POOLING: SESSION })).toMatchObject({
+      env: "production",
+      databaseUrl: RUNTIME,
+      databaseMigrationUrl: SESSION,
+    });
+    expect(loadDatabaseConfig({ VERCEL: "1", APP_ENV: "staging" }).env).toBe("staging");
+    // Next sets NODE_ENV in every process it starts: `npm run dev` over a pulled .env.local stays development.
+    expect(loadDatabaseConfig({ VERCEL: "1", NODE_ENV: "development", POSTGRES_URL: RUNTIME })).toMatchObject({ env: "development", databaseUrl: null });
+    expect(loadDatabaseConfig({ VERCEL: "1", NODE_ENV: "production" }).env).toBe("production");
+    expect(loadDatabaseConfig({ NODE_ENV: "production" }).env).toBe("production");
+    expect(loadDatabaseConfig({}).env).toBe("development");
+    // Vercel's own builds say production or preview, when they say anything.
+    for (const VERCEL_ENV of ["production", "preview"]) expect(loadDatabaseConfig({ VERCEL: "1", VERCEL_ENV }).env).toBe("production");
+  });
+
+  it("treats a shell that exported a pulled .env.local as development: it says VERCEL_ENV=development", () => {
+    // What `vercel env pull` writes, with no APP_ENV: a script run under it claims nothing, and reads no integration URL.
+    const pulled = { VERCEL: "1", VERCEL_ENV: "development", POSTGRES_URL: RUNTIME, POSTGRES_URL_NON_POOLING: SESSION };
+    expect(loadDatabaseConfig(pulled)).toMatchObject({ env: "development", databaseUrl: null, databaseMigrationUrl: null });
+    expect(loadDatabaseConfig({ ...pulled, APP_ENV: "production" })).toMatchObject({ env: "production", databaseUrl: RUNTIME, databaseMigrationUrl: SESSION });
   });
 
   it("gives the app the same URLs as the scripts", () => {
@@ -65,8 +109,10 @@ describe("config: the database", () => {
   it("requires a database in production, and on Vercel whatever the environment", () => {
     expect(() => loadConfig({ ...PRODUCTION, DATABASE_URL: undefined })).toThrow("DATABASE_URL (or POSTGRES_URL) is required in production");
     expect(loadConfig({ ...PRODUCTION, DATABASE_URL: undefined, POSTGRES_URL: RUNTIME }).databaseUrl).toBe(RUNTIME);
-    expect(() => loadConfig({ APP_ENV: "development", VERCEL: "1" })).toThrow("DATABASE_URL (or POSTGRES_URL) is required on Vercel");
-    expect(loadConfig({ APP_ENV: "development", VERCEL: "1", POSTGRES_URL: RUNTIME }).databaseUrl).toBe(RUNTIME);
+    expect(() => loadConfig({ APP_ENV: "development", VERCEL: "1" })).toThrow("DATABASE_URL is required on Vercel (VERCEL is set, and this is development)");
+    // Development reads no POSTGRES_URL there either: a local server over a pulled .env.local stops here.
+    expect(() => loadConfig({ APP_ENV: "development", VERCEL: "1", POSTGRES_URL: RUNTIME })).toThrow("DATABASE_URL is required on Vercel");
+    expect(loadConfig({ APP_ENV: "development", VERCEL: "1", DATABASE_URL: OWN }).databaseUrl).toBe(OWN);
   });
 
   it("refuses a URL that isn't postgres://, naming the variable but never its value", () => {
@@ -78,7 +124,7 @@ describe("config: the database", () => {
     ] as const) {
       let message = "";
       try {
-        loadDatabaseConfig({ [name]: value });
+        loadDatabaseConfig({ APP_ENV: "production", [name]: value });
       } catch (error) {
         message = (error as Error).message;
       }
@@ -98,8 +144,10 @@ describe("config: model calls and the self-answering check", () => {
   it(`caps model calls at ${DEFAULT_MAX_LLM_CALLS_PER_HOUR} an hour unless LLM_MAX_CALLS_PER_HOUR says otherwise`, () => {
     expect(loadConfig({}).llm.maxCallsPerHour).toBe(2000);
     expect(loadConfig({ LLM_MAX_CALLS_PER_HOUR: "150" }).llm.maxCallsPerHour).toBe(150);
-    for (const bad of ["0", "-5", "1.5", "lots"]) {
-      expect(() => loadConfig({ LLM_MAX_CALLS_PER_HOUR: bad })).toThrow("LLM_MAX_CALLS_PER_HOUR must be a whole number >= 1");
+    expect(loadConfig({ LLM_MAX_CALLS_PER_HOUR: "2" }).llm.maxCallsPerHour).toBe(2);
+    // 1 would leave extraction nothing: interview turns always get at least one call an hour.
+    for (const bad of ["1", "0", "-5", "1.5", "lots"]) {
+      expect(() => loadConfig({ LLM_MAX_CALLS_PER_HOUR: bad })).toThrow("LLM_MAX_CALLS_PER_HOUR must be a whole number >= 2");
     }
   });
 
@@ -111,13 +159,17 @@ describe("config: model calls and the self-answering check", () => {
     }
   });
 
-  it("uses the network signal unless GROUPING_USE_NETWORK=false, which production refuses", () => {
-    expect(loadConfig({}).grouping.useNetworkSignal).toBe(true);
-    expect(loadConfig({ GROUPING_USE_NETWORK: "true" }).grouping.useNetworkSignal).toBe(true);
-    expect(loadConfig({ GROUPING_USE_NETWORK: "false" }).grouping.useNetworkSignal).toBe(false);
-    expect(loadConfig(PRODUCTION).grouping.useNetworkSignal).toBe(true);
-    expect(() => loadConfig({ ...PRODUCTION, GROUPING_USE_NETWORK: "false" })).toThrow("GROUPING_USE_NETWORK can't be turned off in production");
-    expect(() => loadConfig({ GROUPING_USE_NETWORK: "no" })).toThrow("GROUPING_USE_NETWORK must be true or false");
+  it("checks self-answering by browser and network unless SELF_ANSWER_CHECK says otherwise, which production refuses", () => {
+    expect(loadConfig({}).selfAnswerCheck).toBe("full");
+    for (const value of ["full", "browser", "off"] as const) expect(loadConfig({ SELF_ANSWER_CHECK: value }).selfAnswerCheck).toBe(value);
+    expect(loadConfig(PRODUCTION).selfAnswerCheck).toBe("full");
+    expect(loadConfig({ ...PRODUCTION, SELF_ANSWER_CHECK: "full" }).selfAnswerCheck).toBe("full");
+    for (const value of ["browser", "off"]) {
+      expect(() => loadConfig({ ...PRODUCTION, SELF_ANSWER_CHECK: value })).toThrow("SELF_ANSWER_CHECK must be full in production");
+    }
+    expect(() => loadConfig({ SELF_ANSWER_CHECK: "network" })).toThrow("SELF_ANSWER_CHECK must be one of full, browser, off");
+    // The variable it replaced, from the same unreleased work, does nothing now.
+    expect(loadConfig({ GROUPING_USE_NETWORK: "false" }).selfAnswerCheck).toBe("full");
   });
 });
 
@@ -125,14 +177,14 @@ describe("config: where jobs run", () => {
   it("runs them in the web process only with the embedded database, unless RUN_JOBS_IN_PROCESS says otherwise", () => {
     expect(loadConfig({ APP_ENV: "development" }).runJobsInProcess).toBe(true);
     expect(loadConfig({ APP_ENV: "development", DATABASE_URL: OWN }).runJobsInProcess).toBe(false);
-    expect(loadConfig({ APP_ENV: "development", POSTGRES_URL: RUNTIME }).runJobsInProcess).toBe(false);
     expect(loadConfig({ APP_ENV: "development", DATABASE_URL: OWN, RUN_JOBS_IN_PROCESS: "true" }).runJobsInProcess).toBe(true);
     expect(loadConfig({ APP_ENV: "test" }).runJobsInProcess).toBe(false);
+    expect(loadConfig({ ...PRODUCTION, DATABASE_URL: undefined, POSTGRES_URL: RUNTIME }).runJobsInProcess).toBe(false);
   });
 
   it("never runs them in the web process on Vercel, whatever RUN_JOBS_IN_PROCESS says", () => {
-    expect(loadConfig({ APP_ENV: "development", VERCEL: "1", POSTGRES_URL: RUNTIME }).runJobsInProcess).toBe(false);
-    expect(loadConfig({ APP_ENV: "development", VERCEL: "1", POSTGRES_URL: RUNTIME, RUN_JOBS_IN_PROCESS: "true" }).runJobsInProcess).toBe(false);
+    expect(loadConfig({ APP_ENV: "development", VERCEL: "1", DATABASE_URL: OWN }).runJobsInProcess).toBe(false);
+    expect(loadConfig({ APP_ENV: "development", VERCEL: "1", DATABASE_URL: OWN, RUN_JOBS_IN_PROCESS: "true" }).runJobsInProcess).toBe(false);
     expect(loadConfig({ ...PRODUCTION, VERCEL: "1", RUN_JOBS_IN_PROCESS: "true" }).runJobsInProcess).toBe(false);
   });
 });
@@ -155,7 +207,7 @@ describe("config: the test environment (APP_ENV=staging)", () => {
       env: "staging",
       email: { provider: "outbox" },
       llm: { provider: "anthropic" },
-      grouping: { useNetworkSignal: false },
+      selfAnswerCheck: "off",
       linksPer30Days: TEST_ENVIRONMENT_LINKS_PER_30_DAYS,
       staging: { passcode: "long enough passcode", staffEmails: [] },
       runJobsInProcess: false,
@@ -208,9 +260,9 @@ describe("config: the test environment (APP_ENV=staging)", () => {
     expect(message).toBe("STAFF_EMAILS must be a comma-separated list of email addresses");
   });
 
-  it("leaves the network signal off unless GROUPING_USE_NETWORK=true turns it back on", () => {
-    expect(loadConfig({ ...STAGING, GROUPING_USE_NETWORK: "true" }).grouping.useNetworkSignal).toBe(true);
-    expect(loadConfig({ ...STAGING, GROUPING_USE_NETWORK: "false" }).grouping.useNetworkSignal).toBe(false);
+  it("leaves the self-answering check off, every answer a different person, unless SELF_ANSWER_CHECK turns it back on", () => {
+    expect(loadConfig(STAGING).selfAnswerCheck).toBe("off");
+    for (const value of ["full", "browser", "off"] as const) expect(loadConfig({ ...STAGING, SELF_ANSWER_CHECK: value }).selfAnswerCheck).toBe(value);
   });
 
   it("can be recognized from APP_ENV alone, without throwing, for the banner and the migration script", () => {
@@ -234,7 +286,7 @@ describe("config: production refuses the test environment's pieces", () => {
 
   it("gets none of the test environment's settings", () => {
     const config = loadConfig({ ...PRODUCTION, STAFF_EMAILS: "jason@example.com" });
-    expect(config).toMatchObject({ env: "production", staging: null, linksPer30Days: LINKS_PER_30_DAYS, grouping: { useNetworkSignal: true } });
+    expect(config).toMatchObject({ env: "production", staging: null, linksPer30Days: LINKS_PER_30_DAYS, selfAnswerCheck: "full" });
     expect(isDeployed(config)).toBe(true);
     expect(isStaging(config)).toBe(false);
   });
@@ -253,7 +305,7 @@ describe("config: production refuses the test environment's pieces", () => {
       llm: { provider: "fake" },
       cronSecret: null,
       linksPer30Days: LINKS_PER_30_DAYS,
-      grouping: { useNetworkSignal: true },
+      selfAnswerCheck: "full",
     });
     expect(isDeployed(config)).toBe(false);
     expect(cookiesAreSecure({ config })).toBe(false);

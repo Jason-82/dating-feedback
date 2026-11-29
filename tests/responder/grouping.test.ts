@@ -267,30 +267,49 @@ describe("grouping: the same browser or network answering several of one request
     expect(await answer(third, { rbCookie: browser }, rotated)).toBeNull();
   });
 
-  it("uses only the browser cookie when the network signal is switched off", async () => {
-    const browserOnly = await createTestContext({ env: { GROUPING_USE_NETWORK: "false" } });
+  /**
+   * Answers new links of one requester, in turn, with these signals, in a context made with
+   * SELF_ANSWER_CHECK=`check`. Returns each link's group id once all have answered, and how many
+   * signals are remembered.
+   */
+  async function groupsUnderCheck(check: "browser" | "off", answers: { rbCookie: string; ip: string }[]) {
+    const other = await createTestContext({ env: { SELF_ANSWER_CHECK: check } });
     try {
-      const ip = "198.51.100.88";
-      const first = await makeLink(browserOnly.ctx);
-      const answerOn = async (link: TestLink, rbCookie: string) => {
-        const resumeToken = await consent(browserOnly.ctx, link.token);
-        await submitQuick(browserOnly.ctx, link.token, { resumeToken, rbCookie, ip }, QUICK);
-        const [row] = await browserOnly.ctx.db
-          .select({ groupId: responses.responderGroupId })
-          .from(responses)
-          .where(and(eq(responses.requestId, link.requestId), eq(responses.isShadow, false)));
-        return row?.groupId ?? null;
-      };
-      const browser = rb();
-      await answerOn(first, browser);
-      // Same network, new browser: a separate responder, as one person's pretend responders need.
-      expect(await answerOn(await makeLink(browserOnly.ctx, { requesterId: first.requesterId }), rb())).toBeNull();
-      // Same browser: still one responder.
-      expect(await answerOn(await makeLink(browserOnly.ctx, { requesterId: first.requesterId }), browser)).toMatch(UUID);
-      expect(await browserOnly.ctx.db.select().from(groupingSignals)).toHaveLength(3);
+      const first = await makeLink(other.ctx);
+      const links: TestLink[] = [];
+      for (const signals of answers) {
+        const link = links.length === 0 ? first : await makeLink(other.ctx, { requesterId: first.requesterId });
+        const resumeToken = await consent(other.ctx, link.token);
+        await submitQuick(other.ctx, link.token, { resumeToken, ...signals }, QUICK);
+        links.push(link);
+      }
+      const rows = await other.ctx.db
+        .select({ requestId: responses.requestId, groupId: responses.responderGroupId })
+        .from(responses)
+        .where(and(eq(responses.userId, first.requesterId), eq(responses.isShadow, false)));
+      const groups = links.map((link) => rows.find((row) => row.requestId === link.requestId)?.groupId ?? null);
+      return { groups, signalRows: (await other.ctx.db.select().from(groupingSignals)).length };
     } finally {
-      await browserOnly.close();
+      await other.close();
     }
+  }
+
+  it("uses only the browser cookie with SELF_ANSWER_CHECK=browser", async () => {
+    const ip = "198.51.100.88";
+    const browser = rb();
+    // Same network, new browser: a separate responder. Same browser: still one responder.
+    const { groups, signalRows } = await groupsUnderCheck("browser", [{ rbCookie: browser, ip }, { rbCookie: rb(), ip }, { rbCookie: browser, ip }]);
+    expect(groups[1]).toBeNull();
+    expect(groups[2]).toMatch(UUID);
+    expect(groups[0]).toBe(groups[2]);
+    expect(signalRows).toBe(3);
+  });
+
+  it("groups nothing and remembers nothing with SELF_ANSWER_CHECK=off: every answer is a different person", async () => {
+    const same = { rbCookie: rb(), ip: "198.51.100.89" };
+    const { groups, signalRows } = await groupsUnderCheck("off", [same, same, same]);
+    expect(groups).toEqual([null, null, null]);
+    expect(signalRows).toBe(0);
   });
 
   it("counts an IPv6 /64 as one network, an IPv4-mapped address as its IPv4 one, and a malformed address as none", async () => {

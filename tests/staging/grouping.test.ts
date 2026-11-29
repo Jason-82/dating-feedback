@@ -2,15 +2,16 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import type { AppContext } from "@/server/context";
 import { randomToken } from "@/server/crypto/tokens";
-import { responses } from "@/server/db/schema";
+import { groupingSignals, responses } from "@/server/db/schema";
 import { submitQuick } from "@/server/responder/quick";
 import { createStagingTestContext, createTestContext, type StagingTestContext, type TestContext } from "../helpers/context";
 import { consent, makeLink, QUICK, type TestLink } from "../responder/support";
 
 /**
- * The self-answering check in the test environment: one person answers as many pretend people, each
- * in a fresh private window, all from one network. The network signal is off there, so each window
- * counts as its own responder, while answering twice from one window still counts once.
+ * The self-answering check in the test environment: one person answers as every pretend person, from
+ * one network, and the private windows of Chrome, Edge and Firefox share one cookie jar while any of
+ * them is open. So the check is off there (SELF_ANSWER_CHECK=off): every answer counts as a
+ * different person, and nothing is remembered.
  */
 
 const ONE_NETWORK = "203.0.113.50";
@@ -50,8 +51,8 @@ describe("grouping in the test environment", () => {
     await t.close();
   });
 
-  it("leaves the network signal off", () => {
-    expect(t.ctx.config.grouping.useNetworkSignal).toBe(false);
+  it("turns the check off", () => {
+    expect(t.ctx.config.selfAnswerCheck).toBe("off");
   });
 
   it("counts each private window on one network as its own person", async () => {
@@ -59,7 +60,24 @@ describe("grouping in the test environment", () => {
     expect(await responderCount(t.ctx, requesterId)).toBe(3);
   });
 
-  it("still counts one window answering several links as one person", async () => {
+  it("counts private windows sharing one cookie jar as different people too, and remembers nothing", async () => {
+    const sharedJar = browser();
+    const requesterId = await answerThreeLinks(t.ctx, [sharedJar, sharedJar, sharedJar]);
+    expect(await responderCount(t.ctx, requesterId)).toBe(3);
+    expect(await t.ctx.db.select().from(groupingSignals)).toEqual([]);
+  });
+});
+
+describe("grouping in the test environment with SELF_ANSWER_CHECK=browser", () => {
+  let t: StagingTestContext;
+  beforeAll(async () => {
+    t = await createStagingTestContext({ env: { SELF_ANSWER_CHECK: "browser" } });
+  });
+  afterAll(async () => {
+    await t.close();
+  });
+
+  it("counts one browser's answers as one person, whatever the network", async () => {
     const same = browser();
     const requesterId = await answerThreeLinks(t.ctx, [same, same, browser()]);
     expect(await responderCount(t.ctx, requesterId)).toBe(2);
@@ -76,7 +94,7 @@ describe("grouping anywhere else", () => {
   });
 
   it("counts the same network as one person, whatever the browser", async () => {
-    expect(other.ctx.config.grouping.useNetworkSignal).toBe(true);
+    expect(other.ctx.config.selfAnswerCheck).toBe("full");
     const requesterId = await answerThreeLinks(other.ctx, [browser(), browser(), browser()]);
     expect(await responderCount(other.ctx, requesterId)).toBe(1);
   });

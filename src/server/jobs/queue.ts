@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, sql } from "drizzle-orm";
-import type { Clock } from "../clock";
+import { and, eq, sql, type SQL } from "drizzle-orm";
+import { realNow, type Clock } from "../clock";
 import { rowsOf, type Db } from "../db/client";
 import { jobs } from "../db/schema";
+import { JOB_LOCK_TIMEOUT_MS } from "./limits";
 
 /**
  * A small Postgres-backed job queue (spec: "A queue plus scheduled workers"; Postgres is the only
@@ -87,21 +88,31 @@ export async function enqueueJob(
 
 /**
  * Claims up to `limit` due jobs. A job stuck in "running" longer than `lockTimeoutMs` (a crashed
- * worker) is claimed again. Each claim increments `attempts`.
+ * worker; JOB_LOCK_TIMEOUT_MS unless the caller says otherwise) is claimed again. Each claim
+ * increments `attempts`, which tells one claim from the next (see stillClaimed).
+ *
+ * A job is due by the app's clock, but its lock is taken and judged on real time (realNow), so in the
+ * test environment a jump never makes a job another runner is working on look like a crashed one's.
+ * A lock more than `lockTimeoutMs` in the future is taken over too: no runner writes one now, but
+ * locks followed the test environment's clock before they moved to real time, so a runner that
+ * crashed back then left its job locked in test time, which could be weeks ahead.
  */
 export async function claimDueJobs(
   deps: QueueDeps,
   options: { limit: number; lockTimeoutMs?: number },
 ): Promise<JobRecord[]> {
   const now = deps.clock.now();
-  const staleBefore = new Date(now.getTime() - (options.lockTimeoutMs ?? 5 * 60_000));
+  const lockedAt = realNow(deps.clock);
+  const lockTimeoutMs = options.lockTimeoutMs ?? JOB_LOCK_TIMEOUT_MS;
+  const staleBefore = new Date(lockedAt.getTime() - lockTimeoutMs);
+  const impossibleAfter = new Date(lockedAt.getTime() + lockTimeoutMs);
   const result = await deps.db.execute(sql`
     update ${jobs}
-    set status = 'running', locked_at = ${now}, attempts = ${jobs.attempts} + 1
+    set status = 'running', locked_at = ${lockedAt}, attempts = ${jobs.attempts} + 1
     where ${jobs.id} in (
       select ${jobs.id} from ${jobs}
       where (${jobs.status} = 'queued' and ${jobs.runAt} <= ${now})
-         or (${jobs.status} = 'running' and ${jobs.lockedAt} < ${staleBefore})
+         or (${jobs.status} = 'running' and (${jobs.lockedAt} < ${staleBefore} or ${jobs.lockedAt} > ${impossibleAfter}))
       order by ${jobs.runAt}
       limit ${options.limit}
       for update skip locked
@@ -128,39 +139,63 @@ export async function claimDueJobs(
   }));
 }
 
-export async function completeJob(deps: QueueDeps, jobId: string): Promise<void> {
-  await deps.db
+/**
+ * The job's row while it is still this claim's: running, on the attempt the claim counted. Another
+ * runner's takeover counts a new attempt and a test-environment reset deletes the row, so a runner
+ * that lost its claim matches nothing and can't overwrite what the job's new owner records.
+ */
+function stillClaimed(job: JobRecord): SQL | undefined {
+  return and(eq(jobs.id, job.id), eq(jobs.status, "running"), eq(jobs.attempts, job.attempts));
+}
+
+/** Marks the job done. False if the claim was lost: nothing was written. */
+export async function completeJob(deps: QueueDeps, job: JobRecord): Promise<boolean> {
+  const updated = await deps.db
     .update(jobs)
     .set({ status: "done", finishedAt: deps.clock.now(), lockedAt: null, lastError: null })
-    .where(and(eq(jobs.id, jobId), eq(jobs.status, "running")));
+    .where(stillClaimed(job))
+    .returning({ id: jobs.id });
+  return updated.length > 0;
 }
 
 /**
  * Queues a running job again for `runAt` and gives back the attempt its claim counted: a deferral
  * (the work can't run yet) isn't a failure, so it must never bring the job closer to failing for good.
+ * False if the claim was lost: nothing was written.
  */
-export async function deferJob(deps: QueueDeps, job: JobRecord, runAt: Date): Promise<void> {
-  await deps.db
+export async function deferJob(deps: QueueDeps, job: JobRecord, runAt: Date): Promise<boolean> {
+  const updated = await deps.db
     .update(jobs)
     .set({ status: "queued", runAt, lockedAt: null, attempts: sql`greatest(${jobs.attempts} - 1, 0)` })
-    .where(and(eq(jobs.id, job.id), eq(jobs.status, "running")));
+    .where(stillClaimed(job))
+    .returning({ id: jobs.id });
+  return updated.length > 0;
 }
 
-/** Records a failure: retries with exponential backoff (30 s, 2 min, 8 min, ...) until maxAttempts. */
-export async function failJob(deps: QueueDeps, job: JobRecord, errorCode: string): Promise<"retrying" | "failed"> {
+/**
+ * Records a failure: retries with exponential backoff (30 s, 2 min, 8 min, ...) until maxAttempts,
+ * or fails the job for good at once when `final` says no retry could succeed. "claim_lost" if the
+ * claim was lost: nothing was written, so a job another runner finished is never queued again.
+ */
+export async function failJob(
+  deps: QueueDeps,
+  job: JobRecord,
+  errorCode: string,
+  options: { final?: boolean } = {},
+): Promise<"retrying" | "failed" | "claim_lost"> {
   const now = deps.clock.now();
   const safeCode = errorCode.replace(/[^A-Za-z0-9_.:-]/g, "").slice(0, 80) || "Error";
-  if (job.attempts >= job.maxAttempts) {
-    await deps.db
-      .update(jobs)
-      .set({ status: "failed", finishedAt: now, lockedAt: null, lastError: safeCode })
-      .where(eq(jobs.id, job.id));
-    return "failed";
-  }
+  const final = options.final === true || job.attempts >= job.maxAttempts;
   const delayMs = 30_000 * 4 ** Math.max(0, job.attempts - 1);
-  await deps.db
+  const updated = await deps.db
     .update(jobs)
-    .set({ status: "queued", runAt: new Date(now.getTime() + delayMs), lockedAt: null, lastError: safeCode })
-    .where(eq(jobs.id, job.id));
-  return "retrying";
+    .set(
+      final
+        ? { status: "failed", finishedAt: now, lockedAt: null, lastError: safeCode }
+        : { status: "queued", runAt: new Date(now.getTime() + delayMs), lockedAt: null, lastError: safeCode },
+    )
+    .where(stillClaimed(job))
+    .returning({ id: jobs.id });
+  if (updated.length === 0) return "claim_lost";
+  return final ? "failed" : "retrying";
 }

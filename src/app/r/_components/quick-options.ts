@@ -83,7 +83,12 @@ export function togglePick(picks: readonly string[], code: string, max: number):
   return picks.length >= max ? [...picks] : [...picks, code];
 }
 
-/** The quick option's steps for a link: "when" is left out entirely for an ending. */
-export function stepCount(context: ResponderContext): number {
-  return context === "ended_after_dates" ? 2 : 3;
+/**
+ * The quick option's steps, as far as the picks so far tell: "when" is left out entirely for an
+ * ending, and from step 2 on it counts only once a "didn't work" pick asks for it (asksWhen), so the
+ * header never says "2 of 3" above a Send button that ends the flow.
+ */
+export function stepCount(context: ResponderContext, onFirstStep = true, didntWork: readonly string[] = []): number {
+  if (context === "ended_after_dates") return 2;
+  return onFirstStep || asksWhen(context, didntWork) ? 3 : 2;
 }

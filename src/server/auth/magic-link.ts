@@ -7,9 +7,10 @@ import { hashToken, isWellFormedToken, randomToken, SECRET_TOKEN_BYTES } from ".
 import { authMagicLinks, staffUsers } from "../db/schema";
 import { magicLinkEmail, staffMagicLinkEmail } from "../email/templates";
 import { AppError } from "../errors";
+import { networkOf } from "../ip";
 import { enqueueJob } from "../jobs/queue";
 import { errorFields } from "../logger";
-import { passcodeMatches } from "../staging/environment";
+import { signInPasscodeMatches } from "../staging/environment";
 import {
   findOrCreateRequesterByEmail,
   normalizeEmail,
@@ -37,7 +38,9 @@ import {
  *   (ctx.crypto.keyedHash): no IP address or email is stored for them.
  * - Test environment only (APP_ENV=staging): a request carrying STAGING_PASSCODE also gets the link
  *   itself back, so the founder can sign in as many pretend people without their inboxes. Its limits
- *   are the same, and a request without the right passcode takes exactly the normal path.
+ *   are the same, and a request without the right passcode takes exactly the normal path. Wrong
+ *   passcodes are counted, and past their limits even the right one takes the normal path
+ *   (signInPasscodeMatches in staging/environment.ts).
  */
 
 export type MagicLinkPurpose = "requester" | "staff";
@@ -47,8 +50,11 @@ export const MAGIC_LINK_TTL_MINUTES = 15;
 export const MAGIC_LINK_LIMITS = {
   /** Over this, requests for the address are silently dropped (stops inbox flooding without revealing anything). */
   perEmail: { limit: 5, windowMs: HOUR_MS },
-  /** Over this, the caller is told to wait. */
-  perIp: { limit: 20, windowMs: DAY_MS },
+  /**
+   * Over this, the caller is told to wait. Per network (networkOf: an IPv6 /64 counts once, since a
+   * subscriber holds a whole one), so rotating addresses inside one doesn't buy more requests.
+   */
+  perNetwork: { limit: 20, windowMs: DAY_MS },
 } as const;
 
 export const MAGIC_LINK_EXPIRED_MESSAGE = "This sign-in link has expired. Request a new one.";
@@ -60,12 +66,13 @@ const VERIFY_PATHS: Record<MagicLinkPurpose, string> = {
 
 /**
  * Sends a requester link, or queues a staff link, if limits allow. Resolves the same way whether or
- * not an account exists. Throws only for an invalid email, the per-IP limit, or (requester purpose)
- * an email provider failure.
+ * not an account exists. Throws only for an invalid email, the per-network limit, or (requester
+ * purpose) an email provider failure.
  *
- * Resolves to nothing, unless this is the test environment and `passcode` is its passcode: then to
- * the link itself (a requester's is emailed to the outbox as well; a staff link is issued here instead
- * of by the job), or why none was made. The route adds that to its answer.
+ * Resolves to nothing, unless this is the test environment and `passcode` is its passcode (and
+ * guessing hasn't locked it): then to the link itself (a requester's is emailed to the outbox as
+ * well; a staff link is issued here instead of by the job), or why none was made. The route adds
+ * that to its answer.
  */
 export async function requestMagicLink(
   ctx: AppContext,
@@ -75,8 +82,9 @@ export async function requestMagicLink(
   if (!MagicLinkBody.shape.email.safeParse(email).success) {
     throw new AppError("bad_request", "Enter a valid email address.");
   }
-  const testSignIn = passcodeMatches(ctx.config, input.passcode);
-  await enforceIpLimit(ctx, input.ip, input.purpose);
+  await enforceNetworkLimit(ctx, input.ip, input.purpose);
+  // After the network limit: a refused request tells nothing about its passcode, so it isn't counted.
+  const testSignIn = await signInPasscodeMatches(ctx, { presented: input.passcode, ip: input.ip, purpose: input.purpose });
   if (!(await withinEmailLimit(ctx, email, input.purpose))) {
     ctx.logger.warn("magic_link_rate_limited", { purpose: input.purpose, scope: "email" });
     return testSignIn ? { url: null, reason: "email_limit" } : undefined;
@@ -145,14 +153,16 @@ export async function purgeSpentMagicLinks(ctx: AppContext): Promise<number> {
 // ---------------------------------------------------------------------------
 
 /**
- * Per-IP limit, shared by requester and staff requests. Checked before the per-email limit, so a
- * caller who is already over doesn't also use up the target address's allowance.
+ * Per-network limit, shared by requester and staff requests; callers without a usable IP share one
+ * bucket. Checked before the per-email limit, so a caller who is already over doesn't also use up
+ * the target address's allowance.
  */
-async function enforceIpLimit(ctx: AppContext, ip: string, purpose: MagicLinkPurpose): Promise<void> {
-  const { limit, windowMs } = MAGIC_LINK_LIMITS.perIp;
-  const result = await ctx.rateLimiter.hit(rateLimitKey(ctx, "magic-link:ip", ip), limit, windowMs);
+async function enforceNetworkLimit(ctx: AppContext, ip: string, purpose: MagicLinkPurpose): Promise<void> {
+  const { limit, windowMs } = MAGIC_LINK_LIMITS.perNetwork;
+  const network = networkOf(ip) ?? "no-network";
+  const result = await ctx.rateLimiter.hit(rateLimitKey(ctx, "magic-link:network", network), limit, windowMs);
   if (result.allowed) return;
-  ctx.logger.warn("magic_link_rate_limited", { purpose, scope: "ip" });
+  ctx.logger.warn("magic_link_rate_limited", { purpose, scope: "network" });
   throw new AppError("rate_limited", "Too many sign-in requests. Please try again later.", {
     retryAfterSeconds: Math.max(1, Math.ceil(result.retryAfterMs / 1000)),
   });
@@ -294,7 +304,7 @@ function linkExpiredError(): AppError {
 // ---------------------------------------------------------------------------
 
 /**
- * A rate-limit bucket's key: the purpose, then a keyed hash of the IP address or email
+ * A rate-limit bucket's key: the purpose, then a keyed hash of the network or email
  * (ctx.crypto.keyedHash), so the shared bucket table never holds either value, every app instance
  * computes the same key, and the keys can't be reversed by hashing guesses (a bare SHA-256 of an
  * IPv4 address falls to a 2^32 search).

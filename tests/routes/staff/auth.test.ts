@@ -127,7 +127,7 @@ describe("POST /api/auth/staff/magic-link", () => {
 
   it("rate-limits by network the same way for staff and unknown addresses", async () => {
     await makeStaff(t.ctx, { email: "mod@example.com" });
-    for (let i = 0; i < MAGIC_LINK_LIMITS.perIp.limit; i++) await askForLink(`person${i}@example.com`);
+    for (let i = 0; i < MAGIC_LINK_LIMITS.perNetwork.limit; i++) await askForLink(`person${i}@example.com`);
 
     const staffAddress = await askForLink("mod@example.com");
     const unknownAddress = await askForLink("nobody@example.com");

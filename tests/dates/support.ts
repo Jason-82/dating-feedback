@@ -101,7 +101,7 @@ export async function runReminderJobs(t: TestContext): Promise<number> {
   for (const job of jobs) {
     expect(job.kind).toBe("send_no_reply_reminder");
     await sendNoReplyReminder(t.ctx, String(job.payload.dateId));
-    await completeJob(t.ctx, job.id);
+    await completeJob(t.ctx, job);
   }
   return jobs.length;
 }

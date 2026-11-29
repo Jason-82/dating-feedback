@@ -172,7 +172,7 @@ describe("the interview routes", () => {
     expect((await other.call("close", { reason: "stop" })).status).toBe(200);
     const res = await device.call("message", { text: "Still here?" });
     expect(res.status).toBe(410);
-    expect(res.json.error.code).toBe("gone");
+    expect(res.json.error).toMatchObject({ code: "gone", state: "closed" });
     const [row] = await t.ctx.db.select().from(interviews).where(eq(interviews.requestId, link.requestId));
     expect(row).toMatchObject({ endReason: "closed" });
     expect((await device.state()).json).toEqual({ state: "closed" });

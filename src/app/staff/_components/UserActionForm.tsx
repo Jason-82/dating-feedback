@@ -77,7 +77,7 @@ export function UserActionForm({ userId, status }: { userId: string; status: Use
   }
 
   return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+    <form method="post" onSubmit={submit} noValidate className="flex flex-col gap-4">
       {done ? <Notice tone="success">{resultSummary(done)}</Notice> : null}
       <Field label="Action" hint={chosen ? ACTION_TEXT[chosen].explain : undefined}>
         {({ id, describedBy }) => (

@@ -20,6 +20,7 @@ describe("connecting to Postgres (db/client.ts)", () => {
       connectionString: "postgres://postgres.abcdefgh:pw@aws-0-us-east-2.pooler.supabase.com:6543/postgres?supa=base-pooler.x",
       ssl: { rejectUnauthorized: false },
       verified: false,
+      tlsDisabled: false,
     });
     expect(effectiveSsl(connection)).toEqual({ rejectUnauthorized: false });
   });
@@ -51,13 +52,37 @@ describe("connecting to Postgres (db/client.ts)", () => {
       "postgres:///app?host=/var/run/postgresql",
       "postgres://%2Fvar%2Frun%2Fpostgresql/app",
     ]) {
-      expect(pgConnection(url, CA)).toMatchObject({ ssl: false, verified: false });
+      expect(pgConnection(url, CA)).toMatchObject({ ssl: false, verified: false, tlsDisabled: false });
+    }
+  });
+
+  it("honours sslmode=disable, the one opt-out, for a server on a private network without TLS", () => {
+    for (const url of [
+      "postgres://app:pw@db:5432/app?sslmode=disable",
+      "postgres://app:pw@my-db.internal:5432/app?sslmode=disable",
+      "postgres://app:pw@postgres.railway.internal:5432/railway?sslmode=disable",
+    ]) {
+      const connection = pgConnection(url, null);
+      expect(connection).toEqual({ connectionString: url.replace("?sslmode=disable", ""), ssl: false, verified: false, tlsDisabled: true });
+      expect(effectiveSsl(connection)).toBe(false);
+      // A CA doesn't turn it back on: the URL said no TLS.
+      expect(pgConnection(url, CA)).toMatchObject({ ssl: false, tlsDisabled: true });
+    }
+  });
+
+  it("still removes the other ssl parameters with sslmode=disable, and turns no other value into an opt-out", () => {
+    const disabled = pgConnection("postgres://u:pw@db.internal:5432/app?ssl=true&sslmode=disable&sslrootcert=/tmp/x.crt&application_name=app", null);
+    expect(disabled).toEqual({ connectionString: "postgres://u:pw@db.internal:5432/app?application_name=app", ssl: false, verified: false, tlsDisabled: true });
+    expect(effectiveSsl(disabled)).toBe(false);
+    for (const query of ["ssl=false", "ssl=0", "sslmode=allow", "sslmode=prefer", "sslmode=DISABLE"]) {
+      const connection = pgConnection(`postgres://u:pw@db.internal:5432/app?${query}`, null);
+      expect(connection).toEqual({ connectionString: "postgres://u:pw@db.internal:5432/app", ssl: { rejectUnauthorized: false }, verified: false, tlsDisabled: false });
     }
   });
 
   it("keeps a Unix-socket URL with a user, which node-postgres accepts though a WHATWG URL can't hold it", () => {
     const connection = pgConnection("postgres://app@/app?host=/var/run/postgresql&sslmode=require", null);
-    expect(connection).toEqual({ connectionString: "postgres://app@/app?host=%2Fvar%2Frun%2Fpostgresql", ssl: false, verified: false });
+    expect(connection).toEqual({ connectionString: "postgres://app@/app?host=%2Fvar%2Frun%2Fpostgresql", ssl: false, verified: false, tlsDisabled: false });
     const client = new pg.Client({ connectionString: connection.connectionString, ssl: connection.ssl });
     expect({ host: client.host, user: client.user, database: client.database }).toEqual({ host: "/var/run/postgresql", user: "app", database: "app" });
   });
@@ -79,7 +104,7 @@ describe("connecting to Postgres (db/client.ts)", () => {
     expect(POOL_LIMITS.idleTimeoutMillis).toBeLessThanOrEqual(10_000);
   });
 
-  it("warns once, with no detail, when a remote connection isn't verified; never for a verified or local one", async () => {
+  it("warns once, with no detail, when a remote connection isn't verified or isn't encrypted; never for a verified or local one", async () => {
     const opened = async (databaseUrl: string, sslCa: string | null) => {
       const logger = createMemoryLogger();
       // A pool connects on its first query, so nothing here reaches the network.
@@ -91,5 +116,8 @@ describe("connecting to Postgres (db/client.ts)", () => {
     expect(await opened(SUPABASE_POOLER, null)).toEqual([{ level: "warn", event: "database_tls_unverified", fields: {} }]);
     expect(await opened(SUPABASE_POOLER, CA)).toEqual([]);
     expect(await opened("postgres://app:app@localhost:5432/app", null)).toEqual([]);
+    expect(await opened("postgres://app:pw@db:5432/app?sslmode=disable", null)).toEqual([{ level: "warn", event: "database_tls_disabled", fields: {} }]);
+    expect(await opened("postgres://app:pw@db:5432/app?sslmode=disable", CA)).toEqual([{ level: "warn", event: "database_tls_disabled", fields: {} }]);
+    expect(await opened("postgres://app:app@localhost:5432/app?sslmode=disable", null)).toEqual([]);
   });
 });

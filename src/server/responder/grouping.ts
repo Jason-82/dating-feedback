@@ -23,8 +23,9 @@ import { isBrowserCookieValue } from "./session";
  * the IP are never stored or logged; only keyed hashes and the random group id are. Rows go with
  * their response or account, and on the first job tick after they expire.
  *
- * The network signal can be switched off (config.grouping.useNetworkSignal; never in production),
- * for a test environment where one person answers as many pretend people from one network.
+ * Outside production the check can go by the browser cookie alone, or be off (config.selfAnswerCheck).
+ * Off, nothing is remembered and every answer counts as a different person: the test environment's
+ * default, where one person plays every pretend responder.
  */
 
 export const GROUPING_WINDOW_MS = DAY_MS;
@@ -47,9 +48,11 @@ export interface GroupingInput {
  * Runs when a link's pooled response is first created. Remembers every signal of this answer for
  * 24 hours, then groups it with the requester's other responses that share a signal and whose
  * window is still open (reusing a group id one of them has, else a new random one). Remembering
- * first means two answers arriving at once still find each other.
+ * first means two answers arriving at once still find each other. With the check off it does
+ * nothing at all: no signal is kept.
  */
 export async function groupResponse(ctx: GroupingCtx, input: GroupingInput): Promise<void> {
+  if (ctx.config.selfAnswerCheck === "off") return;
   const keys = signalKeys(ctx, input);
   if (keys.length === 0) return;
   const now = ctx.clock.now();
@@ -146,11 +149,11 @@ async function groupHoldingReleased(ctx: Pick<AppContext, "db">, requesterId: st
   return row?.groupId ?? null;
 }
 
-/** One key per usable signal. A missing or malformed cookie, an unusable IP, or a network signal switched off give no key. */
+/** One key per usable signal. A missing or malformed cookie, an unusable IP, or a check by browser alone give no key for it. */
 function signalKeys(ctx: GroupingCtx, input: GroupingInput): string[] {
   const keys: string[] = [];
   if (isBrowserCookieValue(input.rbCookie)) keys.push(keyFor(ctx, input.requesterId, "browser", input.rbCookie));
-  const network = ctx.config.grouping.useNetworkSignal ? networkOf(input.ip) : null;
+  const network = ctx.config.selfAnswerCheck === "full" ? networkOf(input.ip) : null;
   if (network !== null) keys.push(keyFor(ctx, input.requesterId, "net", network));
   return keys;
 }

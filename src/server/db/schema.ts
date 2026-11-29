@@ -579,9 +579,10 @@ export const staffAccessLog = pgTable(
 // ---------------------------------------------------------------------------
 
 /**
- * Fixed-window rate-limit counters (ratelimit.ts). A key is a purpose prefix plus keyed hashes
- * (ctx.crypto.keyedHash), never a raw IP address, cookie, email or link token. A row is deleted on
- * the first job tick after its window ends.
+ * Fixed-window rate-limit counters (ratelimit.ts). A key is a purpose prefix and one keyed hash
+ * (ctx.crypto.keyedHash) of what it counts: never an IP address, cookie, email or link token, nor a
+ * value another table holds (such as requests.token_hash), which would match a bucket to its row
+ * there. A row is deleted on the first job tick after its window ends.
  */
 export const rateLimitBuckets = pgTable(
   "rate_limit_buckets",
@@ -649,6 +650,28 @@ export const testSettings = pgTable("test_settings", {
   key: text("key").primaryKey(),
   value: jsonb("value").notNull(),
 });
+
+// ---------------------------------------------------------------------------
+// Whose database this is (db/environment-marker.ts)
+// ---------------------------------------------------------------------------
+
+/**
+ * The deployed environment ('production' or 'staging') this database belongs to: one row, written by
+ * the first deploy or start of either, so neither ever runs on the other's database. Development and
+ * test never write it. A reset of the test environment keeps it.
+ */
+export const databaseEnvironment = pgTable(
+  "database_environment",
+  {
+    /** Always 1, so the table holds one row at most. */
+    id: smallint("id").primaryKey(),
+    env: text("env").notNull(),
+  },
+  (t) => [
+    check("database_environment_single_row_check", sql`${t.id} = 1`),
+    check("database_environment_env_check", sql`${t.env} in ('production','staging')`),
+  ],
+).enableRLS();
 
 // ---------------------------------------------------------------------------
 // Background jobs (Postgres is the only data store, so the queue lives here too)

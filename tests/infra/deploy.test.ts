@@ -7,16 +7,22 @@ import { maxDuration as cronTickMaxDuration } from "@/app/api/cron/tick/route";
 import { maxDuration as interviewEndMaxDuration } from "@/app/api/r/[token]/interview/end/route";
 import { maxDuration as interviewMessageMaxDuration } from "@/app/api/r/[token]/interview/message/route";
 import { maxDuration as interviewStartMaxDuration } from "@/app/api/r/[token]/interview/route";
-import { maxDuration as testClockMaxDuration } from "@/app/api/staff/test/clock/route";
-import { maxDuration as testJobsMaxDuration } from "@/app/api/staff/test/jobs/route";
+import { maxDuration as testClockMaxDuration } from "@/app/api/staff/test/clock/route.staging";
+import { maxDuration as testJobsMaxDuration } from "@/app/api/staff/test/jobs/route.staging";
 import { MAX_INTERVIEW_TIMEOUT_MS } from "@/server/config";
-import { CRON_TICK_LIMITS } from "@/server/jobs/runner";
+import { EXTRACTION_ATTEMPTS } from "@/server/extraction/extract";
+import { EXTRACTION_TIMEOUT_MS } from "@/server/extraction/prompt";
+import { CRON_TICK_LIMITS } from "@/server/jobs/limits";
+import { JOB_TIMEOUT_MS } from "@/server/jobs/runner";
 import { RUN_NOW_LIMITS } from "@/server/staging";
 
 /** How the app is deployed on Vercel (vercel.json, package.json, the routes' time limits, scripts/migrate.ts). */
 
 const ROOT = process.cwd();
 const readJsonFile = (name: string) => JSON.parse(readFileSync(path.join(ROOT, name), "utf8")) as Record<string, unknown>;
+
+/** Time kept back for the database work around a job's model calls, and for answering after a run's last job. */
+const MARGIN_MS = 10_000;
 
 describe("deploying to Vercel", () => {
   it("builds by migrating first, in Cleveland, next to the database in Ohio, and calls the job tick every minute", () => {
@@ -29,21 +35,32 @@ describe("deploying to Vercel", () => {
     expect((readJsonFile("package.json").scripts as Record<string, string>)["vercel-build"]).toBe("tsx scripts/migrate.ts && next build");
   });
 
-  it("gives the job tick and the interview routes 60 seconds, and keeps the tick's own budget and a turn's model time under that", () => {
-    for (const seconds of [cronTickMaxDuration, interviewStartMaxDuration, interviewMessageMaxDuration, interviewEndMaxDuration]) {
+  it("gives the job tick 300 seconds and the interview routes 60, and keeps the tick's own budget and a turn's model time under those", () => {
+    expect(cronTickMaxDuration).toBe(300);
+    for (const seconds of [interviewStartMaxDuration, interviewMessageMaxDuration, interviewEndMaxDuration]) {
       expect(seconds).toBe(60);
     }
     expect(CRON_TICK_LIMITS.maxMs).toBeLessThan(CRON_TICK_LIMITS.deadlineMs);
-    expect(CRON_TICK_LIMITS.deadlineMs).toBeLessThan(cronTickMaxDuration * 1000);
+    expect(CRON_TICK_LIMITS.deadlineMs + MARGIN_MS).toBeLessThanOrEqual(cronTickMaxDuration * 1000);
     // Two attempts per turn, each cut off at its timeout.
     expect(2 * MAX_INTERVIEW_TIMEOUT_MS).toBeLessThan(interviewMessageMaxDuration * 1000);
   });
 
-  it("gives the test panel's jump and run-now routes 60 seconds too, with their run of due work inside that", () => {
-    expect(testClockMaxDuration).toBe(60);
-    expect(testJobsMaxDuration).toBe(60);
-    expect(RUN_NOW_LIMITS.maxMs).toBeLessThan(RUN_NOW_LIMITS.deadlineMs);
-    expect(RUN_NOW_LIMITS.deadlineMs).toBeLessThan(testJobsMaxDuration * 1000);
+  it("leaves an extraction the tick claims at its last moment time for both its model attempts", () => {
+    const leftForLastClaim = CRON_TICK_LIMITS.deadlineMs - CRON_TICK_LIMITS.maxMs;
+    expect(EXTRACTION_ATTEMPTS * EXTRACTION_TIMEOUT_MS + MARGIN_MS).toBeLessThanOrEqual(leftForLastClaim);
+    // The worker process has no tick: there a job gets its own time limit, which fits them too.
+    expect(EXTRACTION_ATTEMPTS * EXTRACTION_TIMEOUT_MS + MARGIN_MS).toBeLessThanOrEqual(JOB_TIMEOUT_MS);
+  });
+
+  it("gives the test panel's jump and run-now routes a tick's 300 seconds, with their run of due work inside that", () => {
+    expect(testClockMaxDuration).toBe(300);
+    expect(testJobsMaxDuration).toBe(300);
+    // The same limits as a tick, so whatever finishes in a tick finishes here.
+    expect(RUN_NOW_LIMITS).toEqual({ maxMs: CRON_TICK_LIMITS.maxMs, deadlineMs: CRON_TICK_LIMITS.deadlineMs });
+    for (const seconds of [testClockMaxDuration, testJobsMaxDuration]) {
+      expect(RUN_NOW_LIMITS.deadlineMs + MARGIN_MS).toBeLessThanOrEqual(seconds * 1000);
+    }
   });
 
   describe("scripts/migrate.ts", () => {

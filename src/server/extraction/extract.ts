@@ -31,7 +31,8 @@ import {
  *   never writes over what is there: items, the interview's status and the response's completion
  *   change together or not at all.
  * - A reply that can't be used is retried once with a note saying why; a second failure throws, and
- *   the job runner retries with backoff and calls markExtractionFailed after the last attempt.
+ *   the job runner retries with backoff and calls markExtractionFailed after the last attempt. Each
+ *   attempt is one model call (the client makes no retries of its own), so its time is bounded.
  * - When the app-wide hourly ceiling on model calls is reached (llm/ceiling.ts), the run throws
  *   ExtractionDeferredError instead: the job waits for the next hour without using up an attempt.
  * - A safety flag from the model stores nothing: the interview is flagged, the response leaves
@@ -43,7 +44,7 @@ import {
 export const EXTRACTION_VERSION = "extraction-v1";
 
 /** "Retry once": the first call and one retry. */
-const EXTRACTION_ATTEMPTS = 2;
+export const EXTRACTION_ATTEMPTS = 2;
 
 export type ExtractionErrorCode = "invalid_reply" | "interview_open" | "transcript_unreadable";
 

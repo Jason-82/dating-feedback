@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { asc, eq } from "drizzle-orm";
+import { claimDatabaseEnvironment, DatabaseEnvironmentMismatch, readDatabaseOwner } from "@/server/db/environment-marker";
 import { staffUsers } from "@/server/db/schema";
 import { addStagingStaff } from "@/server/staging";
 import { createStagingTestContext, type StagingTestContext } from "../helpers/context";
@@ -7,7 +8,8 @@ import { makeStaff } from "../helpers/fixtures";
 
 /**
  * On every deploy of the test environment, scripts/migrate.ts makes each STAFF_EMAILS address an
- * active admin when it has no staff account, and never changes or removes anyone.
+ * active admin when it has no staff account, and never changes or removes anyone. It does so only on
+ * the test environment's own database, checked again right before.
  */
 
 let t: StagingTestContext;
@@ -57,5 +59,21 @@ describe("the test environment's staff bootstrap", () => {
     expect(await addStagingStaff(t.ctx, ["founder@example.com"])).toBe(0);
     expect(await addStagingStaff(t.ctx, [])).toBe(0);
     expect(await staff()).toHaveLength(1);
+  });
+
+  it("claims a database no environment has claimed for the test environment", async () => {
+    expect(await readDatabaseOwner(t.ctx.db)).toBeNull();
+    await addStagingStaff(t.ctx, ["founder@example.com"]);
+    expect(await readDatabaseOwner(t.ctx.db)).toBe("staging");
+  });
+
+  it("adds nobody to a database production has claimed", async () => {
+    await claimDatabaseEnvironment(t.ctx, "production");
+    await makeStaff(t.ctx, { email: "moderator@example.com", role: "moderator" });
+    await expect(addStagingStaff(t.ctx, ["founder@example.com", "moderator@example.com"])).rejects.toBeInstanceOf(DatabaseEnvironmentMismatch);
+    expect(await staff()).toEqual([{ email: "moderator@example.com", role: "moderator", disabledAt: null }]);
+    expect(t.logger.entries).toEqual([
+      { level: "error", event: "database_environment_mismatch", fields: { app_env: "staging", database_env: "production" } },
+    ]);
   });
 });

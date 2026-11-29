@@ -10,7 +10,7 @@ import { QuickBody } from "@/lib/contracts";
 import { QUICK_WHEN_OPTIONS, type Polarity, type ResponderContext, type Stage } from "@/lib/domain";
 import { displayLine, kindForCode } from "@/lib/taxonomy";
 import { claimDeviceResponse } from "./claim";
-import { countResponderCall, linkNotActive } from "./link";
+import { countResponderCall, linkNotActiveNow } from "./link";
 import { findResponseInterview, loadResponderSession, type ResponderDevice } from "./session";
 
 /**
@@ -47,7 +47,7 @@ export async function submitQuick(ctx: AppContext, token: string, device: Respon
   const { link, session } = await loadResponderSession(ctx, token, device);
   const answers = validateQuickAnswers(body, link.context);
   const { response } = await claimDeviceResponse(ctx, link, session, device);
-  await saveQuickAnswers(ctx, response.id, answers);
+  if (!(await saveQuickAnswers(ctx, response.id, answers))) throw await linkNotActiveNow(ctx, token);
   return { ok: true };
 }
 
@@ -94,13 +94,14 @@ function stageForWhen(when: string | null, context: ResponderContext): Stage | n
 
 /**
  * Stores the send in one transaction, with the response row locked so a concurrent send from the
- * same device (or a safety report excluding the response) can't interleave with it.
+ * same device (or a safety report excluding the response) can't interleave with it. False, with
+ * nothing stored, when the response was deleted meanwhile (the link closed, or this device left it).
  */
-async function saveQuickAnswers(ctx: AppContext, responseId: string, answers: QuickAnswers): Promise<void> {
+async function saveQuickAnswers(ctx: AppContext, responseId: string, answers: QuickAnswers): Promise<boolean> {
   const now = ctx.clock.now();
-  await ctx.db.transaction(async (tx) => {
+  return ctx.db.transaction(async (tx) => {
     const [row] = await tx.select().from(responses).where(eq(responses.id, responseId)).for("update");
-    if (!row) throw linkNotActive();
+    if (!row) return false;
     if (row.quickSubmittedAt !== null) throw new AppError("conflict", "You've already sent the quick option.");
     if (await findResponseInterview({ db: tx }, row.id)) {
       throw new AppError("conflict", "The quick option closes once the chat has started.");
@@ -115,6 +116,7 @@ async function saveQuickAnswers(ctx: AppContext, responseId: string, answers: Qu
     await refreshResponse({ db: tx, clock: ctx.clock }, row.id);
     // Pace pattern (spec: Safety handling): only pooled answers count, so the check runs only for them.
     if (!row.isShadow && row.excludedReason === null) await evaluatePacePattern({ db: tx, clock: ctx.clock }, row.userId);
+    return true;
   });
 }
 

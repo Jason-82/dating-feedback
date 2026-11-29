@@ -7,17 +7,51 @@
 // and console email, then drives three browsers (requester, responder, a second device) with
 // Playwright. The production CSP is active, so any blocked script or style fails the run.
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const require = createRequire(import.meta.url);
-const { chromium } = loadPlaywright();
 
 const PORT = Number(process.env.E2E_PORT ?? 3311);
 const BASE = `http://localhost:${PORT}`;
 const PHONE = { viewport: { width: 375, height: 667 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true };
+
+/**
+ * The server's environment: the development defaults (fake LLM, console email, dev key) on a
+ * production build, over a throwaway embedded database in `dataDir`. Next fills in from .env.local
+ * only the variables the process doesn't have, so every database variable is set empty here, the
+ * Supabase integration's included, and VERCEL too: a .env.local from `vercel env pull` would
+ * otherwise put this server, its job queue included, on a real database. The providers and the key
+ * ring are pinned the same way, so such a file can't make the run send real email (it waits for the
+ * console's sign-in link) or call the real model.
+ *
+ * @param {Record<string, string | undefined>} base the environment to start from
+ * @param {{ appUrl: string, dataDir: string }} options
+ * @returns {Record<string, string | undefined>}
+ */
+export function serverEnv(base, { appUrl, dataDir }) {
+  return {
+    ...base,
+    APP_ENV: "development",
+    APP_URL: appUrl,
+    PGLITE_DATA_DIR: path.join(dataDir, "db"),
+    RUN_JOBS_IN_PROCESS: "true",
+    DATABASE_URL: "",
+    DATABASE_MIGRATION_URL: "",
+    POSTGRES_URL: "",
+    POSTGRES_URL_NON_POOLING: "",
+    VERCEL: "",
+    ANTHROPIC_API_KEY: "",
+    LLM_PROVIDER: "fake",
+    EMAIL_PROVIDER: "console",
+    RESEND_API_KEY: "",
+    FIELD_ENCRYPTION_KEYS: "",
+    NEXT_TELEMETRY_DISABLED: "1",
+  };
+}
 
 function loadPlaywright() {
   try {
@@ -38,21 +72,13 @@ function check(name, ok, detail = "") {
 }
 
 async function main() {
+  const { chromium } = loadPlaywright();
   const dataDir = mkdtempSync(path.join(tmpdir(), "dating-feedback-e2e-"));
   const serverLog = [];
   // Start Next directly (not through npx) in its own process group, so it can be stopped cleanly.
   const server = spawn(process.execPath, [require.resolve("next/dist/bin/next"), "start", "-p", String(PORT)], {
     detached: true,
-    env: {
-      ...process.env,
-      APP_ENV: "development", // dev defaults (fake LLM, console email, dev key) on a production build
-      APP_URL: BASE,
-      PGLITE_DATA_DIR: path.join(dataDir, "db"),
-      RUN_JOBS_IN_PROCESS: "true",
-      DATABASE_URL: "",
-      ANTHROPIC_API_KEY: "",
-      NEXT_TELEMETRY_DISABLED: "1",
-    },
+    env: serverEnv(process.env, { appUrl: BASE, dataDir }),
     stdio: ["ignore", "pipe", "pipe"],
   });
   server.stdout.on("data", (chunk) => serverLog.push(chunk.toString()));
@@ -228,7 +254,18 @@ async function run(browser, serverLog) {
   await second.close();
 }
 
-main().catch((error) => {
-  console.error("E2E FAILED:", error);
-  process.exit(1);
-});
+/** Whether this file is the script node was started with (npm run e2e), not a module a test imported for serverEnv. */
+function runAsScript() {
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(process.argv[1] ?? "")).href;
+  } catch {
+    return false;
+  }
+}
+
+if (runAsScript()) {
+  main().catch((error) => {
+    console.error("E2E FAILED:", error);
+    process.exit(1);
+  });
+}

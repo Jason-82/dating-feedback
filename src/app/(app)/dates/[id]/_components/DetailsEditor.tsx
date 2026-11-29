@@ -117,7 +117,7 @@ export function DetailsEditor({
 
   return (
     <Card>
-      <form onSubmit={save} noValidate className="flex flex-col gap-4">
+      <form method="post" onSubmit={save} noValidate className="flex flex-col gap-4">
         <h2 className="text-sm font-medium text-muted">Details</h2>
         <Field label="Label" hint="Private: only you see it." error={errors.label}>
           {({ id, describedBy, invalid }) => (

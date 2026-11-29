@@ -133,6 +133,7 @@ export function Chat({
       footer={
         finished ? undefined : (
           <form
+            method="post"
             onSubmit={(event) => {
               event.preventDefault();
               void send();

@@ -9,12 +9,15 @@ import { consoleApi } from "../../_components/console-api";
 import { errorMessage, formatDateTime } from "../../_components/format";
 import { describeOffset, describeRun, fromUtcInputValue, utcInputValue } from "./describe";
 
+const TEST_PANEL_PATH = "/staff/test";
+
 type JumpKind = TestClockJumpBody["jump"];
 
 /**
  * The test time and the jump buttons. Time only moves forward; after each jump the server runs what
  * came due, and the page reloads to show what changed (the outbox, for one). Staff sessions follow
- * the test clock too, so a jump of more than 12 hours signs this console out.
+ * the test clock too, so a jump of more than 12 hours signs this console out: the page can't reload
+ * then, so the clock shows the jump's answer and the notice says the rest is from before the jump.
  */
 export function ClockPanel({ clock }: { clock: TestClockState }) {
   const router = useRouter();
@@ -22,6 +25,8 @@ export function ClockPanel({ clock }: { clock: TestClockState }) {
   const [result, setResult] = useState<TestClockJumpResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [target, setTarget] = useState("");
+  // The jump's own answer is newer than the page's, which can't reload once the session has ended.
+  const shown = result?.clock ?? clock;
 
   async function jump(body: TestClockJumpBody) {
     setPending(body.jump);
@@ -52,11 +57,11 @@ export function ClockPanel({ clock }: { clock: TestClockState }) {
     <div className="flex flex-col gap-4">
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
         <dt className="text-muted">Test time</dt>
-        <dd className="font-medium">{formatDateTime(clock.now)}</dd>
+        <dd className="font-medium">{formatDateTime(shown.now)}</dd>
         <dt className="text-muted">Offset</dt>
-        <dd>{describeOffset(clock.offsetMs)}</dd>
+        <dd>{describeOffset(shown.offsetMs)}</dd>
         <dt className="text-muted">Next release</dt>
-        <dd>{formatDateTime(clock.nextReleaseAt)}</dd>
+        <dd>{formatDateTime(shown.nextReleaseAt)}</dd>
       </dl>
 
       <div className="flex flex-wrap gap-2">
@@ -71,7 +76,7 @@ export function ClockPanel({ clock }: { clock: TestClockState }) {
         </Button>
       </div>
 
-      <form onSubmit={jumpTo} noValidate className="flex flex-wrap items-end gap-2">
+      <form method="post" onSubmit={jumpTo} noValidate className="flex flex-wrap items-end gap-2">
         <div className="min-w-56 flex-1">
           <Field label="Jump to (UTC)">
             {({ id, describedBy }) => (
@@ -79,7 +84,7 @@ export function ClockPanel({ clock }: { clock: TestClockState }) {
                 id={id}
                 type="datetime-local"
                 step={60}
-                min={utcInputValue(clock.now)}
+                min={utcInputValue(shown.now)}
                 value={target}
                 onChange={(event) => setTarget(event.target.value)}
                 aria-describedby={describedBy}
@@ -98,13 +103,19 @@ export function ClockPanel({ clock }: { clock: TestClockState }) {
       {error ? <Notice tone="error">{error}</Notice> : null}
       {result ? (
         <Notice tone={result.signedOut ? "warning" : "success"} title={`Test time is now ${formatDateTime(result.clock.now)}`}>
-          <p>{describeRun(result.ran)}</p>
+          {describeRun(result.ran).map((line) => (
+            <p key={line} className="mt-1 first:mt-0">
+              {line}
+            </p>
+          ))}
           {result.signedOut ? (
             <p className="mt-1">
-              The jump ended your console session (staff sessions last 12 hours of test time).{" "}
-              <Link href="/staff/login" prefetch={false} className="underline">
+              The jump ended your console session (staff sessions last 12 hours of test time), so the outbox and the rest of
+              this page still show what they showed before it.{" "}
+              <Link href={`/staff/login?next=${encodeURIComponent(TEST_PANEL_PATH)}`} prefetch={false} className="underline">
                 Sign in again
-              </Link>
+              </Link>{" "}
+              to see them now.
             </p>
           ) : null}
         </Notice>

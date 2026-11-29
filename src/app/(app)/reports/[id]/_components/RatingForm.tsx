@@ -72,7 +72,7 @@ export function RatingForm({ reportId, feedback }: { reportId: string; feedback:
 
   return (
     <Card>
-      <form onSubmit={submit} noValidate className="flex flex-col gap-5">
+      <form method="post" onSubmit={submit} noValidate className="flex flex-col gap-5">
         <h2 className="text-lg font-semibold">Rate this report</h2>
         <fieldset className="flex flex-col gap-2" aria-describedby="rating-scale">
           <legend className="mb-1 text-sm font-medium">How useful was it?</legend>

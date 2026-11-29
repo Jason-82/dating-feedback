@@ -88,11 +88,14 @@ function payloadTooLarge(): AppError {
 /**
  * CSRF defense for cookie-authenticated, state-changing requests: the Origin header (or, failing
  * that, Referer) must match APP_URL. Combined with SameSite=Lax cookies.
+ *
+ * The message names APP_URL, which is public: someone who opened the app at another of its
+ * addresses (a Vercel deployment's own URL, say) then knows where it works.
  */
 export function assertSameOrigin(request: Request, appUrl: string): void {
   const origin = request.headers.get("origin");
   if (origin) {
-    if (origin !== appUrl) throw new AppError("forbidden", "Cross-site request blocked.");
+    if (origin !== appUrl) throw crossSiteError(appUrl);
     return;
   }
   const referer = request.headers.get("referer");
@@ -103,7 +106,11 @@ export function assertSameOrigin(request: Request, appUrl: string): void {
       // fall through
     }
   }
-  throw new AppError("forbidden", "Cross-site request blocked.");
+  throw crossSiteError(appUrl);
+}
+
+function crossSiteError(appUrl: string): AppError {
+  return new AppError("forbidden", `Cross-site request blocked. Use the app at ${appUrl} and try again.`);
 }
 
 export function getCookie(request: Request, name: string): string | undefined {
@@ -163,7 +170,9 @@ export interface RouteOptions {
   skipOriginCheck?: boolean;
   /**
    * Only in the test environment (APP_ENV=staging): anywhere else the route answers 404, before the
-   * Origin check or anything else, as if it didn't exist. Its services check again.
+   * Origin check or anything else, as if it didn't exist. Its services check again. This is the
+   * second layer: every other build leaves the test environment's route files out (they are
+   * route.staging.ts, see pageExtensions in next.config.ts), so their paths reach no route there.
    */
   stagingOnly?: boolean;
 }

@@ -6,6 +6,7 @@ import { dates, requests, users } from "../db/schema";
 import { AppError } from "../errors";
 import { peekRequesterSession } from "../auth/sessions";
 import { networkOf } from "../ip";
+import type { InactiveLinkState } from "@/lib/contracts";
 import { PRONOUNS, type Pronoun, type ResponderContext } from "@/lib/domain";
 import type { DeviceSignals } from "./session";
 
@@ -37,10 +38,10 @@ export const RESPONDER_LIMITS = {
 /** The rb browser cookie's size (session.ts sets it). Checked here because a budget falls back to the cookie. */
 export const BROWSER_COOKIE_BYTES = 16;
 
-/** What counting a call needs: the shared limiter and the keyed hash for the caller's part of the key. */
+/** What counting a call needs: the shared limiter and the keyed hash that makes the budget's key. */
 type LimitCtx = Pick<AppContext, "rateLimiter" | "crypto">;
 
-/** Keyed-hash namespace of the caller part of a responder budget key (both the call and the safety budget). */
+/** Keyed-hash namespace of responder budget keys; each budget (calls, safety reports) adds its own name. */
 const BUDGET_KEY_NAMESPACE = "responder-budget";
 
 /** Shown when the link's owner tries to send anything from their signed-in browser. */
@@ -69,7 +70,7 @@ export interface LiveLink extends LinkRecord {
 /** `link` is null only for unknown or malformed tokens, which otherwise look exactly like closed links. */
 export type ResolvedLink =
   | { status: "live"; link: LiveLink }
-  | { status: "expired" | "closed"; link: LinkRecord | null };
+  | { status: InactiveLinkState; link: LinkRecord | null };
 
 /** Stored statuses that close a link for good, whatever its expiry says. */
 const CLOSED_STATUSES = new Set(["stopped", "wrong_person", "withdrawn"]);
@@ -169,13 +170,27 @@ export async function isLinkOwner(ctx: AppContext, link: LinkRecord, ownerSessio
 /** The live link for a write, refusing the owner (preview: nothing is saved). */
 export async function requireLiveLink(ctx: AppContext, token: string, ownerSessionToken: string | undefined): Promise<LiveLink> {
   const resolved = await lookupLink(ctx, token);
-  if (resolved.status !== "live") throw linkNotActive();
+  if (resolved.status !== "live") throw linkNotActive(resolved.status);
   if (await isLinkOwner(ctx, resolved.link, ownerSessionToken)) throw ownerPreviewRefusal();
   return resolved.link;
 }
 
-export function linkNotActive(): AppError {
-  return new AppError("gone", LINK_NOT_ACTIVE_MESSAGE);
+/**
+ * Refuses a call on a link that isn't live, saying whether it expired or closed (`state`), so an
+ * open page can show the right one by the server's clock: the device's own can be wrong, and the
+ * test environment's runs ahead of real time. The page shows the same thing on a reload anyway.
+ */
+export function linkNotActive(state: InactiveLinkState): AppError {
+  return new AppError("gone", LINK_NOT_ACTIVE_MESSAGE, { state });
+}
+
+/**
+ * linkNotActive for a write that found the link no longer live after its check passed (another
+ * close won, or it expired meanwhile): the state a fresh lookup gives it.
+ */
+export async function linkNotActiveNow(ctx: Pick<AppContext, "db" | "clock">, token: string): Promise<AppError> {
+  const { status } = await lookupLink(ctx, token);
+  return linkNotActive(status === "expired" ? "expired" : "closed");
 }
 
 export function ownerPreviewRefusal(): AppError {
@@ -189,19 +204,20 @@ export function ownerPreviewRefusal(): AppError {
 /**
  * The bucket for one link and one caller: the caller's network, else (no usable IP: a deployment
  * missing its proxy header, or tests) its rb cookie, else one bucket the link's other such callers
- * share. The key holds the token's hash, never the raw token, and only a keyed hash of the network
- * or cookie (ctx.crypto.keyedHash: the same on every app instance, and not reversible by hashing
- * guesses, as a bare hash of an IPv4 address would be). That hash also covers the token's hash, so
- * the same network's keys on two links can't be linked to each other.
+ * share. The key is the budget's name and one keyed hash (ctx.crypto.keyedHash: the same on every
+ * app instance, and not reversible by hashing guesses) of the token's hash and that caller part.
+ * Neither goes in as it is: the token's hash is what requests.token_hash stores, so a key holding
+ * it would show anyone reading the database which links were just opened, and by how many networks.
+ * The budget's name is in the hash too, so one caller's call and safety buckets can't be paired up.
  */
 function budgetKey(ctx: LimitCtx, namespace: string, tokenHash: string, caller: DeviceSignals): string {
-  return `${namespace}:${tokenHash}:${callerKey(ctx, tokenHash, caller)}`;
+  return `${namespace}:${ctx.crypto.keyedHash(`${BUDGET_KEY_NAMESPACE}:${namespace}`, `${tokenHash}:${callerPart(caller)}`)}`;
 }
 
-function callerKey(ctx: LimitCtx, tokenHash: string, caller: DeviceSignals): string {
+function callerPart(caller: DeviceSignals): string {
   const network = networkOf(caller.ip);
-  if (network !== null) return ctx.crypto.keyedHash(BUDGET_KEY_NAMESPACE, `${tokenHash}:net:${network}`);
-  if (isBrowserCookieValue(caller.rbCookie)) return ctx.crypto.keyedHash(BUDGET_KEY_NAMESPACE, `${tokenHash}:browser:${caller.rbCookie}`);
+  if (network !== null) return `net:${network}`;
+  if (isBrowserCookieValue(caller.rbCookie)) return `browser:${caller.rbCookie}`;
   return "no-network";
 }
 

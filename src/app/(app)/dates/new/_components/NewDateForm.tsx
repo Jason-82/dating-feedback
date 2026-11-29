@@ -90,7 +90,7 @@ export function NewDateForm({ today, earliest, labelMax }: { today: string; earl
   );
 
   return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-5">
+    <form method="post" onSubmit={submit} noValidate className="flex flex-col gap-5">
       <Field label="Label" hint="Private: only you see it. For example, “Sam, Nov 21”." error={errors.label}>
         {({ id, describedBy, invalid }) => (
           <TextInput

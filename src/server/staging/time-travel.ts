@@ -19,8 +19,8 @@ import { runDueWorkNow, type JobsRun } from "./jobs";
  *
  * Transcripts and paraphrases keep to real time. Their 14- and 90-day limits (CLAUDE.md invariant 6)
  * protect people, and a responder in the test environment may be a real one despite the banner, so a
- * jump moves their purge times forward by the jump too: jumping never deletes them, so the founder can
- * still review them, and each still goes 14 or 90 days of real time after its interview. For the
+ * jump moves their purge times forward by the jump too: jumping never deletes them, and each still
+ * goes 14 or 90 days of real time after its interview. For the
  * same reason the retention jobs' age-based backstops take only rows with no purge time here
  * (retention/maintenance.ts).
  */

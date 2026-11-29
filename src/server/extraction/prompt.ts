@@ -22,7 +22,12 @@ import { PARAPHRASE_MAX_WORDS } from "./scrub";
 
 /** Room for adaptive thinking plus up to 20 items with short paraphrases. */
 export const EXTRACTION_MAX_TOKENS = 8000;
-export const EXTRACTION_TIMEOUT_MS = 60_000;
+/**
+ * One model attempt's limit. Each attempt is exactly one call (the client makes no retries of its
+ * own), and both attempts fit in what a cron tick leaves a job it claims last (CRON_TICK_LIMITS), so
+ * a slow reply finishes in its tick instead of being cut off and paid for again on every retry.
+ */
+export const EXTRACTION_TIMEOUT_MS = 120_000;
 
 // ---------------------------------------------------------------------------
 // System prompt

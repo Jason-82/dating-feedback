@@ -101,10 +101,14 @@ describe("POST /api/r/[token]/consent", () => {
 
     const stopped = await makeLink(t, { status: "stopped" });
     const expired = await makeLink(t, { createdAt: new Date(t.clock.now().getTime() - 8 * 24 * 3600 * 1000) });
-    for (const token of [stopped.token, expired.token, "not-a-token"]) {
+    for (const [token, state] of [
+      [stopped.token, "closed"],
+      [expired.token, "expired"],
+      ["not-a-token", "closed"],
+    ] as const) {
       const res = await callResponder("consent", token, { body: CONSENT_YES });
       expect(res.status).toBe(410);
-      expect(res.json.error).toEqual({ code: "gone", message: "This link is no longer active." });
+      expect(res.json.error).toEqual({ code: "gone", message: "This link is no longer active.", state });
       expect(res.headers.getSetCookie()).toEqual([]);
     }
     expect(await t.ctx.db.select().from(responderSessions)).toHaveLength(0);

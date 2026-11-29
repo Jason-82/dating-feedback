@@ -93,7 +93,7 @@ describe("database and job queue", () => {
     const again = await claimDueJobs(t.ctx, { limit: 10 });
     expect(again.map((j) => j.id)).toEqual([a.id]);
     expect(again[0]!.attempts).toBe(2);
-    await completeJob(t.ctx, a.id);
+    expect(await completeJob(t.ctx, again[0]!)).toBe(true);
     t.clock.advance(60_000);
     expect((await claimDueJobs(t.ctx, { limit: 10 })).map((j) => j.kind)).toEqual(["sweep_stale_interviews"]);
   });

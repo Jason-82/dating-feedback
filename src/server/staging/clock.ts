@@ -8,7 +8,8 @@ import { testSettings } from "../db/schema";
  * The test environment's clock (APP_ENV=staging): real time plus an offset kept in test_settings, so
  * the founder can move time forward and watch links expire and reports release. Every service reads
  * it through ctx.clock as usual, so everything follows it: links, the 7-day rule, sessions, sign-in
- * links, rate-limit windows.
+ * links, rate-limit windows. Only a run's time limits and job locks keep to real time (realNow() in
+ * clock.ts): the host's limits don't move with the offset, and neither does a runner's work.
  *
  * The offset lives in Postgres because each request may run on a different, short-lived instance.
  * Each instance reads it when its context is created and again (getAppContext, the job loops) before
@@ -52,7 +53,7 @@ export class OffsetClock implements Clock {
     return new Date(this.base.now().getTime() + this.offsetMs);
   }
 
-  /** Real time, which the offset is added to. */
+  /** Real time, which the offset is added to (Clock.realNow). */
   realNow(): Date {
     return this.base.now();
   }

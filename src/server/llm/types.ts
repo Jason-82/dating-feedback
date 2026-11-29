@@ -10,7 +10,8 @@
  * Callers own validation: an `ok` result only means the provider returned text. Parse it and
  * validate it against the schema yourself, then retry or fall back as the spec says.
  */
-export type LlmPurpose = "interview_turn" | "extraction";
+export const LLM_PURPOSES = ["interview_turn", "extraction"] as const;
+export type LlmPurpose = (typeof LLM_PURPOSES)[number];
 
 export interface LlmJsonRequest {
   purpose: LlmPurpose;

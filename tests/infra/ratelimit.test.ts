@@ -90,6 +90,50 @@ describe("rate limiter (Postgres)", () => {
     expect(await storedBuckets()).toEqual([]);
   });
 
+  it("judges an uncounted call as a hit would, without counting it or starting a window", async () => {
+    const start = t.clock.now().getTime();
+    expect(await t.ctx.rateLimiter.hit(KEY, 2, MINUTE_MS, { counts: false })).toEqual({ allowed: true, remaining: 2, retryAfterMs: 0 });
+    t.clock.advance(10_000);
+    await t.ctx.rateLimiter.hit(KEY, 2, MINUTE_MS);
+    // The window runs from the first counted hit, not from the uncounted call before it.
+    const windowEnd = new Date(start + 10_000 + MINUTE_MS);
+    expect(await storedBuckets()).toEqual([{ key: KEY, count: 1, resetAt: windowEnd }]);
+    for (let i = 0; i < 3; i += 1) {
+      expect(await t.ctx.rateLimiter.hit(KEY, 2, MINUTE_MS, { counts: false })).toEqual({ allowed: true, remaining: 1, retryAfterMs: 0 });
+    }
+
+    await t.ctx.rateLimiter.hit(KEY, 2, MINUTE_MS);
+    t.clock.advance(20_000);
+    // Full: refused as a hit would be, with 40 s of the window left, and the window isn't extended.
+    expect(await t.ctx.rateLimiter.hit(KEY, 2, MINUTE_MS, { counts: false })).toEqual({ allowed: false, remaining: 0, retryAfterMs: 40_000 });
+    expect(await storedBuckets()).toEqual([{ key: KEY, count: 2, resetAt: windowEnd }]);
+    // Another limit reads the same count.
+    expect(await t.ctx.rateLimiter.hit(KEY, 3, MINUTE_MS, { counts: false })).toEqual({ allowed: true, remaining: 1, retryAfterMs: 0 });
+  });
+
+  it("leaves an ended window ended, so the next counted hit starts one of its own", async () => {
+    await t.ctx.rateLimiter.hit(KEY, 1, MINUTE_MS);
+    t.clock.advance(MINUTE_MS);
+    expect(await t.ctx.rateLimiter.hit(KEY, 1, MINUTE_MS, { counts: false })).toEqual({ allowed: true, remaining: 1, retryAfterMs: 0 });
+    t.clock.advance(5_000);
+    expect(await t.ctx.rateLimiter.hit(KEY, 1, MINUTE_MS)).toEqual({ allowed: true, remaining: 0, retryAfterMs: 0 });
+    expect(await storedBuckets()).toEqual([{ key: KEY, count: 1, resetAt: new Date(t.clock.now().getTime() + MINUTE_MS) }]);
+
+    // A row an uncounted call made, or emptied, has no window: the purge deletes it.
+    await t.ctx.rateLimiter.hit("test:never-counted", 1, MINUTE_MS, { counts: false });
+    expect(await purgeExpiredRateLimits(t.ctx)).toBe(1);
+    expect((await storedBuckets()).map((bucket) => bucket.key)).toEqual([KEY]);
+  });
+
+  it("judges concurrent calls one after another, each against the hits counted before it", async () => {
+    // Sent together, the uncounted call last: it is judged after every hit, never against an older count.
+    const counted = Array.from({ length: 12 }, () => t.ctx.rateLimiter.hit(KEY, 10, MINUTE_MS));
+    const results = await Promise.all([...counted, t.ctx.rateLimiter.hit(KEY, 10, MINUTE_MS, { counts: false })]);
+    expect(results.filter((result) => result.allowed)).toHaveLength(10);
+    expect(results.at(-1)).toMatchObject({ allowed: false, remaining: 0 });
+    expect((await storedBuckets())[0]?.count).toBe(11);
+  });
+
   it("purges only buckets whose window has ended", async () => {
     await t.ctx.rateLimiter.hit("test:short", 5, MINUTE_MS);
     await t.ctx.rateLimiter.hit("test:long", 5, DAY_MS);

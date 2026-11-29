@@ -292,6 +292,12 @@ export const ResponderState = z.discriminatedUnion("state", [
 ]);
 export type ResponderState = z.infer<typeof ResponderState>;
 
+/**
+ * A responder call on a link that isn't live fails with code "gone" and, next to its message, this
+ * `state`: whether the link expired or closed, by the server's clock, so an open page can show it.
+ */
+export type InactiveLinkState = Exclude<ResponderState["state"], "live">;
+
 export const ConsentBody = z.object({ ageConfirmed: z.boolean(), consentVersion: z.string().max(64) });
 export const ConsentResponse = z.union([
   z.object({ ok: z.literal(true) }),
@@ -389,6 +395,18 @@ export const TestClockState = z.object({
 });
 export type TestClockState = z.infer<typeof TestClockState>;
 
+/**
+ * A monthly release that ran, in counts across every requester: reports released, and requesters
+ * whose answers carry over, too few to report or held because every link that could feed it was answered.
+ */
+export const TestReleaseSummary = z.object({
+  period: z.string().regex(/^\d{4}-\d{2}$/),
+  released: z.number().int(),
+  tooFew: z.number().int(),
+  held: z.number().int(),
+});
+export type TestReleaseSummary = z.infer<typeof TestReleaseSummary>;
+
 /** What a run of due work did: counts only. */
 export const TestJobsRun = z.object({
   scheduled: z.number().int(),
@@ -397,6 +415,9 @@ export const TestJobsRun = z.object({
   retried: z.number().int(),
   failed: z.number().int(),
   deferred: z.number().int(),
+  releases: z.array(TestReleaseSummary),
+  /** Interviews whose themes are still to be extracted; their answers count toward a report only then. */
+  extractionsPending: z.number().int(),
 });
 export type TestJobsRun = z.infer<typeof TestJobsRun>;
 

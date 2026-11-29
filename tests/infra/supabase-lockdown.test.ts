@@ -11,7 +11,8 @@ import { createTestContext, type TestContext } from "../helpers/context";
  * API to the anon and authenticated roles. Every table gets row level security with no policies,
  * and where those roles exist they lose every privilege on the schema's objects, now and later.
  * A migration that adds a table must enable RLS on it too (as 0005_lock_down_test_tables does for
- * the test environment's tables); the first test fails until it does.
+ * the test environment's tables, and 0006_database_environment, through the schema's enableRLS, for
+ * the environment marker); the first test fails until it does.
  */
 
 const SCHEMA_TABLES = Object.values(schema as Record<string, unknown>)
@@ -49,7 +50,7 @@ describe("Supabase API lockdown migration", () => {
       const tables = await publicTables(t.ctx.db);
       expect(tables.map((table) => table.name)).toEqual(expect.arrayContaining(SCHEMA_TABLES));
       expect(SCHEMA_TABLES).toEqual(
-        expect.arrayContaining(["grouping_signals", "llm_call_counters", "rate_limit_buckets", "test_outbox", "test_settings"]),
+        expect.arrayContaining(["database_environment", "grouping_signals", "llm_call_counters", "rate_limit_buckets", "test_outbox", "test_settings"]),
       );
       expect(tables.filter((table) => !table.rls).map((table) => table.name)).toEqual([]);
       expect(tables.filter((table) => table.forced).map((table) => table.name)).toEqual([]);

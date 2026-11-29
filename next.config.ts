@@ -14,7 +14,32 @@ const securityHeaders = [
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
 ];
 
+/**
+ * Whether this build is the test environment's (APP_ENV=staging), read as src/server/config.ts reads
+ * it: APP_ENV, else NODE_ENV, each trimmed, blank counting as unset. This file can't import that
+ * module, whose own imports it can't load.
+ */
+export function buildsTestEnvironment(env: Record<string, string | undefined> = process.env): boolean {
+  return (env.APP_ENV?.trim() || env.NODE_ENV?.trim()) === "staging";
+}
+
+/**
+ * The file extensions Next turns into pages and routes. The test panel and its API are written as
+ * page.staging.tsx and route.staging.ts, so only the test environment's own build has them. Every
+ * other build leaves them out entirely: their paths are unknown URLs there, for every method,
+ * header and spelling of the path, and no response can show they exist. The routes and services
+ * still refuse by themselves outside the test environment (stagingOnly, assertStaging).
+ *
+ * Decided at build time: each Vercel project builds with its own variables, so the test project
+ * needs APP_ENV=staging there as well as at run time (Vercel gives a build the project's variables).
+ */
+export function pageExtensions(env: Record<string, string | undefined> = process.env): string[] {
+  const standard = ["tsx", "ts", "jsx", "js"];
+  return buildsTestEnvironment(env) ? ["staging.tsx", "staging.ts", ...standard] : standard;
+}
+
 const nextConfig: NextConfig = {
+  pageExtensions: pageExtensions(),
   poweredByHeader: false,
   // Next 16 writes an AGENTS.md on `next dev`; this repo keeps its agent guidance in CLAUDE.md.
   agentRules: false,

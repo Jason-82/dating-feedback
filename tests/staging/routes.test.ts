@@ -1,9 +1,13 @@
+import { readdirSync } from "node:fs";
+import { basename, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { GET as getClock, POST as jumpClock } from "@/app/api/staff/test/clock/route";
-import { POST as runJobs } from "@/app/api/staff/test/jobs/route";
-import { GET as getOutbox } from "@/app/api/staff/test/outbox/route";
-import { POST as reset } from "@/app/api/staff/test/reset/route";
+import { createValidFileMatcher } from "next/dist/server/lib/find-page-file";
+import nextConfig, { pageExtensions } from "../../next.config";
+import { GET as getClock, POST as jumpClock } from "@/app/api/staff/test/clock/route.staging";
+import { POST as runJobs } from "@/app/api/staff/test/jobs/route.staging";
+import { GET as getOutbox } from "@/app/api/staff/test/outbox/route.staging";
+import { POST as reset } from "@/app/api/staff/test/reset/route.staging";
 import { createSession, getStaffForSession, SESSION_COOKIE, STAFF_SESSION_COOKIE } from "@/server/auth";
 import { jobs, staffUsers, testSettings, users } from "@/server/db/schema";
 import { createStagingTestContext, createTestContext, STAGING_PASSCODE, STAGING_URL, type StagingTestContext, type TestContext } from "../helpers/context";
@@ -109,7 +113,7 @@ describe("the test panel's API in the test environment", () => {
     expect(jumped.json).toMatchObject({ clock: { now: "2026-11-20T11:00:00.000Z", offsetMs: 3_600_000 }, signedOut: false });
     expect(jumped.json.ran).toMatchObject({ scheduled: 3, claimed: 3, done: 3, failed: 0 });
 
-    expect((await ROUTES[2]![1](extra)).json).toEqual({ ran: { scheduled: 0, claimed: 0, done: 0, retried: 0, failed: 0, deferred: 0 } });
+    expect((await ROUTES[2]![1](extra)).json).toEqual({ ran: { scheduled: 0, claimed: 0, done: 0, retried: 0, failed: 0, deferred: 0, releases: [], extractionsPending: 0 } });
     expect((await ROUTES[3]![1](extra)).json).toEqual({ emails: [] });
   });
 
@@ -143,5 +147,53 @@ describe("the test panel's API in the test environment", () => {
     const fresh = cookiesFrom(res.headers);
     expect(fresh.raw[0]).toMatch(/; HttpOnly; SameSite=Lax; Secure; Max-Age=43200$/);
     expect((await getStaffForSession(t.ctx, fresh.values[STAFF_SESSION_COOKIE]))?.id).toBe(staff.id);
+  });
+});
+
+describe("the test environment's paths in every other build", () => {
+  const STANDARD = ["tsx", "ts", "jsx", "js"];
+  /** Every file under the test panel's folders, relative to the repository. */
+  const TEST_ENVIRONMENT_FILES = ["src/app/staff/test", "src/app/api/staff/test"].flatMap((dir) =>
+    readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name)),
+  );
+  /** Names Next gives a meaning to inside the app folder. */
+  const SPECIAL_FILE = /^(page|route|layout|template|default|loading|error|not-found|forbidden|unauthorized)\./;
+
+  it("are page.staging.tsx and route.staging.ts files, every special file in their folders", () => {
+    const special = TEST_ENVIRONMENT_FILES.filter((file) => SPECIAL_FILE.test(basename(file)));
+    expect(special.sort()).toEqual([
+      "src/app/api/staff/test/clock/route.staging.ts",
+      "src/app/api/staff/test/jobs/route.staging.ts",
+      "src/app/api/staff/test/outbox/route.staging.ts",
+      "src/app/api/staff/test/reset/route.staging.ts",
+      "src/app/staff/test/not-found.staging.tsx",
+      "src/app/staff/test/page.staging.tsx",
+    ]);
+  });
+
+  it("are left out of every other build: no page or route there, so each is an unknown URL whatever the request", () => {
+    for (const env of [{}, { APP_ENV: "production" }, { APP_ENV: "development" }, { APP_ENV: "test" }, { NODE_ENV: "production" }, { APP_ENV: " " }, { VERCEL: "1" }]) {
+      expect(pageExtensions(env), JSON.stringify(env)).toEqual(STANDARD);
+      const matcher = createValidFileMatcher(pageExtensions(env), undefined);
+      for (const file of TEST_ENVIRONMENT_FILES) expect(matcher.isAppRouterPage(file), file).toBe(false);
+      // The rest of the app is untouched.
+      expect(matcher.isAppRouterPage("src/app/staff/page.tsx")).toBe(true);
+      expect(matcher.isAppRouterRoute("src/app/api/admin/metrics/route.ts")).toBe(true);
+    }
+    // The next.config.ts the build reads is the one the tests run under (APP_ENV=test).
+    expect(nextConfig.pageExtensions).toEqual(STANDARD);
+  });
+
+  it("are pages and routes in the test environment's own build", () => {
+    for (const env of [{ APP_ENV: "staging" }, { APP_ENV: " staging " }, { NODE_ENV: "staging" }]) {
+      const matcher = createValidFileMatcher(pageExtensions(env), undefined);
+      expect(matcher.isAppRouterPage("src/app/staff/test/page.staging.tsx"), JSON.stringify(env)).toBe(true);
+      for (const name of ["clock", "jobs", "outbox", "reset"]) {
+        expect(matcher.isAppRouterRoute(`src/app/api/staff/test/${name}/route.staging.ts`), name).toBe(true);
+      }
+      expect(matcher.isAppRouterPage("src/app/staff/page.tsx")).toBe(true);
+    }
   });
 });

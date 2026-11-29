@@ -8,12 +8,13 @@ import {
   togglePick,
   workedOptions,
 } from "@/app/r/_components/quick-options";
+import { inactiveScreenFor } from "@/app/r/_components/inactive";
 import { apiTransport, previewQuestions, previewTransport } from "@/app/r/_components/transport";
 import { CONSENT_VERSION, interviewClosing, interviewOpening, QUICK_GROUP_LABELS, QUICK_SAFETY_NUDGE_CODES } from "@/lib/copy";
 import type { ResponderContext } from "@/lib/domain";
 import { createTestContext, type TestContext } from "../../helpers/context";
 import { useContextForRoutes } from "../../helpers/http";
-import { Device, makeLink, resetAll } from "./support";
+import { Device, makeLink, QUICK, resetAll } from "./support";
 
 describe("the quick option's options", () => {
   it("offers every positive line as a 'worked' chip", () => {
@@ -65,6 +66,17 @@ describe("the quick option's options", () => {
     expect(asksWhen("ended_after_dates", ["conversation.work_talk"])).toBe(false);
     expect(stepCount("single_date")).toBe(3);
     expect(stepCount("ended_after_dates")).toBe(2);
+  });
+
+  it("counts 'when' as a step only while it can still be asked, so step 2's Send never sits under '2 of 3'", () => {
+    // Step 1: not known yet, so a single date shows three.
+    expect(stepCount("single_date", true, [])).toBe(3);
+    // Step 2 with nothing picked, or only "My own situation": Send ends the flow there.
+    expect(stepCount("single_date", false, [])).toBe(2);
+    expect(stepCount("single_date", false, ["other.external"])).toBe(2);
+    // A pick that "when" asks about brings the third step back.
+    expect(stepCount("single_date", false, ["conversation.work_talk"])).toBe(3);
+    for (const onFirstStep of [true, false]) expect(stepCount("ended_after_dates", onFirstStep, ["conversation.work_talk"])).toBe(2);
   });
 
   it("offers the private safety report after a pace or pressure tap only", () => {
@@ -211,5 +223,58 @@ describe("the API transport", () => {
     expect(JSON.parse(calls[3]!.init.body as string)).toEqual({ text: "Hello" });
     expect(JSON.parse(calls[5]!.init.body as string)).toEqual({ reason: "stop" });
     for (const call of calls) expect(call.init.credentials).toBe("same-origin");
+  });
+});
+
+describe("the page for a call refused because the link isn't live", () => {
+  const EXPIRES_AT = "2026-11-09T15:00:00.000Z";
+  const before = Date.parse(EXPIRES_AT) - 60_000;
+  const after = Date.parse(EXPIRES_AT) + 60_000;
+
+  it("is the one the server named, whatever the device's clock says", () => {
+    // A device whose clock is behind (or a test clock jumped ahead) still shows "expired"...
+    expect(inactiveScreenFor({ state: "expired" }, EXPIRES_AT, before)).toBe("expired");
+    // ...and a device whose clock is ahead still shows "closed" for a stopped link.
+    expect(inactiveScreenFor({ state: "closed" }, EXPIRES_AT, after)).toBe("closed");
+  });
+
+  it("falls back on the device's clock only when the refusal doesn't say", () => {
+    for (const details of [{}, { state: "live" }, { state: 7 }, { state: null }]) {
+      expect(inactiveScreenFor(details, EXPIRES_AT, before)).toBe("closed");
+      expect(inactiveScreenFor(details, EXPIRES_AT, after)).toBe("expired");
+    }
+    expect(inactiveScreenFor({}, EXPIRES_AT, Date.parse(EXPIRES_AT))).toBe("expired");
+  });
+
+  describe("named by the API", () => {
+    let t: TestContext;
+    beforeAll(async () => {
+      t = await createTestContext();
+    });
+    beforeEach(async () => {
+      await resetAll(t);
+      useContextForRoutes(t.ctx);
+    });
+    afterAll(async () => {
+      await t.close();
+    });
+
+    it("in every refusal for an expired or a closed link, read the way the page reads it", async () => {
+      // The device's clock is years behind: only the server's answer can say "expired".
+      const deviceNow = Date.parse("2020-01-01T00:00:00.000Z");
+      const live = await makeLink(t);
+      const device = new Device(live.token);
+      expect((await device.consent()).status).toBe(200);
+      t.clock.set(live.expiresAt);
+      const expired = await device.call("quick", QUICK);
+      expect(expired.status).toBe(410);
+      expect(inactiveScreenFor(expired.json.error, live.expiresAt.toISOString(), deviceNow)).toBe("expired");
+
+      const stopped = await makeLink(t);
+      expect((await new Device(stopped.token).call("close", { reason: "stop" })).status).toBe(200);
+      const closed = await new Device(stopped.token).consent();
+      expect(closed.json.error).toMatchObject({ code: "gone", state: "closed" });
+      expect(inactiveScreenFor(closed.json.error, stopped.expiresAt.toISOString(), after)).toBe("closed");
+    });
   });
 });

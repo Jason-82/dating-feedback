@@ -110,7 +110,7 @@ export function OutcomeEditor({
   return (
     <Card className="flex flex-col gap-4">
       {editing ? (
-        <form onSubmit={save} noValidate className="flex flex-col gap-4">
+        <form method="post" onSubmit={save} noValidate className="flex flex-col gap-4">
           <ChoiceList
             name="outcome"
             legend="How did the ask go?"

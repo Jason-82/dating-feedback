@@ -7,7 +7,7 @@ import { AppError } from "../errors";
 import { closeInterviewsForLink } from "../interview/service";
 import { recordStop, recordWrongPerson } from "../moderation/rules";
 import type { CloseBody } from "@/lib/contracts";
-import { countResponderCall, linkNotActive, requireLiveLink, type LiveLink } from "./link";
+import { countResponderCall, linkNotActiveNow, requireLiveLink, type LiveLink } from "./link";
 import { deleteDeviceData, findDeviceSession, type ResponderDevice, type ResponderSessionRow } from "./session";
 
 /**
@@ -26,11 +26,11 @@ export async function closeLink(ctx: AppContext, token: string, device: Responde
   await countResponderCall(ctx, hashToken(token), device);
   if (reason !== "wrong_person" && reason !== "stop") throw new AppError("bad_request", "Invalid request: reason.");
   const link = await requireLiveLink(ctx, token, device.ownerSessionToken);
-  if (reason === "wrong_person") {
-    await closeAsWrongPerson(ctx, link, await findDeviceSession(ctx, link, device.resumeToken));
-  } else {
-    await closeAsStopped(ctx, link);
-  }
+  const closed =
+    reason === "wrong_person"
+      ? await closeAsWrongPerson(ctx, link, await findDeviceSession(ctx, link, device.resumeToken))
+      : await closeAsStopped(ctx, link);
+  if (!closed) throw await linkNotActiveNow(ctx, token);
   // Spec: an interview in progress ends as if End was tapped and goes to extraction. The interview
   // service opens its own transactions, so this runs after the close has committed.
   await closeInterviewsForLink(ctx, link.requestId);
@@ -38,20 +38,26 @@ export async function closeLink(ctx: AppContext, token: string, device: Responde
   return { ok: true };
 }
 
-async function closeAsWrongPerson(ctx: AppContext, link: LiveLink, session: ResponderSessionRow | null): Promise<void> {
-  await ctx.db.transaction(async (tx) => {
-    await markClosed({ db: tx }, ctx.clock.now(), link, "wrong_person");
+/** False, with nothing changed, when the link was no longer live. */
+async function closeAsWrongPerson(ctx: AppContext, link: LiveLink, session: ResponderSessionRow | null): Promise<boolean> {
+  return ctx.db.transaction(async (tx) => {
+    if (!(await markClosed({ db: tx }, ctx.clock.now(), link, "wrong_person"))) return false;
     if (session) await deleteDeviceData({ db: tx }, session.id);
     // Wrong-person marks count toward the review rule with Stops (spec: Edge cases > Review rule).
     await recordWrongPerson({ db: tx, clock: ctx.clock }, link.requesterId);
+    return true;
   });
 }
 
-/** The stop and its event commit together, so a stop can never escape the review rule. */
-async function closeAsStopped(ctx: AppContext, link: LiveLink): Promise<void> {
-  await ctx.db.transaction(async (tx) => {
-    await markClosed({ db: tx }, ctx.clock.now(), link, "stopped");
+/**
+ * The stop and its event commit together, so a stop can never escape the review rule. False, with
+ * nothing changed, when the link was no longer live.
+ */
+async function closeAsStopped(ctx: AppContext, link: LiveLink): Promise<boolean> {
+  return ctx.db.transaction(async (tx) => {
+    if (!(await markClosed({ db: tx }, ctx.clock.now(), link, "stopped"))) return false;
     await recordStop({ db: tx, clock: ctx.clock }, link.requesterId);
+    return true;
   });
 }
 
@@ -61,11 +67,11 @@ async function markClosed(
   now: Date,
   link: LiveLink,
   status: "stopped" | "wrong_person",
-): Promise<void> {
+): Promise<boolean> {
   const closed = await ctx.db
     .update(requests)
     .set({ status, closedAt: now })
     .where(and(eq(requests.id, link.requestId), eq(requests.status, "live"), gt(requests.expiresAt, now)))
     .returning({ id: requests.id });
-  if (closed.length === 0) throw linkNotActive();
+  return closed.length > 0;
 }

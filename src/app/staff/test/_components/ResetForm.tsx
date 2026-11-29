@@ -37,7 +37,7 @@ export function ResetForm() {
   }
 
   return (
-    <form onSubmit={reset} noValidate className="flex flex-col gap-3">
+    <form method="post" onSubmit={reset} noValidate className="flex flex-col gap-3">
       <Field label="Test passcode" error={error}>
         {({ id, describedBy, invalid }) => (
           <TextInput

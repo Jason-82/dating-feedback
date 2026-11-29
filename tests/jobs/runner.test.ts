@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { MINUTE_MS } from "@/server/clock";
+import { addMs, DAY_MS, MINUTE_MS, type Clock } from "@/server/clock";
 import { jobs, llmCallCounters, rateLimitBuckets } from "@/server/db/schema";
 import { DeferJobError, jobHandlers, type JobHandler } from "@/server/jobs/handlers";
-import { enqueueJob, JOB_KINDS, type JobKind, type JobRecord } from "@/server/jobs/queue";
-import { CRON_TICK_LIMITS, runCronTick, runDueJobs } from "@/server/jobs/runner";
+import { claimDueJobs, completeJob, enqueueJob, JOB_KINDS, type JobKind, type JobRecord } from "@/server/jobs/queue";
+import { CRON_TICK_LIMITS } from "@/server/jobs/limits";
+import { JOB_TIMEOUT_MS, runCronTick, runDueJobs } from "@/server/jobs/runner";
 import { markExtractionFailed, runExtraction } from "@/server/extraction/extract";
 import { createTestContext, type TestContext } from "../helpers/context";
 
@@ -246,6 +247,82 @@ describe("job runner", () => {
       };
       await runDueJobs(t.ctx, { handlers: { send_report_ready: { run } } });
       expect(secondLockedWhileFirstRan).toBeNull();
+    });
+
+    it("measures the deadline on real time, so an app clock running ahead (the test environment's) can't use it up", async () => {
+      await enqueueReportReady();
+      const ahead: Clock = { now: () => addMs(t.clock.now(), DAY_MS), realNow: () => t.clock.now() };
+      const run = vi.fn(async () => {});
+      const deadlineAt = t.clock.now().getTime() + 30_000;
+      expect(await runDueJobs({ ...t.ctx, clock: ahead }, { handlers: { send_report_ready: { run } }, deadlineAt })).toMatchObject({ claimed: 1, done: 1 });
+    });
+  });
+
+  describe("a claim lost while the job ran", () => {
+    /** The job's first runner stalls past its lock, so the next claim takes the job over as a crashed runner's. */
+    function stallPastLock() {
+      t.clock.advance(JOB_TIMEOUT_MS + 2 * MINUTE_MS);
+    }
+
+    it("a stale runner's failure after another runner finished the job queues nothing and runs no final-failure hook", async () => {
+      const { id } = await enqueueReportReady(1);
+      const onFinalFailure = vi.fn(async () => {});
+      const handlers: Partial<Record<JobKind, JobHandler>> = {};
+      handlers.send_report_ready = {
+        async run(_ctx, job) {
+          if (job.attempts > 1) return; // The runner that took the job over finishes it at once.
+          stallPastLock();
+          expect(await runDueJobs(t.ctx, { handlers })).toMatchObject({ claimed: 1, done: 1 });
+          throw new TypeError("the stale runner fails late");
+        },
+        onFinalFailure,
+      };
+
+      expect(await runDueJobs(t.ctx, { handlers })).toEqual({ claimed: 1, done: 0, retried: 0, failed: 0, deferred: 0 });
+      expect(await jobRow(id)).toMatchObject({ status: "done", attempts: 2, lastError: null });
+      expect(onFinalFailure).not.toHaveBeenCalled();
+      // The job is reported once, by its owner; the stale runner logs only its lost claim.
+      expect(t.logger.entries).toEqual([
+        { level: "info", event: "job_finished", fields: { job_kind: "send_report_ready", job_id: id, outcome: "done", attempts: 2 } },
+        { level: "warn", event: "job_claim_lost", fields: { job_kind: "send_report_ready", job_id: id, attempt: 1 } },
+      ]);
+    });
+
+    it("a stale runner's completion after a takeover leaves the job to the new claim, which records its own outcome", async () => {
+      const { id } = await enqueueReportReady();
+      let current: JobRecord | undefined;
+      const run = async () => {
+        stallPastLock();
+        // Another runner takes the job over and is still on it when this one finishes.
+        [current] = await claimDueJobs(t.ctx, { limit: 1, lockTimeoutMs: JOB_TIMEOUT_MS + MINUTE_MS });
+      };
+
+      expect(await runDueJobs(t.ctx, { handlers: { send_report_ready: { run } } })).toEqual({ claimed: 1, done: 0, retried: 0, failed: 0, deferred: 0 });
+      expect(current).toMatchObject({ id, attempts: 2 });
+      expect(await jobRow(id)).toMatchObject({ status: "running", attempts: 2, finishedAt: null });
+      expect(await completeJob(t.ctx, current!)).toBe(true);
+      expect(await jobRow(id)).toMatchObject({ status: "done", attempts: 2 });
+    });
+
+    it("a stale runner's deferral after a takeover doesn't queue the job again", async () => {
+      const { id } = await enqueueReportReady();
+      const run = async () => {
+        stallPastLock();
+        await claimDueJobs(t.ctx, { limit: 1, lockTimeoutMs: JOB_TIMEOUT_MS + MINUTE_MS });
+        throw new DeferJobError(addMs(t.clock.now(), 45 * MINUTE_MS));
+      };
+      expect(await runDueJobs(t.ctx, { handlers: { send_report_ready: { run } } })).toMatchObject({ claimed: 1, deferred: 0 });
+      expect(await jobRow(id)).toMatchObject({ status: "running", attempts: 2 });
+    });
+
+    it("records nothing for a job a reset deleted while it ran, and logs only the job's kind, id and attempt", async () => {
+      const { id } = await enqueueReportReady();
+      const run = async () => {
+        await t.ctx.db.delete(jobs).where(eq(jobs.id, id));
+      };
+      expect(await runDueJobs(t.ctx, { handlers: { send_report_ready: { run } } })).toEqual({ claimed: 1, done: 0, retried: 0, failed: 0, deferred: 0 });
+      expect(await t.ctx.db.select().from(jobs)).toEqual([]);
+      expect(t.logger.entries).toEqual([{ level: "warn", event: "job_claim_lost", fields: { job_kind: "send_report_ready", job_id: id, attempt: 1 } }]);
     });
   });
 

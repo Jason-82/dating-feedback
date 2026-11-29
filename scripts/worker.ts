@@ -7,14 +7,16 @@ import { startJobLoop } from "../src/server/jobs/worker";
 // SIGINT or SIGTERM. On the first signal it finishes the job in progress, closes the database and
 // exits; a second signal exits at once.
 //
-// It needs DATABASE_URL (or POSTGRES_URL). With the embedded database, jobs run inside the web server
-// instead (RUN_JOBS_IN_PROCESS): a second process opening PGlite's data directory would corrupt it.
-// On Vercel nothing runs it: Vercel Cron calls /api/cron/tick every minute (vercel.json).
+// It needs DATABASE_URL (in production and the test environment, POSTGRES_URL also works). With the
+// embedded database, jobs run inside the web server instead (RUN_JOBS_IN_PROCESS): a second process
+// opening PGlite's data directory would corrupt it. Like the app, it refuses a database another
+// environment has claimed (db/environment-marker.ts). On Vercel nothing runs it: Vercel Cron calls
+// /api/cron/tick every minute (vercel.json).
 async function main() {
   const config = loadConfig();
   if (!config.databaseUrl) {
     console.error(
-      "The worker needs DATABASE_URL (or POSTGRES_URL). With the embedded database, jobs run inside the web server (RUN_JOBS_IN_PROCESS).",
+      "The worker needs DATABASE_URL (or, in production and staging, POSTGRES_URL). With the embedded database, jobs run inside the web server (RUN_JOBS_IN_PROCESS).",
     );
     process.exit(1);
   }

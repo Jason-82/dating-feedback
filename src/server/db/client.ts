@@ -8,7 +8,8 @@ import * as schema from "./schema";
 /**
  * One database type for both drivers:
  * - Postgres (production, or local Docker) through node-postgres, when a database URL is set
- *   (DATABASE_URL, or the Supabase–Vercel integration's POSTGRES_URL; see config.ts).
+ *   (DATABASE_URL, or where the app is deployed the Supabase–Vercel integration's POSTGRES_URL; see
+ *   config.ts).
  * - Embedded PGlite (Postgres compiled to WASM) for local development and tests, when none is.
  *
  * Services take a `Db` and must only use features both drivers support (they share the
@@ -33,7 +34,7 @@ export interface OpenDatabaseOptions {
   pgliteDataDir: string;
   /** PEM certificate(s) to verify a remote server against (config.databaseSslCa). */
   sslCa?: string | null;
-  /** Gets the one warning about an unverified TLS connection, and idle-connection errors. */
+  /** Gets the one warning about an unverified or unencrypted connection, and idle-connection errors. */
   logger?: Logger;
 }
 
@@ -55,7 +56,8 @@ export async function openDatabase(options: OpenDatabaseOptions): Promise<DbHand
     const connection = pgConnection(options.databaseUrl, options.sslCa ?? null);
     // Supabase's pooler certificate isn't in Node's default trust store, so without the CA the
     // connection is encrypted but the server isn't verified.
-    if (connection.ssl && !connection.verified) logger.warn("database_tls_unverified");
+    if (connection.tlsDisabled) logger.warn("database_tls_disabled");
+    else if (connection.ssl && !connection.verified) logger.warn("database_tls_unverified");
     const pool = new Pool({ connectionString: connection.connectionString, ssl: connection.ssl, ...POOL_LIMITS });
     // An idle connection the server or pooler closes emits an error on the pool; unhandled, it
     // would crash the process. The pool drops that connection and opens a new one when needed.
@@ -77,10 +79,12 @@ export async function openDatabase(options: OpenDatabaseOptions): Promise<DbHand
 export interface PgConnection {
   /** The URL without its ssl* parameters. */
   connectionString: string;
-  /** node-postgres's `ssl` option: false for a local server, TLS options otherwise. */
+  /** node-postgres's `ssl` option: false for a local server or sslmode=disable, TLS options otherwise. */
   ssl: false | ConnectionOptions;
   /** Whether the server's certificate is checked (against `sslCa`). */
   verified: boolean;
+  /** Whether a server that isn't on this machine is reached without TLS, because the URL says sslmode=disable. */
+  tlsDisabled: boolean;
 }
 
 /**
@@ -88,18 +92,22 @@ export interface PgConnection {
  * verified against `sslCa` when it is given, otherwise encrypted without verification. The URL's
  * own ssl parameters (sslmode, sslrootcert, ...) are removed first: node-postgres lets them override
  * the `ssl` option, and it reads sslmode=require, which Supabase's connection strings carry, as
- * verify-full against Node's default trust store, which fails for Supabase's pooler.
+ * verify-full against Node's default trust store, which fails for Supabase's pooler. The one opt-out
+ * is sslmode=disable, honoured as written, for a server on a private network that has no TLS.
  */
 export function pgConnection(databaseUrl: string, sslCa: string | null): PgConnection {
   const { url, socketForm } = parseDatabaseUrl(databaseUrl);
+  const optedOut = url.searchParams.get("sslmode") === "disable";
   for (const name of [...url.searchParams.keys()]) {
     if (name.startsWith("ssl") || name === "uselibpqcompat") url.searchParams.delete(name);
   }
   const serialized = url.toString();
   const connectionString = socketForm ? serialized.replace(`@${SOCKET_HOST_PLACEHOLDER}/`, "@/") : serialized;
-  if (socketForm || isLocalServer(url)) return { connectionString, ssl: false, verified: false };
-  if (sslCa) return { connectionString, ssl: { ca: sslCa, rejectUnauthorized: true }, verified: true };
-  return { connectionString, ssl: { rejectUnauthorized: false }, verified: false };
+  const plain = { connectionString, ssl: false as const, verified: false };
+  if (socketForm || isLocalServer(url)) return { ...plain, tlsDisabled: false };
+  if (optedOut) return { ...plain, tlsDisabled: true };
+  if (sslCa) return { connectionString, ssl: { ca: sslCa, rejectUnauthorized: true }, verified: true, tlsDisabled: false };
+  return { connectionString, ssl: { rejectUnauthorized: false }, verified: false, tlsDisabled: false };
 }
 
 /**

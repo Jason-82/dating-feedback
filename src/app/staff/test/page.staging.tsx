@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Card } from "@/components/ui";
 import { LINK_TTL_DAYS, POOLING, RETENTION } from "@/lib/domain";
-import { isStaging, isStagingEnv } from "@/server/config";
+import { isStaging, isStagingEnv, type SelfAnswerCheck } from "@/server/config";
 import { getAppContext } from "@/server/context";
 import { listOutboxEmails, OUTBOX_PAGE_SIZE } from "@/server/email/outbox";
 import { testClockState } from "@/server/staging";
@@ -13,6 +13,14 @@ import { Outbox } from "./_components/Outbox";
 import { ResetForm } from "./_components/ResetForm";
 import { RunJobs } from "./_components/RunJobs";
 
+/** Who the reports count as one person here (SELF_ANSWER_CHECK; off unless set otherwise). */
+const WHO_COUNTS_AS_ONE_PERSON: Record<SelfAnswerCheck, string> = {
+  off: "Here every answer counts as a different person, even when they all come from one window.",
+  browser:
+    "Here answers from one browser within 24 hours count as one person, and private windows open at the same time often share one browser.",
+  full: "Here, as in production, answers from one browser or one network within 24 hours count as one person.",
+};
+
 /** No title outside the test environment, where this page is a plain 404. */
 export function generateMetadata(): Metadata {
   return isStagingEnv() ? { title: "Test panel" } : {};
@@ -20,8 +28,10 @@ export function generateMetadata(): Metadata {
 
 /**
  * The test panel (test environment only, staff only): the test clock and its jumps, running due
- * jobs now, the outbox, and a reset. Anywhere else it is the app's 404 for everyone, before the
- * staff check, as if it didn't exist; the API under /api/staff/test answers the same way.
+ * jobs now, the outbox, and a reset. Only the test environment's build has this page (it is
+ * page.staging.tsx, see pageExtensions in next.config.ts), so its path is an unknown URL everywhere
+ * else; should a request still get here, it is a 404 for everyone, before the staff check. The API
+ * under /api/staff/test is handled the same way.
  */
 export default async function TestPanelPage() {
   if (!isStaging((await getAppContext()).config)) notFound();
@@ -43,8 +53,12 @@ export default async function TestPanelPage() {
             Everything follows this clock: links expire after {LINK_TTL_DAYS} days, reminders and reports go out, sessions and
             sign-in links expire. A report needs at least {POOLING.minResponsesPerReport} people answering{" "}
             {POOLING.minRequestsPerReport} different links, each finished at least {POOLING.minAgeDays} days before the release,
-            and waits while every link that could feed it was answered, so leave one unanswered. Here each private window counts
-            as one person.
+            and waits while every link that could feed it was answered, so leave one unanswered.
+          </p>
+          <p className="text-sm text-muted">
+            {WHO_COUNTS_AS_ONE_PERSON[ctx.config.selfAnswerCheck]} Answer from a window where the link&apos;s pretend requester
+            isn&apos;t signed in (a private window is easiest): their own signed-in window only gets a preview, where nothing is
+            saved.
           </p>
         </section>
 
@@ -61,9 +75,9 @@ export default async function TestPanelPage() {
             Transcripts and paraphrases
           </h2>
           <p className="text-sm">
-            Jumping ahead never deletes them, so you can review them with the inspection tools. They still go{" "}
-            {RETENTION.transcriptDays} days (transcripts) and {RETENTION.paraphraseDays} days (paraphrases) of real time after the
-            interview, as everywhere. The purge itself is covered by the unit tests.
+            Jumping ahead never deletes them, however far it goes: they still go {RETENTION.transcriptDays} days (transcripts) and{" "}
+            {RETENTION.paraphraseDays} days (paraphrases) of real time after the interview, as everywhere. The purge itself is
+            covered by the unit tests.
           </p>
         </section>
 

@@ -100,11 +100,18 @@ describe("consent and the device session", () => {
     expect(await tableCounts(t.ctx.db, { except: [RATE_LIMIT_TABLE] })).toEqual(before);
   });
 
-  it("refuses consent on a link that isn't live", async () => {
+  it("refuses consent on a link that isn't live, saying whether it expired or closed", async () => {
     const expired = await makeLink(t.ctx, { createdAt: new Date(t.clock.now().getTime() - 8 * 24 * 3600 * 1000) });
     const stopped = await makeLink(t.ctx, { status: "stopped" });
-    for (const link of [expired, stopped]) {
-      expect(await errorOf(giveConsent(t.ctx, link.token, CONSENT_YES, {}))).toEqual({ code: "gone", message: "This link is no longer active." });
+    for (const [link, state] of [
+      [expired, "expired"],
+      [stopped, "closed"],
+    ] as const) {
+      expect(await errorOf(giveConsent(t.ctx, link.token, CONSENT_YES, {}))).toEqual({
+        code: "gone",
+        message: "This link is no longer active.",
+        details: { state },
+      });
     }
   });
 

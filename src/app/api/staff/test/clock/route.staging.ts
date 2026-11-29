@@ -4,7 +4,7 @@ import { json, readJson, route } from "@/server/http";
 import { jumpTestClock, testClockState } from "@/server/staging";
 
 /** Seconds the host gives a jump: it runs the work that came due, within RUN_NOW_LIMITS, under this. */
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 /** Test environment, staff: the test time and how far ahead of real time it runs. 404 anywhere else. */
 export const GET = route(

@@ -34,13 +34,22 @@ A privacy and buildability review of the new flow found that, with links now goi
 
 An adversarially verified review of the built app found a few more ways a requester could learn what happened on a link. The rules below close them; each is marked where it lives in this spec.
 
-- **Rate limits count per link and network, never per link alone.** One shared counter per link let whoever holds the link (usually the requester) probe it until refused and see when other devices had used it, or filed a safety report. Now each network (an IP address; for IPv6 its /64) has its own budget on each link, held only in memory as a keyed hash. Two devices on one network still share a budget, which is accepted, as for the self-answering check. (Limits)
+- **Rate limits count per link and network, never per link alone.** One shared counter per link let whoever holds the link (usually the requester) probe it until refused and see when other devices had used it, or filed a safety report. Now each network (an IP address; for IPv6 its /64) has its own budget on each link, kept only as a keyed hash in a short-lived database row deleted when its window ends (at most 24 hours). Two devices on one network still share a budget, which is accepted, as for the self-answering check. (Limits)
 - **A response's answers stay while its own device can still use them.** A second device's quick taps, and the taps of a response that a safety report keeps out of the pool, stay until that device's chat ends or the link closes. The interviewer then knows the same things whatever other devices did. (Retention, Safety report)
 - **A released response is frozen.** A safety report that arrives after a response was released stays with moderation only; the all-time view keeps the response, because removing it would show the requester that someone reported. (Safety report, Pooling and release)
 - **The no-reply reminder catches up at most 2 days late**, and is skipped after that, so a failed send can't turn into an "It's been a week" email weeks later. (Notifications)
 - **The self-answering window runs from the latest answer:** 24 hours after the most recent answer from that browser or network, not the first. (Privacy)
 - **Staff sign-in links are sent in the background**, so the answer takes the same time whether or not the address belongs to staff. (Endpoints)
 - **The next report date is shown in the requester's time zone.** 15:00 UTC on the 1st is already the 2nd in Tokyo. (Requester: results)
+
+### Settled for hosting (Nov 28, 2026)
+
+The app runs on a serverless host, where each request may reach a different, short-lived server instance. These choices keep the rules above true there:
+
+- **Shared state lives in the database.** Rate limits, the self-answering check and the count of model calls are kept in short-lived Postgres rows, so every instance sees the same limits. The first two hold only keyed hashes of the network and browser cookie, the model-call count only an hour and a number. (Limits, Retention)
+- **An hourly ceiling on model calls:** LLM\_MAX\_CALLS\_PER\_HOUR, 2000 by default. Interview turns may use 80% of it, extraction all of it, so interviews can never starve extraction. Over it, an interview asks the script's questions and extraction waits for the next hour. (Limits)
+- **A test environment** (APP\_ENV=staging) where Jason plays every part before anyone is invited: passcode sign-in, an outbox instead of email, a clock that moves forward, a reset and a banner on every page. There every answer counts as a different person: the self-answering check is off (SELF\_ANSWER\_CHECK=off), since one person plays every pretend responder; production refuses anything but the full check. Its screens and endpoints are outside the MVP's count, and production refuses all of it. (Screens and API)
+- **A database belongs to one environment.** Production and the test environment each mark the database they first run on, and refuse one the other has marked, so the test environment can never touch real people's data.
 
 ### Why
 
@@ -557,7 +566,7 @@ Phase 2 adds events, attendees and match\_cards tables (event mode's yes/no matc
 | Date log | Account deletion; the requester can delete any date sooner |
 | Links, responses, theme codes, reports | Account deletion. Deleting a date keeps its link record and any response pooled, with no date attached |
 | Safety reports, moderation records, staff access log | Kept after a date is deleted; open safety reports outlive an account deletion until they close |
-| IP addresses | Never stored; rate limiting and the self-answering check use 24-hour in-memory windows |
+| IP addresses | Never stored; rate limits and the self-answering check keep only keyed hashes of the network and browser cookie, in rows deleted when their window ends (at most 24 hours) |
 | Deleted accounts | Removed within 30 days; backups rotate out within 35 days |
 | Analytics events | 13 months, with no content fields |
 
@@ -619,6 +628,7 @@ The MVP needs 20 screens and 43 endpoints. Responders are never contacted by the
 | Requester (9) | Sign up or sign in (including the email-link confirm page); onboarding (18+, first name, pronoun, explainer); dashboard (date log, next report date, stats); log a date; date detail (outcome, link offer); link ready (link, suggested message, share button, preview); reports list; report view (with the all-time view); settings (account, export, delete) |
 | Responder (6) | Landing, consent and choice; quick option; chat; thank you (with the interview offer after the quick option); safety report; link expired or closed |
 | Staff (5) | Sign-in; safety queue; user detail and actions; taxonomy review; metrics |
+| Test environment only (outside the count) | The test panel at /staff/test: test clock, run jobs now, outbox, reset |
 
 ### Endpoints
 
@@ -668,6 +678,15 @@ The MVP needs 20 screens and 43 endpoints. Responders are never contacted by the
 | GET | /api/health | Anyone | Liveness check |
 | POST | /api/billing/webhook | Stripe | Billing events (phase 3) |
 
+Test environment only (APP\_ENV=staging; outside the MVP's count, and unknown URLs everywhere else):
+
+| Method | Path | Who | Purpose |
+| --- | --- | --- | --- |
+| GET, POST | /api/staff/test/clock | Staff | Read the test clock, or move it forward (due work then runs) |
+| POST | /api/staff/test/jobs | Staff | Run due background jobs now |
+| GET | /api/staff/test/outbox | Staff | The emails kept instead of sent |
+| POST | /api/staff/test/reset | Staff | Delete all test data (asks for the passcode again) |
+
 GET /api/r/{token} returns one of:
 
 - **live:** first name, pronoun, the date of the date, the link's context, expires\_at, the consent version and whether this is the owner's preview. For a device that confirmed 18+, it also says where that device is: the choice; the thank-you screen with the interview offer (quick sent, no interview yet); the chat with its messages so far (interview open); or the final thank-you (interview ended). A device that hasn't confirmed 18+ gets the same answer whatever has happened on other devices.
@@ -688,9 +707,10 @@ The export holds the requester's own data: account details, the date log (label,
 ### Limits
 
 - 12 feedback links per requester per 30 days.
-- Responder endpoints: 30 calls a minute per link and network; safety reports: 5 per link and network per 24 hours. A network is the client's IP address (for IPv6, its /64), kept only in memory as a keyed hash. Budgets are never shared across networks, so one device's use can't show up in, or use up, another's; devices on one network share a budget (accepted, like the self-answering check).
+- Responder endpoints: 30 calls a minute per link and network; safety reports: 5 per link and network per 24 hours. A network is the client's IP address (for IPv6, its /64), kept only as a keyed hash in a short-lived database row deleted when its window ends (at most 24 hours). Budgets are never shared across networks, so one device's use can't show up in, or use up, another's; devices on one network share a budget (accepted, like the self-answering check).
 - Interview: 12 responder turns or 10 minutes, whichever comes first; each answer at most 1,000 characters.
-- Sign-in links: 5 per email per hour, 20 per network per day (in memory).
+- Sign-in links: 5 per email per hour, 20 per network per day (kept only as keyed hashes in short-lived database rows deleted when their window ends, at most 24 hours).
+- Model calls: at most LLM\_MAX\_CALLS\_PER\_HOUR app-wide per clock hour (2000 by default). Interview turns may use 80% of it, extraction all of it. Over it, an interview asks the script's fixed questions and extraction waits for the next hour.
 
 ## Privacy, safety and abuse prevention
 
@@ -699,7 +719,7 @@ The three biggest risks are a requester working out who said what, a requester m
 | Risk | Controls |
 | --- | --- |
 | Requester works out who said what | At least 3 responders per report; each theme, stage and kind from 2 or more responders; 7-day delay; monthly release; a report waits if everyone answered; fixed display lines, no quotes; no per-date response status, not even whether anyone answered; no running count of responses; the link looks the same on every device; deleting a date never changes a report |
-| Requester answers their own links, or has friends answer, to unmask a real responder | The responder page won't take answers in a browser signed in to the link's owner and shows the same preview whatever has happened; a browser or network that answered another of this requester's links in the last 24 hours counts as the same responder (recorded only as a shared random group id, no IP or device id stored); staff metrics show how many links are answered within 10 minutes of being made (no automatic flag: after a no, an honest answer can come that fast). This lowers the risk but can't remove it without identifying responders (see Open decisions) |
+| Requester answers their own links, or has friends answer, to unmask a real responder | The responder page won't take answers in a browser signed in to the link's owner and shows the same preview whatever has happened; a browser or network that answered another of this requester's links in the last 24 hours counts as the same responder (recorded only as a shared random group id, no IP or device id stored; for 24 hours keyed hashes of the browser cookie and network are kept to match answers, then deleted); staff metrics show how many links are answered within 10 minutes of being made (no automatic flag: after a no, an honest answer can come that fast). This lowers the risk but can't remove it without identifying responders (see Open decisions) |
 | Links used to re-contact or pressure someone | Every link goes to someone who said no or went quiet, so: send-once guidance on the explainer, the link screen and the reminder; one link per person in the Terms; one link per date; 7-day expiry; no messaging channel; Stop button with "please don't message them" on the dashboard; 12 links per 30 days; the review rule (Stops and "This wasn't me" marks) or 1 safety report sends the requester to review |
 | Cruel or malicious answers | Fixed display lines, so no wording reaches the requester; the quick option has no free text; one-off codes never shown; results are private, so a false answer can't hurt anyone's reputation |
 | Safety disclosures | Kept out of reports; reviewed within 48 hours; never visible to the requester; moderation notices don't name dates and warnings wait for the next 1st; the requester can be suspended; the responder sees resources; the safety link is on every responder screen, and the quick option offers it next to pace and pressure lines; a pattern of "Moved too fast physically" goes to review |

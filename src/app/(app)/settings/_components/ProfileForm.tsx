@@ -93,7 +93,7 @@ export function ProfileForm({
 
   return (
     <Card>
-      <form onSubmit={submit} noValidate className="flex flex-col gap-5">
+      <form method="post" onSubmit={submit} noValidate className="flex flex-col gap-5">
         <div>
           <h2 className="text-lg font-semibold">Your details</h2>
           <p className="mt-1 text-sm text-muted [overflow-wrap:anywhere]">Signed in as {email}</p>

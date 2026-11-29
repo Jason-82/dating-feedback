@@ -3,6 +3,7 @@ import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import type { TestClockState } from "@/lib/contracts";
 import { createSession, type CreatedSession } from "../auth/sessions";
 import type { AppContext } from "../context";
+import { claimDatabaseEnvironment } from "../db/environment-marker";
 import * as schema from "../db/schema";
 import { AppError } from "../errors";
 import { assertStaging, passcodeMatches } from "./environment";
@@ -10,16 +11,17 @@ import { offsetClockOf, testClockState } from "./time-travel";
 
 /**
  * The test panel's reset: every table emptied but the staff accounts (so the founder can sign straight
- * back in) and the taxonomy (a migration's seed), and the clock back on real time. The migration
- * history lives in the "drizzle" schema, which this never touches.
+ * back in), the taxonomy (a migration's seed) and the mark saying the database is the test
+ * environment's (db/environment-marker.ts), and the clock back on real time. The migration history
+ * lives in the "drizzle" schema, which this never touches.
  *
  * The tables come from the schema itself, so a table added later is emptied too. One TRUNCATE takes
- * them all at once, which their foreign keys require; the two kept tables reference none of them.
+ * them all at once, which their foreign keys require; the kept tables reference none of them.
  * Sessions go with everything else, since they were dated by the clock that is going back, so the
  * staff member who reset gets a fresh one.
  */
 
-const KEPT_TABLES = new Set([getTableConfig(schema.staffUsers).name, getTableConfig(schema.taxonomy).name]);
+const KEPT_TABLES = new Set([schema.staffUsers, schema.taxonomy, schema.databaseEnvironment].map((table) => getTableConfig(table).name));
 
 /** Every table a reset empties. */
 export const RESET_TABLES: readonly string[] = Object.values(schema as Record<string, unknown>)
@@ -36,6 +38,8 @@ export async function resetTestEnvironment(
 ): Promise<{ session: CreatedSession; clock: TestClockState }> {
   assertStaging(ctx);
   if (!passcodeMatches(ctx.config, input.passcode)) throw new AppError("forbidden", WRONG_PASSCODE_MESSAGE);
+  // Again, right before emptying it: the database must still be the test environment's own.
+  await claimDatabaseEnvironment(ctx, "staging");
   const clock = offsetClockOf(ctx);
   await ctx.db.execute(sql.raw(`truncate table ${RESET_TABLES.map(quoteIdentifier).join(", ")}`));
   clock.adopt(0);

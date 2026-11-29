@@ -287,7 +287,7 @@ describe("unknown tokens look like closed links", () => {
     const stopped = await makeLink(t.ctx, { status: "stopped" });
     const closed = await observe(stopped.token);
     expect(closed.state).toEqual({ state: "closed" });
-    expect(closed.consent).toEqual({ code: "gone", message: "This link is no longer active." });
+    expect(closed.consent).toEqual({ code: "gone", message: "This link is no longer active.", details: { state: "closed" } });
 
     for (const token of [randomToken(LINK_TOKEN_BYTES), "not-a-token", "", `${randomToken(LINK_TOKEN_BYTES)}x`, "../../etc"]) {
       expect(await observe(token), token).toEqual(closed);

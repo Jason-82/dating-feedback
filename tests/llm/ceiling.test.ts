@@ -7,20 +7,27 @@ import { readState } from "@/server/interview/engine";
 import { startInterview, submitAnswer } from "@/server/interview/service";
 import { enqueueJob } from "@/server/jobs/queue";
 import { runCronTick, runDueJobs } from "@/server/jobs/runner";
-import { callHourOf, nextCallHour, withHourlyCallCeiling } from "@/server/llm/ceiling";
+import { callHourOf, callLimitFor, nextCallHour, withHourlyCallCeiling } from "@/server/llm/ceiling";
 import { createFakeLlm } from "@/server/llm/fake";
 import type { LlmJsonRequest } from "@/server/llm/types";
 import { createMemoryLogger } from "@/server/logger";
+import { INTERVIEW_CALL_SHARE_PERCENT } from "@/lib/domain";
+import { MIN_LLM_CALLS_PER_HOUR } from "@/server/config";
 import { createTestContext, type TestContext } from "../helpers/context";
-import { interviewRow, makeEndedInterview, reply } from "../extraction/helpers";
+import { interviewItems, interviewRow, makeEndedInterview, reply } from "../extraction/helpers";
 import { forwardModel, interviewCalls, interviewFor, makeInterviewLink, transcriptOf } from "../interview/helpers";
 
 /**
  * The app-wide ceiling on model calls per clock hour (llm/ceiling.ts, around ctx.llm). Responder
  * budgets are per link and network, so without it someone with many IP addresses could multiply
- * model calls on one link. It is global: nothing about it depends on any link.
+ * model calls on one link. It is global: nothing about it depends on any link. Interview turns, which
+ * anyone holding a link can drive, may take only their share of each hour, so extraction always has
+ * calls left.
  */
 const MAX = 3;
+/** Interview turns' share of the hour: 80% of 3, rounded down. */
+const INTERVIEW_MAX = 2;
+const HOUR = new Date("2026-11-02T15:00:00.000Z");
 
 function request(purpose: LlmJsonRequest["purpose"] = "interview_turn"): LlmJsonRequest {
   return { purpose, model: "m", system: "s", messages: [{ role: "user", content: "u" }], jsonSchema: {}, maxTokens: 10, effort: "low", timeoutMs: 1000 };
@@ -34,7 +41,7 @@ describe("hourly model-call ceiling", () => {
   beforeEach(async () => {
     await t.reset("2026-11-02T15:30:00.000Z");
     t.llm.setHandler("interview_turn", () => '{"ok":true}');
-    t.llm.setHandler("extraction", undefined);
+    t.llm.setHandler("extraction", () => '{"ok":true}');
   });
   afterAll(async () => {
     await t.close();
@@ -44,10 +51,34 @@ describe("hourly model-call ceiling", () => {
     return t.ctx.db.select().from(llmCallCounters).orderBy(llmCallCounters.hour);
   }
 
+  async function okCount(purpose: LlmJsonRequest["purpose"], tries: number): Promise<number> {
+    let ok = 0;
+    for (let i = 0; i < tries; i += 1) if ((await t.ctx.llm.completeJson(request(purpose))).ok) ok += 1;
+    return ok;
+  }
+
+  describe("each purpose's limit", () => {
+    it(`gives interview turns ${INTERVIEW_CALL_SHARE_PERCENT}% of the hour, rounded down and at least one call, and extraction all of it`, () => {
+      expect(INTERVIEW_CALL_SHARE_PERCENT).toBe(80);
+      expect(callLimitFor("interview_turn", MAX)).toBe(INTERVIEW_MAX);
+      expect(callLimitFor("interview_turn", 2000)).toBe(1600);
+      expect(callLimitFor("interview_turn", 2)).toBe(1);
+      expect(callLimitFor("interview_turn", 1)).toBe(1);
+      expect(callLimitFor("extraction", MAX)).toBe(MAX);
+      expect(callLimitFor("extraction", 2000)).toBe(2000);
+    });
+
+    it(`leaves extraction at least one call an hour for every ceiling config allows (${MIN_LLM_CALLS_PER_HOUR} and up)`, () => {
+      for (let ceiling = MIN_LLM_CALLS_PER_HOUR; ceiling <= 3000; ceiling += 1) {
+        expect(callLimitFor("interview_turn", ceiling), String(ceiling)).toBeLessThan(callLimitFor("extraction", ceiling));
+      }
+    });
+  });
+
   describe("the counter", () => {
-    it(`lets ${MAX} calls an hour through to the provider, then answers over_budget without calling it`, async () => {
+    it(`lets extraction use all ${MAX} of an hour's calls, then answers over_budget without calling the provider`, async () => {
       const results = [];
-      for (let i = 0; i < MAX + 2; i += 1) results.push(await t.ctx.llm.completeJson(request()));
+      for (let i = 0; i < MAX + 2; i += 1) results.push(await t.ctx.llm.completeJson(request("extraction")));
       expect(results.slice(0, MAX).every((result) => result.ok)).toBe(true);
       expect(results.slice(MAX)).toEqual([
         { ok: false, reason: "over_budget", latencyMs: 0 },
@@ -55,44 +86,84 @@ describe("hourly model-call ceiling", () => {
       ]);
       expect(t.llm.calls).toHaveLength(MAX);
       // An hour and a count: nothing about any link, requester or call.
-      expect(await counters()).toEqual([{ hour: new Date("2026-11-02T15:00:00.000Z"), calls: MAX }]);
+      expect(await counters()).toEqual([{ hour: HOUR, calls: MAX }]);
+    });
+
+    it(`stops interview turns at their share (${INTERVIEW_MAX} of ${MAX}), while extraction still gets the hour's last call`, async () => {
+      const turns = [];
+      for (let i = 0; i < MAX; i += 1) turns.push(await t.ctx.llm.completeJson(request("interview_turn")));
+      expect(turns.map((result) => result.ok)).toEqual([true, true, false]);
+      expect(turns[INTERVIEW_MAX]).toEqual({ ok: false, reason: "over_budget", latencyMs: 0 });
+
+      expect(await t.ctx.llm.completeJson(request("extraction"))).toMatchObject({ ok: true });
+      // Now the whole ceiling is taken: nothing gets through, extraction included.
+      expect(await t.ctx.llm.completeJson(request("extraction"))).toEqual({ ok: false, reason: "over_budget", latencyMs: 0 });
+      expect(await t.ctx.llm.completeJson(request("interview_turn"))).toEqual({ ok: false, reason: "over_budget", latencyMs: 0 });
+      expect(t.llm.calls.map((call) => call.purpose)).toEqual(["interview_turn", "interview_turn", "extraction"]);
+      expect(await counters()).toEqual([{ hour: HOUR, calls: MAX }]);
     });
 
     it("counts every purpose against the same hour", async () => {
       await t.ctx.llm.completeJson(request("interview_turn"));
       await t.ctx.llm.completeJson(request("extraction"));
-      expect(await counters()).toEqual([{ hour: new Date("2026-11-02T15:00:00.000Z"), calls: 2 }]);
+      expect(await counters()).toEqual([{ hour: HOUR, calls: 2 }]);
     });
 
-    it("logs one warning, with counts only, in each hour the ceiling is reached", async () => {
-      for (let i = 0; i < MAX + 3; i += 1) await t.ctx.llm.completeJson(request());
-      const warnings = () => t.logger.entries.filter((entry) => entry.event === "llm_call_ceiling_reached");
-      expect(warnings()).toEqual([{ level: "warn", event: "llm_call_ceiling_reached", fields: { calls: MAX, max_calls_per_hour: MAX } }]);
+    it("counts extraction's calls towards the interview share too, so the ceiling caps all calls together", async () => {
+      expect(await okCount("extraction", INTERVIEW_MAX)).toBe(INTERVIEW_MAX);
+      expect(await t.ctx.llm.completeJson(request("interview_turn"))).toMatchObject({ ok: false, reason: "over_budget" });
+      expect(await okCount("extraction", MAX)).toBe(MAX - INTERVIEW_MAX);
+    });
 
+    it("logs one warning per limit each hour, naming the purpose it stops, with counts only", async () => {
+      await okCount("interview_turn", MAX + 2);
+      await okCount("extraction", MAX);
+      const warnings = () => t.logger.entries.filter((entry) => entry.event === "llm_call_ceiling_reached");
+      expect(warnings()).toEqual([
+        { level: "warn", event: "llm_call_ceiling_reached", fields: { purpose: "interview_turn", calls: INTERVIEW_MAX, max_calls_per_hour: MAX } },
+        { level: "warn", event: "llm_call_ceiling_reached", fields: { purpose: "extraction", calls: MAX, max_calls_per_hour: MAX } },
+      ]);
+
+      // The next hour warns afresh, once per limit, even when extraction's calls are what reach the
+      // interview share.
       t.clock.set("2026-11-02T16:00:00.000Z");
-      for (let i = 0; i < MAX + 3; i += 1) await t.ctx.llm.completeJson(request());
-      expect(warnings()).toHaveLength(2);
+      await okCount("extraction", MAX + 2);
+      await okCount("interview_turn", 2);
+      expect(warnings().slice(2).map((entry) => entry.fields)).toEqual([
+        { purpose: "interview_turn", calls: INTERVIEW_MAX, max_calls_per_hour: MAX },
+        { purpose: "extraction", calls: MAX, max_calls_per_hour: MAX },
+      ]);
     });
 
     it("starts each clock hour afresh, at the hour's first millisecond", async () => {
-      for (let i = 0; i < MAX; i += 1) await t.ctx.llm.completeJson(request());
+      for (let i = 0; i < MAX; i += 1) await t.ctx.llm.completeJson(request("extraction"));
       t.clock.set("2026-11-02T15:59:59.999Z");
-      expect(await t.ctx.llm.completeJson(request())).toMatchObject({ ok: false, reason: "over_budget" });
+      expect(await t.ctx.llm.completeJson(request("extraction"))).toMatchObject({ ok: false, reason: "over_budget" });
       t.clock.set("2026-11-02T16:00:00.000Z");
-      expect(await t.ctx.llm.completeJson(request())).toMatchObject({ ok: true });
+      expect(await t.ctx.llm.completeJson(request("extraction"))).toMatchObject({ ok: true });
       expect(await counters()).toEqual([
-        { hour: new Date("2026-11-02T15:00:00.000Z"), calls: MAX },
+        { hour: HOUR, calls: MAX },
         { hour: new Date("2026-11-02T16:00:00.000Z"), calls: 1 },
       ]);
       expect(callHourOf(new Date("2026-11-02T16:59:59.999Z"))).toEqual(new Date("2026-11-02T16:00:00.000Z"));
       expect(nextCallHour(new Date("2026-11-02T16:00:00.000Z"))).toEqual(new Date("2026-11-02T17:00:00.000Z"));
     });
 
-    it("never lets concurrent calls take more than the ceiling between them", async () => {
-      const results = await Promise.all(Array.from({ length: MAX * 4 }, () => t.ctx.llm.completeJson(request())));
-      expect(results.filter((result) => result.ok)).toHaveLength(MAX);
+    it("never lets concurrent calls take more than their limits between them", async () => {
+      const turns = await Promise.all(Array.from({ length: MAX * 4 }, () => t.ctx.llm.completeJson(request("interview_turn"))));
+      expect(turns.filter((result) => result.ok)).toHaveLength(INTERVIEW_MAX);
+      const extractions = await Promise.all(Array.from({ length: MAX * 4 }, () => t.ctx.llm.completeJson(request("extraction"))));
+      expect(extractions.filter((result) => result.ok)).toHaveLength(MAX - INTERVIEW_MAX);
       expect(t.llm.calls).toHaveLength(MAX);
-      expect(await counters()).toEqual([{ hour: new Date("2026-11-02T15:00:00.000Z"), calls: MAX }]);
+      expect(await counters()).toEqual([{ hour: HOUR, calls: MAX }]);
+    });
+
+    it("never lets concurrent calls of both purposes, interleaved, take more than the ceiling or interviews more than their share", async () => {
+      const purposes = Array.from({ length: MAX * 8 }, (_, i): LlmJsonRequest["purpose"] => (i % 2 === 0 ? "interview_turn" : "extraction"));
+      const results = await Promise.all(purposes.map((purpose) => t.ctx.llm.completeJson(request(purpose))));
+      expect(results.filter((result) => result.ok)).toHaveLength(MAX);
+      expect(t.llm.calls.filter((call) => call.purpose === "interview_turn").length).toBeLessThanOrEqual(INTERVIEW_MAX);
+      expect(await counters()).toEqual([{ hour: HOUR, calls: MAX }]);
     });
 
     it("makes no call when it can't count one, and reports a provider error", async () => {
@@ -120,15 +191,15 @@ describe("hourly model-call ceiling", () => {
     });
   });
 
-  describe("an interview over the ceiling", () => {
+  describe("an interview over its share", () => {
     it("asks the script's fixed question at once, as for a failed call, without reaching the provider", async () => {
       // Near the end of an hour, so the next one starts within the chat's 10 minutes.
       t.clock.set("2026-11-02T15:57:00.000Z");
       t.llm.setHandler("interview_turn", forwardModel);
       const { p } = await makeInterviewLink(t);
       await startInterview(t.ctx, p);
-      // Every call this hour but one is already taken (by anyone: the count is app-wide).
-      await t.ctx.db.insert(llmCallCounters).values({ hour: callHourOf(t.clock.now()), calls: MAX - 1 });
+      // Every call interview turns may take this hour but one is already taken (by anyone: the count is app-wide).
+      await t.ctx.db.insert(llmCallCounters).values({ hour: callHourOf(t.clock.now()), calls: INTERVIEW_MAX - 1 });
 
       const answered = await submitAnswer(t.ctx, p, "The walk by the river");
       expect(answered.messages).toEqual([{ role: "interviewer", text: "Model question for topic 2?" }]);
@@ -145,6 +216,8 @@ describe("hourly model-call ceiling", () => {
       expect(t.logger.entries.filter((entry) => entry.event === "interview_model_failed")).toEqual([
         expect.objectContaining({ fields: expect.objectContaining({ reason: "over_budget", attempt: 1 }) }),
       ]);
+      // The hour's last call is still there, kept for extraction.
+      expect(await counters()).toEqual([{ hour: HOUR, calls: INTERVIEW_MAX }]);
 
       // The next hour, the model is back.
       t.clock.set("2026-11-02T16:00:00.000Z");
@@ -194,6 +267,31 @@ describe("hourly model-call ceiling", () => {
       expect(await jobRow(id)).toMatchObject({ status: "queued", attempts: 0, runAt: new Date("2026-11-02T18:00:00.000Z") });
       t.clock.set("2026-11-02T18:00:00.000Z");
       expect((await runDueJobs(t.ctx)).done).toBe(1);
+    });
+
+    it("is never starved by interview traffic: with interviews taking all they may every hour, it runs in the first", async () => {
+      t.llm.setHandler("extraction", () => reply());
+      const fx = await makeEndedInterview(t);
+      const { id } = await enqueueJob(t.ctx, { kind: "extract_interview", payload: { interviewId: fx.interviewId } });
+
+      // Before each hour's tick, interview turns elsewhere in the app take every call they may (by
+      // anyone with a link: the count can't tell). Before the fix they took the whole hour, every
+      // hour, until the transcript was deleted at 14 days and the interview was skipped uncoded.
+      let hours = 0;
+      const start = t.clock.now().getTime();
+      for (let at = start; at < start + 14 * DAY_MS && (await jobRow(id)).status !== "done"; at += HOUR_MS) {
+        t.clock.set(new Date(at));
+        expect(await okCount("interview_turn", MAX * 4)).toBe(INTERVIEW_MAX);
+        expect((await runCronTick(t.ctx)).deferred).toBe(0);
+        hours += 1;
+      }
+
+      expect(hours).toBe(1);
+      expect(await jobRow(id)).toMatchObject({ status: "done", attempts: 1 });
+      expect((await interviewRow(t, fx.interviewId)).extractionStatus).toBe("done");
+      expect(await interviewItems(t, fx.interviewId)).toHaveLength(1);
+      expect(t.llm.calls.filter((call) => call.purpose === "extraction")).toHaveLength(1);
+      expect(await counters()).toEqual([{ hour: HOUR, calls: MAX }]);
     });
   });
 });

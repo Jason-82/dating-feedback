@@ -6,9 +6,10 @@ import { parseFieldKeyRing, type FieldKey } from "./crypto/fields";
 /**
  * Runtime configuration, read once from environment variables. See .env.example for every variable.
  * In development everything has a working default (embedded PGlite database, a scripted fake LLM,
- * emails printed to the console), so `npm run dev` works with no setup. The names the
- * Supabase–Vercel integration sets (POSTGRES_URL, POSTGRES_URL_NON_POOLING) are read when the app's
- * own (DATABASE_URL, DATABASE_MIGRATION_URL) aren't set.
+ * emails printed to the console), so `npm run dev` works with no setup. Where the app is deployed,
+ * the names the Supabase–Vercel integration sets (POSTGRES_URL, POSTGRES_URL_NON_POOLING) are read
+ * when the app's own (DATABASE_URL, DATABASE_MIGRATION_URL) aren't set; development and test never
+ * read them (loadDatabaseConfig says why).
  *
  * Two environments are deployed for people to use (isDeployed): production, and the test environment
  * (APP_ENV=staging) where the founder plays every part before anyone is invited. Both refuse to start
@@ -21,6 +22,8 @@ export type LlmProvider = "anthropic" | "fake";
 /** outbox: the test environment's stand-in for sending (email/outbox.ts); no other environment may use it. */
 export type EmailProvider = "console" | "resend" | "memory" | "outbox";
 export type Effort = "low" | "medium" | "high";
+/** What the self-answering check (responder/grouping.ts) goes by: see AppConfig.selfAnswerCheck. */
+export type SelfAnswerCheck = "full" | "browser" | "off";
 
 export interface AppConfig {
   env: AppEnv;
@@ -52,15 +55,14 @@ export interface AppConfig {
     /** Model calls allowed app-wide per clock hour (llm/ceiling.ts); over it, calls fail as over_budget. */
     maxCallsPerHour: number;
   };
-  /** The self-answering check (responder/grouping.ts). */
-  grouping: {
-    /**
-     * Whether answers from one network (the IP address; for IPv6 its /64) count as one responder, as
-     * well as answers from one browser. Always on in production; off by default in the test
-     * environment, where one person answers as many pretend people from one network.
-     */
-    useNetworkSignal: boolean;
-  };
+  /**
+   * The self-answering check (responder/grouping.ts), SELF_ANSWER_CHECK. "full": answers from one
+   * browser (its cookie) or one network (the IP address; for IPv6 its /64) count as one responder.
+   * "browser": the cookie alone. "off": nothing is remembered or grouped, so every answer counts as a
+   * different person. Production allows only "full". The test environment defaults to "off": one
+   * person plays every pretend responder there, and private windows can share one cookie jar.
+   */
+  selfAnswerCheck: SelfAnswerCheck;
   email: {
     provider: EmailProvider;
     from: string;
@@ -101,10 +103,10 @@ const EnvSchema = z.object({
   APP_URL: optional,
   APP_NAME: optional,
   DATABASE_URL: optional,
-  /** Set by the Supabase–Vercel integration: the transaction pooler. Used when DATABASE_URL isn't set. */
+  /** Set by the Supabase–Vercel integration: the transaction pooler. Used when DATABASE_URL isn't set, where the app is deployed. */
   POSTGRES_URL: optional,
   DATABASE_MIGRATION_URL: optional,
-  /** Set by the Supabase–Vercel integration: a connection that isn't through the transaction pooler. */
+  /** Set by the Supabase–Vercel integration: a connection that isn't through the transaction pooler. Deployed only, as above. */
   POSTGRES_URL_NON_POOLING: optional,
   DATABASE_SSL_CA: optional,
   PGLITE_DATA_DIR: optional,
@@ -118,7 +120,7 @@ const EnvSchema = z.object({
   LLM_EXTRACTION_EFFORT: optional,
   LLM_INTERVIEW_TIMEOUT_MS: optional,
   LLM_MAX_CALLS_PER_HOUR: optional,
-  GROUPING_USE_NETWORK: optional,
+  SELF_ANSWER_CHECK: optional,
   EMAIL_PROVIDER: optional,
   EMAIL_FROM: optional,
   RESEND_API_KEY: optional,
@@ -134,12 +136,16 @@ const EnvSchema = z.object({
   STAFF_EMAILS: optional,
   /** Set by Vercel on its build machines and functions. */
   VERCEL: optional,
+  /** Set by Vercel: production or preview there, and "development" in a .env.local from `vercel env pull`. */
+  VERCEL_ENV: optional,
 });
 type Env = z.infer<typeof EnvSchema>;
 
 export const DEFAULT_MODEL = "claude-opus-5-5";
 /** Default ceiling on model calls app-wide per clock hour (LLM_MAX_CALLS_PER_HOUR). */
 export const DEFAULT_MAX_LLM_CALLS_PER_HOUR = 2000;
+/** The lowest LLM_MAX_CALLS_PER_HOUR: one call an hour for interview turns, and one only extraction can take. */
+export const MIN_LLM_CALLS_PER_HOUR = 2;
 /**
  * Upper bound for LLM_INTERVIEW_TIMEOUT_MS: a turn makes at most two model attempts, and both must
  * fit, with time left for the database, in the interview route's 60-second limit (its maxDuration).
@@ -149,6 +155,7 @@ export const MAX_INTERVIEW_TIMEOUT_MS = 25_000;
 export const MIN_STAGING_PASSCODE_LENGTH = 8;
 
 const APP_ENVS = ["development", "test", "staging", "production"] as const satisfies readonly AppEnv[];
+const SELF_ANSWER_CHECKS = ["full", "browser", "off"] as const satisfies readonly SelfAnswerCheck[];
 
 /**
  * Production and the test environment: deployed for people to use, so both get production's security
@@ -197,15 +204,18 @@ function pickEnum<T extends string>(value: string | undefined, allowed: readonly
   throw new Error(`${name} must be one of ${allowed.join(", ")}`);
 }
 
-function pickBoolean(value: string | undefined, fallback: boolean, name: string): boolean {
-  if (value === undefined) return fallback;
-  if (value === "true") return true;
-  if (value === "false") return false;
-  throw new Error(`${name} must be true or false`);
-}
-
+/**
+ * APP_ENV, else NODE_ENV, else development; but production on a Vercel build machine, which sets
+ * neither. Vercel runs the app with NODE_ENV=production, and the build's migration (scripts/migrate.ts)
+ * must claim and check the database as the environment that will run on it (db/environment-marker.ts).
+ * Next sets NODE_ENV in every process it starts, so a VERCEL=1 that `vercel env pull` wrote into
+ * .env.local can't make `npm run dev` or the e2e run production. That file also says
+ * VERCEL_ENV=development, which a real Vercel build never does, so a shell that exported it doesn't
+ * count as one either: a script run there is development, which claims nothing.
+ */
 function appEnvOf(e: Env): AppEnv {
-  return pickEnum(e.APP_ENV ?? e.NODE_ENV, APP_ENVS, "development", "APP_ENV");
+  const vercelBuild = e.VERCEL !== undefined && e.VERCEL_ENV !== "development";
+  return pickEnum(e.APP_ENV ?? e.NODE_ENV ?? (vercelBuild ? "production" : undefined), APP_ENVS, "development", "APP_ENV");
 }
 
 const StaffEmail = z.email().max(254);
@@ -254,15 +264,20 @@ export type DatabaseConfig = Pick<AppConfig, "env" | "databaseUrl" | "databaseMi
  * Only the database settings, for the scripts that need nothing else (migrate.ts, staff-add.ts): a
  * build machine has the database's variables but needn't have the app's secrets. Validates what it
  * reads; requires nothing.
+ *
+ * The integration's names are read only where the app is deployed. `vercel env pull` writes them into
+ * .env.local, which Next loads for `npm run dev` and the e2e run, where they would put the real
+ * database, and its real job queue, under a development server.
  */
 export function loadDatabaseConfig(source: Record<string, string | undefined> = process.env): DatabaseConfig {
   const e = EnvSchema.parse(source);
   const env = appEnvOf(e);
-  const databaseUrl = databaseUrlFrom(e, ["DATABASE_URL", "POSTGRES_URL"]);
+  const deployed = isDeployed({ env });
+  const databaseUrl = databaseUrlFrom(e, deployed ? ["DATABASE_URL", "POSTGRES_URL"] : ["DATABASE_URL"]);
   return {
     env,
     databaseUrl,
-    databaseMigrationUrl: databaseUrlFrom(e, ["DATABASE_MIGRATION_URL", "POSTGRES_URL_NON_POOLING"]) ?? databaseUrl,
+    databaseMigrationUrl: databaseUrlFrom(e, deployed ? ["DATABASE_MIGRATION_URL", "POSTGRES_URL_NON_POOLING"] : ["DATABASE_MIGRATION_URL"]) ?? databaseUrl,
     databaseSslCa: e.DATABASE_SSL_CA ? sslCaPem(e.DATABASE_SSL_CA) : null,
     pgliteDataDir: e.PGLITE_DATA_DIR ?? (env === "test" ? "memory://" : ".data/pglite"),
   };
@@ -285,8 +300,9 @@ export function loadConfig(source: Record<string, string | undefined> = process.
 
   if (deployed && !database.databaseUrl) throw new Error(`DATABASE_URL (or POSTGRES_URL) is required in ${env}`);
   // On Vercel an embedded database would belong to one short-lived instance: each request could see
-  // a different, empty one. Whatever APP_ENV says, a deployment there must have a real database.
-  if (e.VERCEL && !database.databaseUrl) throw new Error("DATABASE_URL (or POSTGRES_URL) is required on Vercel");
+  // a different, empty one. Whatever APP_ENV says, a deployment there must have a real database. This
+  // also stops a local server whose .env.local came from `vercel env pull`, VERCEL=1 included.
+  if (e.VERCEL && !database.databaseUrl) throw new Error(`DATABASE_URL is required on Vercel (VERCEL is set, and this is ${env})`);
   // Background jobs (extraction, transcript deletion, reports) run only when something drives them,
   // and on Vercel that is Vercel Cron calling the tick with this secret.
   if (deployed && !e.CRON_SECRET) throw new Error(`CRON_SECRET is required in ${env}`);
@@ -335,14 +351,18 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     throw new Error(`LLM_INTERVIEW_TIMEOUT_MS must be a number of ms from 1000 to ${MAX_INTERVIEW_TIMEOUT_MS}`);
   }
   const maxCallsPerHour = Number(e.LLM_MAX_CALLS_PER_HOUR ?? DEFAULT_MAX_LLM_CALLS_PER_HOUR);
-  if (!Number.isInteger(maxCallsPerHour) || maxCallsPerHour < 1) throw new Error("LLM_MAX_CALLS_PER_HOUR must be a whole number >= 1");
+  // At least 2: interview turns get at least one call an hour, and extraction must keep one more
+  // (llm/ceiling.ts), or an interview flood could take the hour's only call every hour.
+  if (!Number.isInteger(maxCallsPerHour) || maxCallsPerHour < MIN_LLM_CALLS_PER_HOUR) {
+    throw new Error(`LLM_MAX_CALLS_PER_HOUR must be a whole number >= ${MIN_LLM_CALLS_PER_HOUR}`);
+  }
 
-  // Off by default in the test environment, where one person answers as many pretend people from one
-  // network, each in its own private window: the browser signal still counts one window as one person.
-  const useNetworkSignal = pickBoolean(e.GROUPING_USE_NETWORK, !staging, "GROUPING_USE_NETWORK");
-  // Without the network signal, one person answering from several browsers counts as several
+  // Off by default in the test environment, where one person plays every pretend responder from one
+  // network, and the private windows of most browsers share one cookie jar while any is open.
+  const selfAnswerCheck = pickEnum(e.SELF_ANSWER_CHECK, SELF_ANSWER_CHECKS, staging ? "off" : "full", "SELF_ANSWER_CHECK");
+  // Anything less lets one person answering from several browsers or networks count as several
   // responders, which production must never allow (spec: Privacy, self-answering).
-  if (env === "production" && !useNetworkSignal) throw new Error("GROUPING_USE_NETWORK can't be turned off in production");
+  if (env === "production" && selfAnswerCheck !== "full") throw new Error("SELF_ANSWER_CHECK must be full in production");
 
   return {
     ...database,
@@ -359,7 +379,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
       interviewTimeoutMs: timeout,
       maxCallsPerHour,
     },
-    grouping: { useNetworkSignal },
+    selfAnswerCheck,
     email: {
       provider: emailProvider,
       from: e.EMAIL_FROM ?? "Date Feedback <no-reply@localhost>",

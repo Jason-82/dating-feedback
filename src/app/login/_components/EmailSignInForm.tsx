@@ -89,8 +89,10 @@ export function EmailSignInForm({ minutesValid, testPasscode = false }: { minute
     );
   }
 
+  // method="post": submitted before the script runs, the form posts to this page, never putting the
+  // address in a URL (history, the host's request logs). The passcode field sends nothing that way.
   return (
-    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+    <form method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
       <Field label="Email" error={error}>
         {({ id, describedBy, invalid }) => (
           <TextInput

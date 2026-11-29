@@ -2,6 +2,7 @@ import { isStaging, loadConfig, type AppConfig } from "./config";
 import { systemClock, type Clock } from "./clock";
 import { createFieldCrypto, type FieldCrypto } from "./crypto/fields";
 import { migrateDatabase, openDatabase, type Db, type DbHandle } from "./db/client";
+import { claimDatabaseEnvironment } from "./db/environment-marker";
 import { createConsoleEmailSender, createMemoryEmailSender } from "./email/dev";
 import { createOutboxEmailSender } from "./email/outbox";
 import type { EmailSender } from "./email/types";
@@ -70,9 +71,9 @@ async function createLlm(config: AppConfig): Promise<LlmClient> {
 }
 
 /**
- * Builds a context from config. Opens the database and, for embedded PGlite, applies migrations. In
- * the test environment the clock is always the offset clock, over `overrides.clock` as real time when
- * given, and its offset is read here.
+ * Builds a context from config. Opens the database and prepares it (prepareDatabase). In the test
+ * environment the clock is always the offset clock, over `overrides.clock` as real time when given,
+ * and its offset is read here.
  */
 export async function createAppContext(config: AppConfig, overrides: ContextOverrides = {}): Promise<AppContext & { close(): Promise<void> }> {
   const logger = overrides.logger ?? consoleLogger;
@@ -82,7 +83,7 @@ export async function createAppContext(config: AppConfig, overrides: ContextOver
     sslCa: config.databaseSslCa,
     logger,
   });
-  if (handle.kind === "pglite") await migrateDatabase(handle);
+  await prepareDatabase(config, handle, logger);
   const clock = await createClock(config, handle.db, overrides.clock ?? systemClock);
   const provider = overrides.llm ?? (await createLlm(config));
   return {
@@ -97,6 +98,22 @@ export async function createAppContext(config: AppConfig, overrides: ContextOver
     rateLimiter: createRateLimiter({ db: handle.db, clock }),
     close: () => handle.close(),
   };
+}
+
+/**
+ * Embedded PGlite gets its migrations here. Postgres was migrated by scripts/migrate.ts; before anything
+ * else touches it, it must be this environment's own (production and the test environment claim an
+ * unclaimed one), so the test environment can't run on production's database (db/environment-marker.ts).
+ * A failure closes the handle: the next request opens the database afresh and checks again.
+ */
+async function prepareDatabase(config: AppConfig, handle: DbHandle, logger: Logger): Promise<void> {
+  try {
+    if (handle.kind === "pglite") await migrateDatabase(handle);
+    else await claimDatabaseEnvironment({ db: handle.db, logger }, config.env);
+  } catch (error) {
+    await handle.close().catch(() => undefined);
+    throw error;
+  }
 }
 
 async function createClock(config: AppConfig, db: Db, base: Clock): Promise<Clock> {

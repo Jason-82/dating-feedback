@@ -51,7 +51,7 @@ export function QuickFlow({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const total = stepCount(context);
+  const total = stepCount(context, step === "worked", didntWork);
   const number = step === "worked" ? 1 : step === "didntWork" ? 2 : 3;
   const isLast = step === "when" || (step === "didntWork" && !asksWhen(context, didntWork));
 

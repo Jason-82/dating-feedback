@@ -8,7 +8,7 @@ import { makeUser } from "../../helpers/fixtures";
 /** Shared set-up for the requester app's route tests. */
 
 export const CROSS_SITE = "https://evil.example";
-export const CROSS_SITE_ERROR = { error: { code: "forbidden", message: "Cross-site request blocked." } };
+export const CROSS_SITE_ERROR = { error: { code: "forbidden", message: "Cross-site request blocked. Use the app at http://localhost:3000 and try again." } };
 export const SIGN_IN_ERROR = { error: { code: "unauthorized", message: "Please sign in." } };
 
 export type Requester = typeof users.$inferSelect;

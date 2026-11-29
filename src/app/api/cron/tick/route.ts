@@ -4,8 +4,11 @@ import { json, route } from "@/server/http";
 import { runCronTick } from "@/server/jobs/runner";
 import type { AppContext } from "@/server/context";
 
-/** Seconds the host lets one tick run. The tick keeps its own work within CRON_TICK_LIMITS, under this. */
-export const maxDuration = 60;
+/**
+ * Seconds the host lets one tick run: the most Vercel Pro allows, so a slow model reply in an
+ * extraction can finish inside its tick. The tick keeps its own work within CRON_TICK_LIMITS, under this.
+ */
+export const maxDuration = 300;
 
 /**
  * Runs due background work for hosts without a long-running worker (spec: Endpoints, POST /api/cron/tick).

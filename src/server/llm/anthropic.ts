@@ -1,4 +1,4 @@
-import Anthropic from "@anthropic-ai/sdk";
+import Anthropic, { type ClientOptions } from "@anthropic-ai/sdk";
 import type { LlmClient, LlmJsonRequest, LlmJsonResult } from "./types";
 
 /**
@@ -12,18 +12,21 @@ import type { LlmClient, LlmJsonRequest, LlmJsonResult } from "./types";
  *   the API retries on Anthropic's recommended fallback model in the same call. A final
  *   `stop_reason: "refusal"` means the whole chain declined; the caller then uses its fixed path.
  * - Prompt caching on the system prompt: interview turns repeat the same system prompt.
- * - No SDK retries for interview turns. The interview service retries once itself, and a turn must
- *   answer inside the interview route's 60-second limit (its maxDuration): the SDK's own retry, and
- *   the wait it takes first (backoff, or as long as the API's Retry-After asks), could overrun it.
- *   Each turn's call then takes at most its timeout. Extraction runs in the background and keeps them.
+ * - No SDK retries, for any purpose, so each attempt a caller makes is exactly one call: one unit of
+ *   the hourly ceiling (ceiling.ts), billed once, and over within its timeout. The SDK's own retry,
+ *   and the wait it takes first (backoff, or as long as the API's Retry-After asks), would be a call
+ *   the ceiling never counted and could overrun the route's or the cron tick's time limit. Callers
+ *   retry themselves: the interview service once per turn, extraction once, then its job with backoff.
  *
  * Never log prompts or outputs: they contain responder content.
  */
-export function createAnthropicLlm(options: { apiKey?: string; maxRetries?: number } = {}): LlmClient {
+export function createAnthropicLlm(options: { apiKey?: string; fetch?: ClientOptions["fetch"] } = {}): LlmClient {
   const client = new Anthropic({
     // Falls back to the SDK's own credential resolution (ANTHROPIC_API_KEY etc.) when not given.
     ...(options.apiKey ? { apiKey: options.apiKey } : {}),
-    maxRetries: options.maxRetries ?? 1,
+    // Tests answer the SDK's requests themselves, so they never reach the network.
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+    maxRetries: 0,
   });
 
   return {
@@ -44,7 +47,7 @@ export function createAnthropicLlm(options: { apiKey?: string; maxRetries?: numb
               format: { type: "json_schema", schema: request.jsonSchema },
             },
           },
-          { timeout: request.timeoutMs, ...(request.purpose === "interview_turn" ? { maxRetries: 0 } : {}) },
+          { timeout: request.timeoutMs },
         );
         const latencyMs = Date.now() - started;
 

@@ -1,7 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { GET as clockRoute } from "@/app/api/staff/test/clock/route";
+import { GET as clockRoute } from "@/app/api/staff/test/clock/route.staging";
 import { DAY_MS } from "@/server/clock";
 import { testSettings } from "@/server/db/schema";
+import type { JobHandlers } from "@/server/jobs/handlers";
+import { enqueueJob, JOB_KINDS } from "@/server/jobs/queue";
+import { CRON_TICK_LIMITS } from "@/server/jobs/limits";
 import { runCronTick } from "@/server/jobs/runner";
 import {
   CLOCK_OFFSET_CACHE_MS,
@@ -9,6 +13,7 @@ import {
   isOffsetClock,
   jumpTestClock,
   MAX_TEST_CLOCK_OFFSET_DAYS,
+  offsetClockOf,
   readClockOffset,
   testClockState,
 } from "@/server/staging";
@@ -66,6 +71,43 @@ describe("the offset clock", () => {
   it("reads a stored value it can't use as real time, so the environment keeps working", async () => {
     await t.ctx.db.insert(testSettings).values({ key: CLOCK_SETTING_KEY, value: { offsetMs: -5 } });
     expect(await readClockOffset(t.ctx.db)).toBe(0);
+  });
+
+  it("gives real time to what must keep to it (a run's time limits, job locks), whatever the offset", () => {
+    offsetClockOf(t.ctx).adopt(3 * DAY_MS);
+    expect(t.ctx.clock.now().toISOString()).toBe("2026-11-23T10:00:00.000Z");
+    expect(t.ctx.clock.realNow?.().toISOString()).toBe(REAL_NOW);
+  });
+});
+
+describe("a cron tick's time limits", () => {
+  it("are real time: a reset elsewhere that moves the test clock back mid-tick doesn't stretch them", async () => {
+    // The test clock runs a day ahead, as after a jump; four jobs were queued before it, at real time.
+    const realStart = t.clock.now();
+    for (let i = 0; i < 4; i += 1) {
+      await enqueueJob(t.ctx, { kind: "send_staff_sign_in_link", payload: { staffUserId: randomUUID() }, runAt: realStart });
+    }
+    await t.ctx.db.insert(testSettings).values({ key: CLOCK_SETTING_KEY, value: { offsetMs: DAY_MS } });
+    offsetClockOf(t.ctx).adopt(DAY_MS);
+    let ran = 0;
+    const handlers = Object.fromEntries(JOB_KINDS.map((kind) => [kind, { run: async () => {} }])) as unknown as JobHandlers;
+    handlers.send_staff_sign_in_link = {
+      async run() {
+        ran += 1;
+        if (ran === 1) {
+          // Another instance resets the test environment, and a request on this instance reads it.
+          await t.ctx.db.delete(testSettings);
+          t.clock.advance(CLOCK_OFFSET_CACHE_MS);
+          await offsetClockOf(t.ctx).refresh();
+        }
+        t.clock.advance(20_000); // 20 s of real work
+      },
+    };
+
+    await runCronTick(t.ctx, { handlers });
+    // Claimed at 0 s and 21 s of real time; at 41 s its 30 s were up.
+    expect(ran).toBe(2);
+    expect(t.clock.now().getTime() - realStart.getTime()).toBeLessThan(CRON_TICK_LIMITS.deadlineMs);
   });
 });
 

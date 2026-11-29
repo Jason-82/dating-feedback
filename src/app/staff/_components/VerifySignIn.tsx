@@ -6,6 +6,7 @@ import { useState, useSyncExternalStore } from "react";
 import { Button, Notice } from "@/components/ui";
 import { api } from "@/lib/api-client";
 import { errorMessage } from "./format";
+import { consoleReturnPath } from "./return-path";
 
 /**
  * Finishes sign-in from the emailed link. The token is in the URL fragment (#t=...), which never
@@ -31,9 +32,10 @@ function tokenFrom(hash: string): string | null {
   return new URLSearchParams(hash.replace(/^#/, "")).get("t") || null;
 }
 
-/** Only ever a console path, whatever the response says. */
+/** Only ever a console path, whatever the response or the link says: the page the link asked for, else the server's. */
 function consolePath(next: unknown): string {
-  return typeof next === "string" && next.startsWith("/staff") && !next.startsWith("//") ? next : "/staff";
+  const requested = consoleReturnPath(new URLSearchParams(window.location.search).get("next"));
+  return requested ?? consoleReturnPath(next) ?? "/staff";
 }
 
 export function VerifySignIn() {

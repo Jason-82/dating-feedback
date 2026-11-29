@@ -1,23 +1,31 @@
 import { lt, sql } from "drizzle-orm";
+import { INTERVIEW_CALL_SHARE_PERCENT } from "@/lib/domain";
 import { HOUR_MS, type Clock } from "../clock";
 import type { Db } from "../db/client";
 import { llmCallCounters } from "../db/schema";
 import { errorFields, type Logger } from "../logger";
-import type { LlmClient, LlmJsonResult } from "./types";
+import { LLM_PURPOSES, type LlmClient, type LlmJsonResult, type LlmPurpose } from "./types";
 
 /**
  * A ceiling on model calls app-wide per clock hour (UTC), wrapped around ctx.llm in context.ts.
  * Responder budgets are per link and network, so someone with many IP addresses could otherwise
  * multiply interview model calls on one link without limit. Every call first takes one unit of the
- * hour's count in llm_call_counters; once the count is at config.llm.maxCallsPerHour, the call
- * returns `over_budget` without reaching the provider. The interview then asks the script's fixed
- * question, as for any failed call, and extraction waits for the next hour without using up an attempt.
+ * hour's count in llm_call_counters, but only while the count is under its purpose's limit
+ * (callLimitFor): interview turns stop at INTERVIEW_CALL_SHARE_PERCENT of
+ * config.llm.maxCallsPerHour, extraction may use all of it. A call over its limit returns
+ * `over_budget` without reaching the provider. The interview then asks the script's fixed question,
+ * as for any failed call, and extraction waits for the next hour without using up an attempt.
  *
+ * - One count for every purpose, so the ceiling caps all calls together. Interview turns, which
+ *   anyone holding a link can drive, never reach the hour's last units, so extraction always finds
+ *   calls left within the hour, however busy the interviews, and its transcripts get coded in time.
+ *   That needs a ceiling of 2 or more (MIN_LLM_CALLS_PER_HOUR, which config enforces): interview
+ *   turns always get at least one call, so a ceiling of 1 would be theirs whole.
  * - The ceiling is global, never per link or requester, so whether a call gets through reflects all
  *   traffic, not anything about one link. Only an hour and a count are stored.
- * - Taking a unit is one atomic upsert that stops at the ceiling, so concurrent calls on every app
- *   instance never take more than the ceiling between them, and exactly one call each hour (the one
- *   that takes the last unit) logs the warning.
+ * - Taking a unit is one atomic upsert that stops at the call's limit, so concurrent calls on every
+ *   app instance never take more than it between them. Exactly one call each hour takes the unit that
+ *   reaches each limit, whatever its own purpose, and logs the warning naming the purpose it stops.
  * - "Now" is ctx.clock, so tests (and a test environment's clock) decide the hour.
  * - Model calls happen outside transactions (the interview service and extraction see to that),
  *   which this relies on: it counts through the app's own connection.
@@ -34,7 +42,7 @@ export function withHourlyCallCeiling(llm: LlmClient, deps: CallCeilingDeps): Ll
     async completeJson(request) {
       let taken: boolean;
       try {
-        taken = await takeCall(deps);
+        taken = await takeCall(deps, request.purpose);
       } catch (error) {
         // The client contract is that completeJson never throws. Without a count the call isn't made.
         deps.logger.warn("llm_call_count_failed", errorFields(error));
@@ -62,21 +70,42 @@ export async function purgeCallCountersBefore(ctx: { db: Db }, before: Date): Pr
   return deleted.length;
 }
 
-/** Takes one of this hour's calls, or returns false when they are all taken. */
-async function takeCall(deps: CallCeilingDeps): Promise<boolean> {
-  const max = deps.maxCallsPerHour;
+/**
+ * How far a call of `purpose` may take the hour's count: interview turns their share of the ceiling
+ * (rounded down, at least one call), extraction the whole ceiling.
+ */
+export function callLimitFor(purpose: LlmPurpose, maxCallsPerHour: number): number {
+  switch (purpose) {
+    case "interview_turn":
+      return Math.max(1, Math.floor((maxCallsPerHour * INTERVIEW_CALL_SHARE_PERCENT) / 100));
+    case "extraction":
+      return maxCallsPerHour;
+  }
+}
+
+/** Takes one of this hour's calls for `purpose`, or returns false when its limit is reached. */
+async function takeCall(deps: CallCeilingDeps, purpose: LlmPurpose): Promise<boolean> {
+  const limit = callLimitFor(purpose, deps.maxCallsPerHour);
   const [row] = await deps.db
     .insert(llmCallCounters)
     .values({ hour: callHourOf(deps.clock.now()), calls: 1 })
     .onConflictDoUpdate({
       target: llmCallCounters.hour,
       set: { calls: sql`${llmCallCounters.calls} + 1` },
-      setWhere: sql`${llmCallCounters.calls} < ${max}`,
+      setWhere: sql`${llmCallCounters.calls} < ${limit}`,
     })
     .returning({ calls: llmCallCounters.calls });
   if (!row) return false;
-  if (row.calls === max) deps.logger.warn("llm_call_ceiling_reached", { calls: row.calls, max_calls_per_hour: max });
+  warnAtReachedLimits(deps, row.calls);
   return true;
+}
+
+/** The count only ever goes up by one, so each limit is reached once an hour: one warning each. */
+function warnAtReachedLimits(deps: CallCeilingDeps, calls: number): void {
+  const max = deps.maxCallsPerHour;
+  for (const purpose of LLM_PURPOSES) {
+    if (calls === callLimitFor(purpose, max)) deps.logger.warn("llm_call_ceiling_reached", { purpose, calls, max_calls_per_hour: max });
+  }
 }
 
 function overBudget(): LlmJsonResult {

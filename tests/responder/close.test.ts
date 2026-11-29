@@ -160,11 +160,19 @@ describe("closing a link", () => {
     it.each(["wrong_person", "stop"] as const)("refuses %s on an expired or closed link, and a second close", async (reason) => {
       const live = await makeLink(t.ctx);
       await closeLink(t.ctx, live.token, {}, reason);
-      expect(await errorOf(closeLink(t.ctx, live.token, {}, reason))).toEqual({ code: "gone", message: "This link is no longer active." });
+      expect(await errorOf(closeLink(t.ctx, live.token, {}, reason))).toEqual({
+        code: "gone",
+        message: "This link is no longer active.",
+        details: { state: "closed" },
+      });
 
       const expiring = await makeLink(t.ctx);
       t.clock.set(expiring.expiresAt);
-      expect(await errorOf(closeLink(t.ctx, expiring.token, {}, reason))).toMatchObject({ code: "gone" });
+      expect(await errorOf(closeLink(t.ctx, expiring.token, {}, reason))).toEqual({
+        code: "gone",
+        message: "This link is no longer active.",
+        details: { state: "expired" },
+      });
       expect((await linkStatus(t.ctx, expiring.requestId)).status).toBe("live");
     });
 
@@ -175,7 +183,22 @@ describe("closing a link", () => {
         errorOf(closeLink(t.ctx, link.token, {}, "wrong_person")),
       ]);
       expect(results.filter((r) => r === null)).toHaveLength(1);
-      expect(results.filter((r) => r?.code === "gone")).toHaveLength(1);
+      // The loser may have passed the live check before the winner closed it: it still says closed.
+      expect(results.filter((r) => r !== null)).toEqual([{ code: "gone", message: "This link is no longer active.", details: { state: "closed" } }]);
+    });
+
+    it("says expired when the link expired between the live check and the close", async () => {
+      const link = await makeLink(t.ctx);
+      // The check reads the clock before the close does: move it past the expiry in between.
+      let reads = 0;
+      const clock = { now: () => (reads++ === 0 ? new Date(link.expiresAt.getTime() - 1) : link.expiresAt) };
+      const racing = { ...t.ctx, clock };
+      expect(await errorOf(closeLink(racing, link.token, {}, "stop"))).toEqual({
+        code: "gone",
+        message: "This link is no longer active.",
+        details: { state: "expired" },
+      });
+      expect((await linkStatus(t.ctx, link.requestId)).status).toBe("live");
     });
   });
 

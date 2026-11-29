@@ -29,11 +29,13 @@ const { default: NotFound } = await import("@/app/not-found");
 const { default: AppError } = await import("@/app/error");
 const { default: StaffError } = await import("@/app/staff/error");
 const { default: StaffNotFound } = await import("@/app/staff/not-found");
-const { default: TestPanelNotFound } = await import("@/app/staff/test/not-found");
+const { default: TestPanelNotFound } = await import("@/app/staff/test/not-found.staging");
 const { default: LoginPage } = await import("@/app/login/page");
 const { default: StaffLoginPage } = await import("@/app/staff/login/page");
-const { default: TestPanelPage } = await import("@/app/staff/test/page");
+const { default: TestPanelPage } = await import("@/app/staff/test/page.staging");
 const { StaffShell } = await import("@/app/staff/_components/StaffShell");
+const { EmailSignInForm } = await import("@/app/login/_components/EmailSignInForm");
+const { LoginForm } = await import("@/app/staff/_components/LoginForm");
 
 /** The HTML a server would send, with React's comment markers removed. */
 function html(element: ReactElement): string {
@@ -121,6 +123,37 @@ describe("the sign-in pages and the test panel in the test environment", () => {
     expect(html(await StaffLoginPage())).toContain("Test passcode");
   });
 
+  it("never put the passcode in a URL: before the script runs, the forms post, and the passcode field has no name to send", async () => {
+    for (const [name, page] of [
+      ["requester sign-in", await LoginPage({ searchParams: Promise.resolve({}) })],
+      ["staff sign-in", await StaffLoginPage()],
+      ["requester form", createElement(EmailSignInForm, { minutesValid: 15, testPasscode: true })],
+      ["staff form", createElement(LoginForm, { minutesValid: 15, testPasscode: true })],
+    ] as const) {
+      const markup = html(page);
+      const forms = markup.match(/<form[^>]*>/g) ?? [];
+      expect(forms, name).toHaveLength(1);
+      expect(forms[0], name).toMatch(/\smethod="post"/);
+      expect(forms[0], name).not.toMatch(/\saction=/);
+      const passcodeInputs = markup.match(/<input[^>]*type="password"[^>]*>/g) ?? [];
+      expect(passcodeInputs, name).toHaveLength(1);
+      expect(passcodeInputs[0], name).not.toMatch(/\sname=/);
+      // The email field keeps its name (autofill), and a native post sends it in the body, not the URL.
+      expect(markup, name).toMatch(/<input[^>]*name="email"/);
+    }
+  });
+
+  it("tell the founder plainly who counts as one person, and to answer away from the requester's signed-in window", async () => {
+    const { cookies } = await signedInStaff(t.ctx);
+    jar.set(STAFF_SESSION_COOKIE, cookies[STAFF_SESSION_COOKIE]);
+    expect(t.ctx.config.selfAnswerCheck).toBe("off");
+    const page = html(await TestPanelPage());
+    expect(page).toContain("Here every answer counts as a different person, even when they all come from one window.");
+    expect(page).toContain("Answer from a window where the link&#x27;s pretend requester isn&#x27;t signed in (a private window is easiest)");
+    expect(page).toContain("their own signed-in window only gets a preview, where nothing is saved.");
+    expect(page).not.toContain("each private window counts as one person");
+  });
+
   it("show the panel to staff: the test time, the jumps, the outbox with its sign-in links, the reset", async () => {
     const { cookies } = await signedInStaff(t.ctx);
     jar.set(STAFF_SESSION_COOKIE, cookies[STAFF_SESSION_COOKIE]);
@@ -135,9 +168,21 @@ describe("the sign-in pages and the test panel in the test environment", () => {
       expect(page).toContain(text);
     }
     expect(page).toContain("Jumping ahead never deletes them");
+    // Nothing in the console shows transcripts or paraphrases, so the panel promises no tool for them.
+    expect(page).not.toContain("inspection");
     expect(page).toContain('href="https://date-feedback-test.vercel.app/auth/verify#t=abc"');
     expect(page).not.toContain('href="https://elsewhere.example/phish"');
     expect(page).toContain("pretend@example.com");
+  });
+
+  it("send signed-in staff from the sign-in page back to the console page that asked, and only to one", async () => {
+    const { cookies } = await signedInStaff(t.ctx);
+    jar.set(STAFF_SESSION_COOKIE, cookies[STAFF_SESSION_COOKIE]);
+    const back = (next: string) => StaffLoginPage({ searchParams: Promise.resolve({ next }) });
+    await expect(back("/staff/test")).rejects.toMatchObject({ digest: expect.stringMatching(/NEXT_REDIRECT;replace;\/staff\/test;/) });
+    for (const crafted of ["https://evil.example/", "//evil.example", "/dashboard"]) {
+      await expect(back(crafted)).rejects.toMatchObject({ digest: expect.stringMatching(/NEXT_REDIRECT;replace;\/staff;/) });
+    }
   });
 
   it("send someone without a staff session to the staff sign-in page", async () => {

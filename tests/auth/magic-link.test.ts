@@ -13,6 +13,7 @@ import {
   getStaffForSession,
   getUserForSession,
   MAGIC_LINK_EXPIRED_MESSAGE,
+  MAGIC_LINK_LIMITS,
   purgeSpentMagicLinks,
   requestMagicLink,
   verifyMagicLink,
@@ -382,9 +383,9 @@ describe("magic links", () => {
       const spyCtx: AppContext = {
         ...t.ctx,
         rateLimiter: {
-          hit: (key, limit, windowMs) => {
+          hit: (key, limit, windowMs, options) => {
             keys.push(key);
-            return t.ctx.rateLimiter.hit(key, limit, windowMs);
+            return t.ctx.rateLimiter.hit(key, limit, windowMs, options);
           },
         },
       };
@@ -399,7 +400,49 @@ describe("magic links", () => {
       // The shared bucket table holds exactly those keys: a purpose and a keyed hash, nothing else.
       const stored = await t.ctx.db.select({ key: rateLimitBuckets.key }).from(rateLimitBuckets);
       expect(stored.map((row) => row.key).sort()).toEqual([...keys].sort());
-      expect(keys.map((key) => key.slice(0, key.lastIndexOf(":"))).sort()).toEqual(["magic-link:email:requester", "magic-link:ip"]);
+      expect(keys.map((key) => key.slice(0, key.lastIndexOf(":"))).sort()).toEqual(["magic-link:email:requester", "magic-link:network"]);
+    });
+
+    it("counts the 20 a day per network: an IPv6 /64's addresses share them, and an IPv4-mapped address is its IPv4", async () => {
+      for (let i = 0; i < MAGIC_LINK_LIMITS.perNetwork.limit; i++) {
+        await requestMagicLink(t.ctx, { email: `person${i}@example.com`, purpose: "requester", ip: `2001:db8:1:2::${(i + 1).toString(16)}` });
+      }
+      const sameNetwork = await requestMagicLink(t.ctx, { email: "x@example.com", purpose: "staff", ip: "2001:db8:1:2:ffff::1" }).catch((e: unknown) => e);
+      expect(isAppError(sameNetwork) && sameNetwork.code).toBe("rate_limited");
+      // The next /64 has its own allowance.
+      await expect(requestMagicLink(t.ctx, { email: "y@example.com", purpose: "requester", ip: "2001:db8:1:3::1" })).resolves.toBeUndefined();
+
+      for (let i = 0; i < MAGIC_LINK_LIMITS.perNetwork.limit; i++) {
+        await requestMagicLink(t.ctx, { email: `v4-${i}@example.com`, purpose: "requester", ip: "192.0.2.10" });
+      }
+      const mapped = await requestMagicLink(t.ctx, { email: "z@example.com", purpose: "requester", ip: "::ffff:192.0.2.10" }).catch((e: unknown) => e);
+      expect(isAppError(mapped) && mapped.code).toBe("rate_limited");
+    });
+
+    it("gives every caller without a usable IP one shared allowance", async () => {
+      for (let i = 0; i < MAGIC_LINK_LIMITS.perNetwork.limit; i++) {
+        await requestMagicLink(t.ctx, { email: `person${i}@example.com`, purpose: "requester", ip: i % 2 ? "unknown" : "" });
+      }
+      for (const ip of ["unknown", "", "not-an-ip"]) {
+        const refused = await requestMagicLink(t.ctx, { email: "late@example.com", purpose: "requester", ip }).catch((e: unknown) => e);
+        expect(isAppError(refused) && refused.code).toBe("rate_limited");
+      }
+    });
+
+    it("never reads or counts a passcode outside the test environment", async () => {
+      const keys: string[] = [];
+      const spyCtx: AppContext = {
+        ...t.ctx,
+        rateLimiter: {
+          hit: (key, limit, windowMs, options) => {
+            keys.push(key);
+            return t.ctx.rateLimiter.hit(key, limit, windowMs, options);
+          },
+        },
+      };
+      await expect(requestMagicLink(spyCtx, { email: "a@example.com", purpose: "requester", ip: IP, passcode: "a guess" })).resolves.toBeUndefined();
+      expect(keys.map((key) => key.slice(0, key.lastIndexOf(":"))).sort()).toEqual(["magic-link:email:requester", "magic-link:network"]);
+      expect(t.logger.entries.map((entry) => entry.event)).not.toContain("staging_passcode_rejected");
     });
   });
 

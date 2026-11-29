@@ -4,7 +4,7 @@ import { json, route } from "@/server/http";
 import { runDueWorkNow } from "@/server/staging";
 
 /** Seconds the host gives the run; it keeps within RUN_NOW_LIMITS, under this. */
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 /**
  * Test environment, staff: "Run background jobs now". What a cron tick does, repeated until nothing

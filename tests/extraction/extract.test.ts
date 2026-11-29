@@ -110,7 +110,7 @@ describe("extraction worker", () => {
         timeoutMs: EXTRACTION_TIMEOUT_MS,
       });
       expect(EXTRACTION_MAX_TOKENS).toBe(8000);
-      expect(EXTRACTION_TIMEOUT_MS).toBe(60_000);
+      expect(EXTRACTION_TIMEOUT_MS).toBe(120_000);
       expect(request.system).toBe(EXTRACTION_SYSTEM_PROMPT);
       expect(request.jsonSchema).toBe(EXTRACTION_JSON_SCHEMA);
       expect(request.messages).toHaveLength(1);

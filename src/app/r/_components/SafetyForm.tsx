@@ -67,6 +67,7 @@ export function SafetyForm({
 
   return (
     <form
+      method="post"
       noValidate
       onSubmit={(event) => {
         event.preventDefault();

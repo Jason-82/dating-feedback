@@ -64,6 +64,15 @@ export const LINKS_PER_30_DAYS = 12;
  * pretend dates. Config picks it there (config.linksPer30Days); everywhere else the cap is the one above.
  */
 export const TEST_ENVIRONMENT_LINKS_PER_30_DAYS = 1000;
+/**
+ * Wrong guesses of the test environment's passcode (STAGING_PASSCODE), which signs in as anyone,
+ * admins included. They are counted per network (an IPv4 address, or an IPv6 /64) and app-wide.
+ * While either count is full, every passcode is refused, the right one included.
+ */
+export const TEST_PASSCODE_GUESS_LIMITS = {
+  wrongPerNetworkPerHour: 10,
+  wrongAppWidePerDay: 100,
+} as const;
 
 /**
  * Link statuses shown to the requester. "expired" is also derived on read once expires_at has passed.
@@ -165,6 +174,15 @@ export const INTERVIEW_LIMITS = {
   maxQuestionWords: 40,
   maxAnswerChars: 1000,
 } as const;
+
+/**
+ * The share of each hour's model calls (LLM_MAX_CALLS_PER_HOUR) that interview turns may use, in
+ * percent, rounded down to whole calls and at least one. Anyone holding a link can drive interview
+ * turns, so they never get the whole hour: the rest stays for extraction, which could otherwise wait
+ * hour after hour until the transcript is deleted. (That is why config refuses a ceiling under 2:
+ * with 1, the one call would be the interviews'.)
+ */
+export const INTERVIEW_CALL_SHARE_PERCENT = 80;
 
 export const RETENTION = {
   transcriptDays: 14,

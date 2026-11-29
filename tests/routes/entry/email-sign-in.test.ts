@@ -75,7 +75,8 @@ describe("POST /api/auth/magic-link", () => {
 
     for (const res of [crossSite, noOrigin]) {
       expect(res.status).toBe(403);
-      expect(res.json).toEqual({ error: { code: "forbidden", message: "Cross-site request blocked." } });
+      // The message says where the app works, for someone who opened it at another of its addresses.
+      expect(res.json).toEqual({ error: { code: "forbidden", message: "Cross-site request blocked. Use the app at http://localhost:3000 and try again." } });
     }
     expect(t.email.sent).toHaveLength(0);
   });

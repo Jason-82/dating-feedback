@@ -4,9 +4,9 @@ import { json, readJson, route } from "@/server/http";
 import { resetTestEnvironment } from "@/server/staging";
 
 /**
- * Test environment, staff, with the passcode again: deletes all its data but the staff accounts and
- * the taxonomy, and puts the clock back on real time. Every session goes with the data, so the staff
- * member who asked gets a fresh one here. 404 anywhere else.
+ * Test environment, staff, with the passcode again: deletes all its data but the staff accounts, the
+ * taxonomy and the database's environment mark, and puts the clock back on real time. Every session
+ * goes with the data, so the staff member who asked gets a fresh one here. 404 anywhere else.
  */
 export const POST = route(
   "POST /api/staff/test/reset",

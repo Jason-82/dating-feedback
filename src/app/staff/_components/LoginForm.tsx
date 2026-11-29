@@ -10,9 +10,10 @@ import { errorMessage } from "./format";
 /**
  * Asks for a sign-in link. The "check your email" state reads the same whether or not the address
  * is a staff address: the server answers the same either way, and so does this screen. In the test
- * environment (`testPasscode`) it also asks for the passcode, whose answer carries the link itself.
+ * environment (`testPasscode`) it also asks for the passcode, whose answer carries the link itself;
+ * that link then goes on to `next` (a console page) once it has signed in.
  */
-export function LoginForm({ minutesValid, testPasscode = false }: { minutesValid: number; testPasscode?: boolean }) {
+export function LoginForm({ minutesValid, testPasscode = false, next }: { minutesValid: number; testPasscode?: boolean; next?: string }) {
   const [email, setEmail] = useState("");
   const [passcode, setPasscode] = useState("");
   const [sentTo, setSentTo] = useState<string | null>(null);
@@ -47,7 +48,7 @@ export function LoginForm({ minutesValid, testPasscode = false }: { minutesValid
   }
 
   if (sentTo && testSignIn) {
-    return <TestSignInResult result={testSignIn} minutesValid={minutesValid} onDone={startOver} />;
+    return <TestSignInResult result={testSignIn} minutesValid={minutesValid} onDone={startOver} next={next} />;
   }
 
   if (sentTo) {
@@ -63,8 +64,10 @@ export function LoginForm({ minutesValid, testPasscode = false }: { minutesValid
     );
   }
 
+  // method="post": submitted before the script runs, the form posts to this page, never putting the
+  // address in a URL (history, the host's request logs). The passcode field sends nothing that way.
   return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+    <form method="post" onSubmit={submit} noValidate className="flex flex-col gap-4">
       <Field label="Staff email" error={error}>
         {({ id, describedBy, invalid }) => (
           <TextInput

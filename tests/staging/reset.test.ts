@@ -5,6 +5,7 @@ import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { createSession, getStaffForSession } from "@/server/auth";
 import { addDays } from "@/server/clock";
 import { rowsOf } from "@/server/db/client";
+import { claimDatabaseEnvironment, DatabaseEnvironmentMismatch, readDatabaseOwner } from "@/server/db/environment-marker";
 import * as schema from "@/server/db/schema";
 import { enqueueJob } from "@/server/jobs/queue";
 import { createSafetyReport } from "@/server/moderation";
@@ -13,8 +14,9 @@ import { createStagingTestContext, createTestContext, STAGING_PASSCODE, type Sta
 import { makeDate, makeRequest, makeResponderSession, makeResponse, makeStaff, makeUser } from "../helpers/fixtures";
 
 /**
- * The test panel's reset: all app data goes but the staff accounts, the taxonomy and the migration
- * history, and the clock goes back on real time. It asks for the passcode again.
+ * The test panel's reset: all app data goes but the staff accounts, the taxonomy, the mark saying the
+ * database is the test environment's, and the migration history, and the clock goes back on real
+ * time. It asks for the passcode again, and checks the database is still the test environment's.
  */
 
 const REAL_NOW = "2026-11-20T10:00:00.000Z";
@@ -52,6 +54,7 @@ async function migrationsApplied(): Promise<number> {
 async function fillEveryTable(): Promise<{ staffId: string }> {
   const { ctx } = t;
   const now = ctx.clock.now();
+  await claimDatabaseEnvironment(ctx, "staging");
   const staff = await makeStaff(ctx, { email: "founder@example.com", role: "admin" });
   const user = await makeUser(ctx);
   await ctx.db.insert(schema.userIdentities).values({ id: randomUUID(), userId: user.id, provider: "google", subject: "pretend-subject", createdAt: now });
@@ -80,7 +83,7 @@ async function fillEveryTable(): Promise<{ staffId: string }> {
 }
 
 describe("resetting the test environment", () => {
-  it("empties every table but the staff accounts and the taxonomy, leaves the migrations, and puts the clock back", async () => {
+  it("empties every table but the staff accounts, the taxonomy and the database's mark, leaves the migrations, and puts the clock back", async () => {
     const { staffId } = await fillEveryTable();
     const before = await rowCounts();
     expect(Object.entries(before).filter(([, n]) => n === 0)).toEqual([]);
@@ -91,7 +94,14 @@ describe("resetting the test environment", () => {
     const { session, clock } = await resetTestEnvironment(t.ctx, { passcode: STAGING_PASSCODE, staffId });
 
     const after = await rowCounts();
-    expect(after).toEqual({ ...Object.fromEntries(SCHEMA_TABLES.map((name) => [name, 0])), staff_users: before.staff_users, taxonomy: before.taxonomy, auth_sessions: 1 });
+    expect(after).toEqual({
+      ...Object.fromEntries(SCHEMA_TABLES.map((name) => [name, 0])),
+      staff_users: before.staff_users,
+      taxonomy: before.taxonomy,
+      database_environment: 1,
+      auth_sessions: 1,
+    });
+    expect(await readDatabaseOwner(t.ctx.db)).toBe("staging");
     expect(await migrationsApplied()).toBe(migrations);
     expect(clock).toMatchObject({ now: REAL_NOW, offsetMs: 0 });
     expect(await readClockOffset(t.ctx.db)).toBe(0);
@@ -101,8 +111,8 @@ describe("resetting the test environment", () => {
     expect(session.expiresAt.toISOString()).toBe("2026-11-20T22:00:00.000Z");
   });
 
-  it("covers every table the schema has but the two it keeps, so a new table is emptied too", () => {
-    expect([...RESET_TABLES, "staff_users", "taxonomy"].sort()).toEqual(SCHEMA_TABLES);
+  it("covers every table the schema has but the three it keeps, so a new table is emptied too", () => {
+    expect([...RESET_TABLES, "database_environment", "staff_users", "taxonomy"].sort()).toEqual(SCHEMA_TABLES);
     expect(RESET_TABLES).toEqual(expect.arrayContaining(["test_outbox", "test_settings", "jobs", "users", "safety_reports"]));
   });
 
@@ -114,6 +124,25 @@ describe("resetting the test environment", () => {
     }
     expect(await rowCounts()).toEqual(before);
     expect(t.ctx.clock.now().toISOString()).toBe("2026-11-20T11:00:00.000Z");
+  });
+
+  it("claims a database no environment has claimed, as the test environment's start does", async () => {
+    const staff = await makeStaff(t.ctx, { email: "founder@example.com", role: "admin" });
+    expect(await readDatabaseOwner(t.ctx.db)).toBeNull();
+    await resetTestEnvironment(t.ctx, { passcode: STAGING_PASSCODE, staffId: staff.id });
+    expect(await readDatabaseOwner(t.ctx.db)).toBe("staging");
+  });
+
+  it("refuses, right before emptying anything, a database production has claimed", async () => {
+    const { staffId } = await fillEveryTable();
+    await t.ctx.db.update(schema.databaseEnvironment).set({ env: "production" });
+    const before = await rowCounts();
+    await expect(resetTestEnvironment(t.ctx, { passcode: STAGING_PASSCODE, staffId })).rejects.toBeInstanceOf(DatabaseEnvironmentMismatch);
+    expect(await rowCounts()).toEqual(before);
+    expect(t.ctx.clock.now().toISOString()).toBe("2026-11-20T11:00:00.000Z");
+    expect(t.logger.entries.filter((entry) => entry.event === "database_environment_mismatch")).toEqual([
+      { level: "error", event: "database_environment_mismatch", fields: { app_env: "staging", database_env: "production" } },
+    ]);
   });
 });
 

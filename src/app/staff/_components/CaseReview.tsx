@@ -89,7 +89,7 @@ function ViewDetailsForm({ caseId, onViewed }: { caseId: string; onViewed: (view
   }
 
   return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-3">
+    <form method="post" onSubmit={submit} noValidate className="flex flex-col gap-3">
       <Field label="Why are you opening this case?" hint="Required. Every read is logged with your reason." error={error}>
         {({ id, describedBy, invalid }) => (
           <TextArea
@@ -212,7 +212,7 @@ function CloseCaseForm({ caseId, onClosed }: { caseId: string; onClosed: (result
   }
 
   return (
-    <form onSubmit={askToConfirm} noValidate className="flex flex-col gap-4">
+    <form method="post" onSubmit={askToConfirm} noValidate className="flex flex-col gap-4">
       <p className="text-sm text-muted">
         Closing deletes the case&apos;s details and chat copy. It doesn&apos;t change the account: warn, suspend or ban from the
         account page.
