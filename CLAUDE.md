@@ -1,6 +1,6 @@
 # Project guide
 
-Post-date feedback app, phase 1 (MVP). **The spec is `docs/spec.md` (revision 2, ask-first flow, including the review decisions listed at its top) and it is the source of truth.** Its "Core rules" are the product: a change that breaks one doesn't ship. Architecture and module map: `docs/ARCHITECTURE.md`.
+Post-date feedback app, phase 1 (MVP). **The spec is `docs/spec.md` (revision 2, ask-first flow, including the review decisions listed at its top) and it is the source of truth.** Its "Core rules" are the product: a change that breaks one doesn't ship. Architecture and module map: `docs/ARCHITECTURE.md`. Where the project stands and who does what: `docs/HANDOFF.md`. What was decided and why, the open doubts and what's next: `docs/DECISIONS.md`. Update both when a decision or the state changes.
 
 ## Stack
 

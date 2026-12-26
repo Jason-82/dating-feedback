@@ -105,7 +105,7 @@ describe("the models the AI testing tools offer (staging/ai/models.ts)", () => {
 
 describe("model ids", () => {
   const MODEL_ID = /claude-(?:opus|sonnet|haiku|fable|mythos)-\d/;
-  const ROOTS = ["src", "docs", "scripts", "e2e", "tests", "README.md", "CLAUDE.md", ".env.example"];
+  const ROOTS = ["src", "docs", "scripts", "e2e", "tests", "test-set", "README.md", "CLAUDE.md", "AGENTS.md", ".env.example"];
 
   /** Every file at or under `path` (relative to the repository), or none if it isn't there. */
   function filesUnder(path: string): string[] {

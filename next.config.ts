@@ -41,8 +41,11 @@ export function pageExtensions(env: Record<string, string | undefined> = process
 const nextConfig: NextConfig = {
   pageExtensions: pageExtensions(),
   poweredByHeader: false,
-  // Next 16 writes an AGENTS.md on `next dev`; this repo keeps its agent guidance in CLAUDE.md.
+  // `next dev` would add a block of its own to AGENTS.md; ours is written by hand and points to CLAUDE.md.
   agentRules: false,
+  // The cache `next dev` keeps between runs can leave a page reloading itself without end: on 16.4.6 that
+  // hit 9 of 24 starts, and none of 32 with the cache off. `next build` has its own cache and keeps it.
+  experimental: { turbopackFileSystemCacheForDev: false },
   // Dev request logging prints full URLs; responder URLs carry link tokens, which must never be logged.
   // (Production access logs are the host's: configure them to drop or redact /r/ and /api/r/ paths.)
   logging: {

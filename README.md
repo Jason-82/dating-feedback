@@ -5,6 +5,8 @@ Phase 1 (MVP) of the post-date feedback app in [`docs/spec.md`](docs/spec.md) (r
 - Product spec: [`docs/spec.md`](docs/spec.md)
 - Architecture and module map: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - Conventions and privacy invariants for contributors: [`CLAUDE.md`](CLAUDE.md)
+- Where the project stands, and who does what: [`docs/HANDOFF.md`](docs/HANDOFF.md) (new here? start with this)
+- What was decided and why, the open doubts, and what's next: [`docs/DECISIONS.md`](docs/DECISIONS.md)
 
 ## Run it locally
 
@@ -20,7 +22,21 @@ npm run dev
 
 Open http://localhost:3000. Sign in with any email address; the sign-in link appears in the terminal where `npm run dev` is running.
 
-To use the real AI interviewer, create `.env.local` with your Anthropic API key (see `.env.example` for every setting):
+Use exactly that address: signing in doesn't work at 127.0.0.1 or on another port. If port 3000 is taken, run this instead and open http://localhost:3001:
+
+```bash
+APP_URL=http://localhost:3001 PORT=3001 npm run dev
+```
+
+To try it as both people, log a date, set it to "They said no" and make its link. Then open the link in a private window: in the window where you're signed in, you only get a preview. A report can't come out this way, because answers from one computer count as one person and only the test environment can move time forward.
+
+To see the moderator's side, stop the app, run the command below, start the app again and sign in at http://localhost:3000/staff/login. Don't run it while the app is running: two programs using the local database at once can damage it.
+
+```bash
+npm run staff:add -- mod@example.com admin
+```
+
+The app uses the real AI, at your cost, whenever `ANTHROPIC_API_KEY` is set. To do that on purpose, create `.env.local` with your Anthropic API key (see `.env.example` for every setting):
 
 ```bash
 cp .env.example .env.local
