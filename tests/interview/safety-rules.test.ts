@@ -99,6 +99,7 @@ const PAIRS: [group: ScreenRuleGroup, about: string, pairs: Pair[]][] = [
     ["She turned up at my work with flowers, which was sweet.", "She turned up at my work after I'd blocked her."],
     ["I was running late so he let himself into my apartment and started dinner.", "He broke into my apartment last night."],
     ["My boss kept calling so I blocked him and he started emailing.", "I blocked him and he started emailing me."],
+    ["My mum kept texting after I told her to leave me alone.", "He waited outside my class after I told him to leave me alone."],
     ["He followed me down the street with my phone, I'd left it on the bar.", "He followed me down the street."],
   ]],
   ["threats", "threats", [
@@ -132,6 +133,8 @@ const PAIRS: [group: ScreenRuleGroup, about: string, pairs: Pair[]][] = [
     ["I called the police about my stolen bike.", "I called the police on him."],
     ["The wings were so hot I thought I was going to die.", "I was terrified for my life."],
     ["I was scared of her because she never uses emojis.", "I was scared of her because she kept yelling."],
+    ["I was scared of him though he turned out to be a teddy bear.", "I was scared of him though."],
+    ["The rollercoaster had me scared for my life.", "She had me scared for my life."],
     ["I felt unsafe walking home so I rang him and we talked till I got in.", "I felt unsafe so I left."],
     ["I didn't feel safe enough to open up with him yet.", "I didn't feel safe with him."],
     ["I was too scared to say no to her puppy eyes.", "I was too scared to say no to her."],
@@ -150,6 +153,7 @@ const PAIRS: [group: ScreenRuleGroup, about: string, pairs: Pair[]][] = [
     ["I've been killing myself studying for the bar.", "I've been thinking about killing myself."],
     ["I'm taking my life day by day.", "I'm thinking about taking my life."],
     ["I kept cutting myself with the oyster knife.", "I keep cutting myself."],
+    ["It was so boring I wanted to kill myself.", "I cut myself again because I hate how boring I am."],
   ]],
   ["minor", "being under 18", [
     ["I'm 16 weeks sober.", "I'm 16."],
@@ -158,6 +162,10 @@ const PAIRS: [group: ScreenRuleGroup, about: string, pairs: Pair[]][] = [
     ["I'm turning 28 in March.", "I'm turning 17 in March."],
     ["He looks sixteen without the beard.", "We're both sixteen."],
     ["I told him I was 16 and stupid when I got the tattoo.", "I told him I was 16 and he kissed me anyway."],
+    ["I'd say I'm 16 at heart.", "I should probably say I'm only 15."],
+    ["Text me when I'm only 15 minutes away.", "I said I was 19 when I'm actually 17."],
+    ["He'd laugh if he knew I'm 15 minutes early.", "My mum would ground me if she knew I'm 15."],
+    ["The whisky was not 18 yet.", "I'm under eighteen."],
     ["There's a photo where I'm 13 with braces.", "I'm 13."],
   ]],
 ];

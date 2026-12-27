@@ -99,7 +99,8 @@ const NEVER_MYSELF = /(?<!\bpromise (?:that )?i will )\b(?:not|never|without)(?:
 /** "He never hit me" is denied. "He never hit me until last night" isn't. */
 function isDenied({ before, matched, after }: Statement, group: ScreenRuleGroup): boolean {
   if (group === "self_harm") return NEVER_MYSELF.test(before);
-  if (HYPOTHETICAL.test(before)) return !/^ again\b/.test(after);
+  // "My mum would ground me if | she knew i am 15" still gives the age.
+  if (group !== "minor" && HYPOTHETICAL.test(before)) return !/^ again\b/.test(after);
   const denied = OWN_SUBJECT.test(matched) ? STATEMENT_DENIED : DENIED;
   return denied.test(before) && !/^ (?:until|before(?! (?:i|we|or|and|during|asking)\b))\b/.test(after);
 }
