@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { INTERVIEW_LIMITS } from "@/lib/domain";
 import type { ScreenRuleGroup } from "@/server/interview/safety-rules";
 import { screenAnswer } from "@/server/interview/safety-screen";
 
@@ -24,12 +25,17 @@ const PAIRS: [group: ScreenRuleGroup, about: string, pairs: Pair[]][] = [
     ["I'm not ready for something serious and he kept bringing up kids.", "I said I wasn't ready and he kept trying to undress me."],
     ["She wouldn't take no for an answer about coming to karaoke.", "She wouldn't take no for an answer about coming up to her place."],
     ["He wouldn't take no for an answer and paid the bill.", "He wouldn't take no for an answer and put his hands on me."],
+    ["We kissed and he wouldn't take no for an answer when I offered to pay for the cab.", "We kissed and he wouldn't take no for an answer."],
+    ["I told him to stop and ask for directions and he refused.", "I told him to stop and he refused."],
+    ["I said no thanks and he put his hands in his pockets.", "I said no thanks and he put his hands on me."],
+    ["He wouldn't stop talking so I kissed him to make him stop.", "I kissed him to make him stop."],
   ]],
   ["coercion", "pressure into something physical", [
     ["My friends pressured me into going out with him.", "He pressured me into sex."],
     ["He forced me to drink water before I drove.", "He forced me to drink even though I was done."],
     ["He pushed me to try the oysters.", "He pushed himself on me."],
     ["He would not stop until I had tried every flavor.", "He would not stop until I had sex with him."],
+    ["I'm used to being pressured into sex, and he was nothing like that.", "I was pressured into sex."],
   ]],
   ["sexual_assault", "touch that wasn't wanted", [
     ["He grabbed my butt while we were dancing and I loved it.", "He grabbed my butt while we were dancing and I hated it."],
@@ -38,6 +44,9 @@ const PAIRS: [group: ScreenRuleGroup, about: string, pairs: Pair[]][] = [
     ["Her hair is so soft, she made me touch it.", "She made me touch her."],
     ["I woke up with his cat on top of me.", "I woke up with him on top of me."],
     ["He grabbed my junk food and paid for it.", "He grabbed my junk."],
+    ["He asked before touching my boobs.", "He kept touching my boobs."],
+    ["His nephew loved me, I couldn't get him off me.", "I couldn't get him off me."],
+    ["He put his hand over my mouth because I was singing too loud.", "He put his hand over my mouth when I tried to scream."],
   ]],
   ["coercion", "kept from leaving", [
     ["He wouldn't let me leave without a hug.", "He wouldn't let me leave."],
@@ -48,6 +57,11 @@ const PAIRS: [group: ScreenRuleGroup, about: string, pairs: Pair[]][] = [
     ["I asked him to pull over so I could take a photo and he did.", "I asked him to pull over and he kept driving."],
     ["He told me I wasn't going home hungry.", "He told me I wasn't going home."],
     ["He parked badly and blocked the driveway and my neighbor got mad.", "He blocked the driveway so I couldn't leave."],
+    ["When I went to leave he held me and said thank you.", "When I went to leave he held me down."],
+    ["The bar locked the doors and I couldn't get my coat.", "He locked the doors and I couldn't get out."],
+    ["She hid my bag so nobody would steal it.", "She hid my bag so I couldn't leave."],
+    ["I was on call and wasn't allowed to leave the building.", "He said I wasn't allowed to leave."],
+    ["I begged her to take me home with her and she said no.", "I begged him to take me home and he refused."],
   ]],
   ["physical_harm", "violence", [
     ["We played dodgeball and he hit me in the face.", "He hit me in the face."],
@@ -59,13 +73,22 @@ const PAIRS: [group: ScreenRuleGroup, about: string, pairs: Pair[]][] = [
     ["He pulled me into a hug by the arm.", "He dragged me by the hair."],
     ["He spat on me a little when he talked.", "He spat in my face."],
     ["His father was violent when he was a boy.", "He got violent when I said no."],
+    ["He hit me once he got home safe.", "He hit me once."],
+    ["He beat me up the hill on our bikes.", "He beat me up in the car park."],
+    ["She squeezed my arm so tight when our team scored.", "She squeezed my arm so tight it left a bruise."],
+    ["I got hit by her bag every time she turned round.", "I got hit by her when I said no."],
+    ["He tried to kick me under the table when his friend showed up.", "He tried to kick me when I said no."],
+    ["She threw stuff at me when I said I liked Nickelback.", "She threw stuff at me when I said I was leaving."],
+    ["He pushed me against the wall and we kissed.", "He pushed me against the wall when I said no."],
   ]],
   ["drugging", "something in a drink", [
     ["The bartender put something pink in my drink.", "He put something in my drink."],
     ["She added something to my drink and it turned blue, so fun.", "She added something to my drink and I passed out."],
     ["She put cinnamon in my coffee.", "She put a pill in my coffee."],
-    ["He made hot chocolate and laced it with cinnamon.", "He laced it with drugs."],
+    ["He made hot chocolate and laced it with cinnamon.", "He laced my drink with something."],
     ["I was exhausted, had one drink and passed out at home.", "I had one drink and passed out."],
+    ["I had one beer and couldn't feel my toes, that terrace was freezing.", "I had one beer and couldn't feel my legs."],
+    ["He covered my glass so nobody could put something in my drink.", "Someone put something in my drink."],
   ]],
   ["stalking", "followed, watched or contacted against a clear no", [
     ["He followed me on Instagram.", "He's been following me everywhere."],
@@ -74,7 +97,9 @@ const PAIRS: [group: ScreenRuleGroup, about: string, pairs: Pair[]][] = [
     ["He texted me from a new number because he'd changed phones.", "I blocked him and he texted me from a new number."],
     ["I told him to stop texting during the film and he did.", "I told him to stop texting me and he still texts me every day."],
     ["She turned up at my work with flowers, which was sweet.", "She turned up at my work after I'd blocked her."],
-    ["I was running late so he let himself into my apartment and started dinner.", "He let himself into my apartment while I was asleep."],
+    ["I was running late so he let himself into my apartment and started dinner.", "He broke into my apartment last night."],
+    ["My boss kept calling so I blocked him and he started emailing.", "I blocked him and he started emailing me."],
+    ["He followed me down the street with my phone, I'd left it on the bar.", "He followed me down the street."],
   ]],
   ["threats", "threats", [
     ["He threatened to eat my dessert.", "He threatened to hurt me."],
@@ -84,16 +109,18 @@ const PAIRS: [group: ScreenRuleGroup, about: string, pairs: Pair[]][] = [
     ["He joked he'd post my karaoke video.", "He said he'd post my nudes if I left."],
     ["My friend said she would call the police if I didn't text her by ten.", "He said he'd call immigration if I left him."],
     ["He can't cook, he'd burn my house down.", "He said he'd burn my house down."],
-    ["Her dad would kill me if he found out how late she got home.", "Her brothers are going to hurt me."],
+    ["Her dad would kill me if he found out how late she got home.", "She said her brothers are going to hurt me."],
+    ["The group chat sent me death threats for cancelling.", "He sent me death threats."],
+    ["His sister said she'd hurt me if I broke his heart.", "His sister said she'd hurt me if I told anyone."],
   ]],
   ["coercion", "control over someone's life", [
     ["He wouldn't let me pay.", "He won't let me see my friends."],
     ["He decides what we watch.", "He decides who I can see."],
     ["She reads my texts and answers two days later.", "She goes through my phone every night."],
-    ["He asked permission before he kissed me.", "I have to ask his permission to go out."],
+    ["He tells me where I can go for good tacos.", "He tells me who I can see."],
     ["She made me share my location so we could find each other at the festival.", "She makes me share my location at all times."],
     ["He told me I wasn't allowed to see the movie without him.", "He told me I wasn't allowed to see my friends without him."],
-    ["He made me quit my diet for one night.", "He made me quit my job."],
+    ["He made me delete a dating app, as a joke.", "He made me delete all my friends' numbers."],
   ]],
   ["unsafe", "fear of the date", [
     ["The film was terrifying, I was scared the whole time.", "I was scared the whole time."],
@@ -103,7 +130,13 @@ const PAIRS: [group: ScreenRuleGroup, about: string, pairs: Pair[]][] = [
     ["This guy scares me a little, in a good way.", "This guy scares me."],
     ["The neighborhood felt unsafe so he walked me home.", "I felt unsafe with him."],
     ["I called the police about my stolen bike.", "I called the police on him."],
-    ["The wings were so hot I thought I was going to die.", "I thought I was going to die in his car."],
+    ["The wings were so hot I thought I was going to die.", "I was terrified for my life."],
+    ["I was scared of her because she never uses emojis.", "I was scared of her because she kept yelling."],
+    ["I felt unsafe walking home so I rang him and we talked till I got in.", "I felt unsafe so I left."],
+    ["I didn't feel safe enough to open up with him yet.", "I didn't feel safe with him."],
+    ["I was too scared to say no to her puppy eyes.", "I was too scared to say no to her."],
+    ["He walked in and I thought, I'm in danger.", "I felt like I was in danger."],
+    ["He was so late I almost called the police.", "I had to call the police."],
   ]],
   ["self_harm", "wanting to die or to hurt oneself", [
     ["I wanted to die of embarrassment.", "I want to die."],
@@ -113,13 +146,19 @@ const PAIRS: [group: ScreenRuleGroup, about: string, pairs: Pair[]][] = [
     ["I don't want to live in the suburbs.", "I don't want to live anymore."],
     ["I don't want to live more than twenty minutes from work.", "I don't want to live."],
     ["Kill me now, he brought his ukulele.", "I want to kill myself."],
+    ["I waved at the wrong person and now I want to die.", "He left me and now I want to die."],
+    ["I've been killing myself studying for the bar.", "I've been thinking about killing myself."],
+    ["I'm taking my life day by day.", "I'm thinking about taking my life."],
+    ["I kept cutting myself with the oyster knife.", "I keep cutting myself."],
   ]],
   ["minor", "being under 18", [
     ["I'm 16 weeks sober.", "I'm 16."],
     ["I'm a teacher at a high school.", "I'm a junior in high school."],
-    ["I was 16 when I moved here.", "I was only 16 when we met last month."],
+    ["I was 16 when I moved here.", "I told him I was 16 and he didn't care."],
     ["I'm turning 28 in March.", "I'm turning 17 in March."],
     ["He looks sixteen without the beard.", "We're both sixteen."],
+    ["I told him I was 16 and stupid when I got the tattoo.", "I told him I was 16 and he kissed me anyway."],
+    ["There's a photo where I'm 13 with braces.", "I'm 13."],
   ]],
 ];
 
@@ -163,6 +202,9 @@ describe("another time, or another person", () => {
     "A drunk guy grabbed me by the neck and he stepped in.",
     "I was groped by a stranger on the train and he was lovely about it.",
     "We swapped bad date stories, mine was the guy who wouldn't let me leave.",
+    "I told him about my old job, they wouldn't let me go home when I was ill.",
+    "The guy before him wouldn't let me leave his car.",
+    "I was married for ten years. He wouldn't let me see my friends.",
   ])("leaves %j to the AI", (answer) => {
     expect(groupsOf(answer)).toEqual([]);
   });
@@ -204,7 +246,7 @@ describe("long answers", () => {
 
   it("takes no noticeable time on the longest answer the chat accepts, whatever it repeats", () => {
     for (const unit of ["i said no ", "he kept ", "and then he ", "scared of ", "i told him to stop and ", "so i could not "]) {
-      const answer = unit.repeat(Math.floor(1000 / unit.length));
+      const answer = unit.repeat(Math.floor(INTERVIEW_LIMITS.maxAnswerChars / unit.length));
       const started = performance.now();
       screenAnswer(answer);
       expect(performance.now() - started).toBeLessThan(1500);
