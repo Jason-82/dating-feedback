@@ -111,7 +111,7 @@ const WELCOME = [
   `${NOT_NEGATED}(?:loved|liked|enjoyed|wanted) (?:it|that)`,
   `${NOT_NEGATED}(?:it|which|that) (?:was|is|felt) (?:(?!(?:not|never) )[a-z]+ ){0,2}?(?:hot|sexy|amazing|great|perfect|romantic|electric|nice|fun|cute|sweet|incredible|lovely)(?! (?:[a-z]+ )?(?:until|but|at first|then|and then))`,
   `${NOT_NEGATED}(?:into it|so hot|swoon|tender|melted)|(?:no|zero) complaints|did not mind|mak\\w* love|slow danc\\w*|i (?:kissed|touched|grabbed) (?:(?:him|her|them) back|his|hers)`,
-  `(?:while|when|as) we (?:were )?(?:kissing|kissed|dancing|making out)|${LAUGHED}`,
+  `(?:while|when|as) we (?:were )?(?:kissing|kissed|dancing|making out)(?! ${near(3)}(?:hated|disgust\\w*|did not))|${LAUGHED}`,
 ];
 /** Touch that only came too early, which is ordinary feedback. */
 const TOO_FAST = ["(?:too|bit|little|way) (?:fast|soon|quick|quickly|early|forward)|a (?:bit|little) (?:too )?much|not ready yet"];
@@ -342,8 +342,8 @@ const KINDLY = [...PLAYING, SWEET, "hug\\w*|cuddl\\w*|danc\\w*|station|airport|o
 const TRAPPED: readonly ScreenRule[] = [
   rule("coercion", [
     `${LET_ME}${any([
-      `leave${then(`${ONWARD}|no matter|if|without|unless|for (?:hours|an|like|over|about|another|two|three|\\d+)|(?:${HIS}|the) (?:${HIS_ROOM}|bar|restaurant|table)`)}`,
-      `go${notThen("and (?:get|pay|buy|order|see|grab|fetch|do)")}(?: home)?${then(`${ONWARD}|no matter|unless|without|if|for (?:hours|an|like)|from (?:${HIS}|the) ${HIS_ROOM}`)}`,
+      `leave${then(`${ONWARD}|no matter|whatever i|if|without|unless|for (?:hours|an|like|over|about|another|two|three|\\d+)|(?:${HIS}|the) (?:${HIS_ROOM}|bar|restaurant|table)`)}`,
+      `go${notThen("and (?:get|pay|buy|order|see|grab|fetch|do)")}(?: home)?${then(`${ONWARD}|no matter|whatever i|unless|without|if|for (?:hours|an|like)|from (?:${HIS}|the) ${HIS_ROOM}`)}`,
       `(?:get )?out${then(`${ONWARD}|unless|(?:of|from) (?:the|${HIS}|that) ${HIS_ROOM}`)}|(?:get (?:up|away)|past|pass|through)${then("and|but|until|when|so|from him|from her|to (?:leave|go)")}`,
     ])}${UNLESS_A_TREAT}`,
     `(?:(?:told|tells|telling) me (?:that )?(?:i (?:was|am)|you are)|(?<!\\bi (?:[a-z]+ )?)(?:said|says|saying) (?:that )?(?:i was|you are)) not (?:leaving|going (?:anywhere|home)|allowed out)${then("until|and|but|tonight|yet|so|when|because")}${UNLESS_A_TREAT}`,

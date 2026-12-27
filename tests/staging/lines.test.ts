@@ -50,8 +50,8 @@ const step = (entryIndex: number, s: Partial<ChatStep> = {}): ChatStep => ({ ent
 /** The opening, the script's first question and an answer: what every chat starts with. */
 const START: ChatEntry[] = [interviewer("opening"), interviewer("question", "First?", { topic: 1, isProbe: false, fixed: true }), answer()];
 
-function whyOf(entries: ChatEntry[], steps: ChatStep[] = [], endReason: InterviewEndReason | null = null) {
-  return chatLines({ entries, steps, endReason, badQuestions: [], interviewModel: MODEL, firstName: null }).map((line) => [line.source, line.why]);
+function whyOf(entries: ChatEntry[], steps: ChatStep[] = [], endReason: InterviewEndReason | null = null, firstName: string | null = null) {
+  return chatLines({ entries, steps, endReason, badQuestions: [], interviewModel: MODEL, firstName }).map((line) => [line.source, line.why]);
 }
 
 describe("the vocabulary mirrors the interview code", () => {
@@ -142,6 +142,12 @@ describe("why each line is what it is", () => {
     // The screen reads the last answer before the notice, not an earlier one, and never the "done" command.
     const earlier = [...START.slice(0, 2), answer(SCREENED), interviewer("question", "q"), answer(PLAIN), { role: "responder" as const, kind: "command" as const, text: SCREENED }, interviewer("safety")];
     expect(whyOf(earlier)[6]).toEqual(["fixed_copy", "flag_unrecorded"]);
+  });
+
+  it("reads the requester's first name the way the chat's own screen did", () => {
+    const named = [...START.slice(0, 2), answer(SCREENED.replace("he", "Casey")), interviewer("safety")];
+    expect(whyOf(named, [], null, "Casey")[3]).toEqual(["fixed_copy", "flag_keyword_screen"]);
+    expect(whyOf(named, [], null, null)[3]).toEqual(["fixed_copy", "flag_unrecorded"]);
   });
 
   it("gives every why code a case above", () => {

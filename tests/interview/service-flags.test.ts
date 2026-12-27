@@ -80,6 +80,19 @@ describe("safety flags", () => {
     expect((await safetyReportsFor(t, p.requestId)).map((r) => r.source)).toEqual(["keyword_screen"]);
   });
 
+  it("knows the date by the first name the questions use, and keeps the answer as it was typed", async () => {
+    const { p } = await makeInterviewLink(t);
+    await startInterview(t.ctx, p);
+    t.llm.setHandler("interview_turn", forwardModel);
+    const typed = `${p.firstName} wouldn't let me leave ${p.firstName}'s car`;
+
+    expect(await submitAnswer(t.ctx, p, typed)).toMatchObject({ ended: true, endKind: "safety" });
+    expect(interviewCalls(t)).toHaveLength(0);
+    const [report] = await safetyReportsFor(t, p.requestId);
+    expect(report!.source).toBe("keyword_screen");
+    expect(snapshotOf(report!).map((m) => m.text)).toContain(typed);
+  });
+
   it("honors a flag in a reply that is otherwise invalid", async () => {
     const { p } = await makeInterviewLink(t);
     await startInterview(t.ctx, p);

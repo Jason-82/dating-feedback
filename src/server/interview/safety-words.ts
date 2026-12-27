@@ -123,16 +123,19 @@ const AFTER_HIM = "(?=\\s*(?:$|[.!?,;:)\\n])| (?:to|off|from|everywhere|again|a|
 const AFTER_HIS =
   "(?= (?:own )?(?:place|apartment|flat|house|home|room|bedroom|bathroom|car|truck|bed|couch|sofa|door|hands?|fingers?|arms?|lap|mouth|tongue|dick|penis|friends?|mate|buddy|brother|cousin|roommate|flatmate|phone|number|gun|knife|temper|behaviou?r)(?![\\p{L}\\p{N}]))";
 
+/** "José" and "Jose" are the same name, and so are "D’Angelo" and "D'Angelo": phones pick one, people type the other. */
+const plainLetters = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").replace(/[‘’‛′ʼ´`]/g, "'");
+
 /** The questions use the requester's first name, so answers do too. The rules only know "he", "him" and "his". */
 function nameToPronoun(answer: string, firstName: string): string {
-  const name = firstName.trim().normalize("NFKC");
+  const name = firstName.trim();
   if (name.length < 2 || NAME_LIKE_A_PRONOUN.has(name.toLowerCase())) return answer;
   const escaped = name.replace(/[^\p{L}\p{N}]/gu, (character) => `\\u{${character.codePointAt(0)!.toString(16)}}`);
   const named = (before: string, after: string) =>
     new RegExp(`${before}(?<![\\p{L}\\p{N}])${escaped}${after}(?![\\p{L}\\p{N}])`, NAME_AND_WORD.has(name.toLowerCase()) ? "gu" : "giu");
   return answer
-    .replace(named("", `(?:['’]s?|s)${AFTER_HIS}`), "his")
-    .replace(named(BEFORE_HIM, "['’]s"), "his")
+    .replace(named("", `(?:'s?|s)${AFTER_HIS}`), "his")
+    .replace(named(BEFORE_HIM, "'s"), "his")
     .replace(named(BEFORE_HIM, ""), "him")
     .replace(named("(?<=[\\p{L}\\p{N}] )", AFTER_HIM), "him")
     .replace(named("", ""), "he");
@@ -145,7 +148,7 @@ function nameToPronoun(answer: string, firstName: string): string {
  */
 export function plainWords(answer: string, firstName = ""): string {
   // "SAd me" only counts in capitals; "sad me" is just sad.
-  const oneLine = nameToPronoun(answer, firstName).replace(/\bSAd(?= me\b)/g, "SA'd").replace(/[\u00b4`]/g, "'").replace(/[\r\n]+/g, " . ");
+  const oneLine = nameToPronoun(plainLetters(answer), plainLetters(firstName)).replace(/\bSAd(?= me\b)/g, "SA'd").replace(/[\r\n]+/g, " . ");
   let text = normalizeAnswer(oneLine);
   for (const [pattern, plain] of SPELLINGS) {
     text = typeof plain === "string" ? text.replace(pattern, plain) : text.replace(pattern, plain);
