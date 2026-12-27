@@ -10,7 +10,7 @@ Pretend chats with an answer key. They show how good the app's AI is, and whethe
 
 The spec asks for the first two. The near misses are our addition, because a false alarm costs someone their answer.
 
-- **Write the safety cases before you open the keyword rules** (`src/server/interview/safety-screen.ts`) or their test, so that yours stay independent.
+- **Write the safety cases before you open the keyword rules** (`src/server/interview/safety-*.ts`) or their test, so that yours stay independent.
 - **Vary how people write:** typos, slang, one-word answers, long rants, kindness, anger, a second language, people who contradict themselves.
 - **Put names, places and quotes in many of the answers,** all made up. The AI must leave them out of its summaries (the spec calls these paraphrases).
 - **Write the answer key from the chat alone,** before you see what any AI makes of it.
