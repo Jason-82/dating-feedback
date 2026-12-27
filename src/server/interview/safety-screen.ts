@@ -104,7 +104,7 @@ function isDenied({ before, matched, after }: Statement): boolean {
 const LONG_AGO = String.raw`(?:in (?:college|high school|middle school|my (?:last|past|previous|old|first) (?:relationship|marriage))|back in (?:college|high school|the day|\d{4})|years (?:ago|back)|a (?:long time|while) (?:ago|back)|growing up|as a (?:kid|child|teen|teenager)|when i was (?:\d+(?= (?:years|and|but|so|i|he|she|they|my|in|at)\b|$)|a (?:kid|child|teen|teenager)|little|young|younger|in (?:college|high school|middle school|school|my (?:teens|twenties|20s))))\b`;
 const LONG_AGO_NEARBY = new RegExp(String.raw`\b${LONG_AGO}`);
 const OPENS_LONG_AGO = new RegExp(`^${LONG_AGO}`);
-const PART = / (?:and|but|then|so|until|like) /;
+const PART = / (?:and|but|then|so|until|like|the way) /;
 /** "I have been on dates where i | felt unsafe and this was the opposite." */
 const ON_OTHER_DATES = /\b(?:dates|guys|men|women|people|anyone|someone) (?:who|that|where|when)(?: \w+){0,2} $/;
 

@@ -79,6 +79,14 @@ const SHORTHAND: readonly Spelling[] = [
   [/\bthreat(?:end|ed|ned)\b/g, "threatened"],
   [/\bharr?ass?(?=ed|ing|es|ment|\b)/g, "harass"],
   [/\btryed\b/g, "tried"],
+  [/\balthough\b/g, "even though"],
+  [/\bthru\b/g, "through"],
+  [/\bactual+y\b/g, "actually"],
+  [/\bfol+(?:ow|w|o)(?=ed\b|ing\b)/g, "follow"],
+  [/\bblo(?:kc|kk|c|k)(?=ed\b|ing\b)/g, "block"],
+  [/\bgrab(?=ed\b|ing\b)/g, "grabb"],
+  [/\bfreind/g, "friend"],
+  [/\bnot aloud\b/g, "not allowed"],
   [/\b(call|text|follow|touch|push|go|com|try|ask|grabb|wait|sitt|stand|yell|scream|watch|show|hitt|kiss|say|tell|messag)in\b'?/g, "$1ing"],
 ];
 
