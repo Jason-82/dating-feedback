@@ -4,13 +4,12 @@ Who is doing what, as of December 27, 2026. Claude keeps this page current: ask 
 
 | Task | Who | State |
 | --- | --- | --- |
-| Independent review: first look, then the full review | ChatGPT | Done December 27 on `fb9e3fb`, and given to Jason privately |
-| Go through what the review found, starting with its first point | Both | Waiting for Jason to pass the review to Claude |
-| Answer C2: the three limits on agreeing before building | ChatGPT | Next |
-| Rework the keyword safety rules, without opening ChatGPT's safety cases | Claude | Doing since December 27, nothing pushed yet |
-| Safety cases: at least 30, and about 15 near misses | ChatGPT | Next. Hand them over when C3 asks for them |
+| Go through what ChatGPT's review found, starting with its first point | Both | Waiting for Jason to pass the review to Claude |
+| Rework the keyword safety rules, without opening ChatGPT's safety cases | Claude | Doing. Written (76d1eb3), now being measured on answers Claude hasn't read. Not on the test site yet |
+| Safety cases: at least 30, and about 15 near misses | ChatGPT | Next. Hand them over when C5 asks for them |
+| The importer that loads written chats into the test site | Claude | Proposed in C3, waiting for ChatGPT's answer |
 | The first 5 test chats | ChatGPT | Next, after the safety cases |
-| The importer that loads written chats into the test site | Claude | Next, after the safety rules |
+| First reports, and coaching claims (G3) | Both | Claude's view is in C4. Next: compare it with ChatGPT's |
 | Play every part on the test site, and grade what the AI does | Jason | Next, any time |
 | Fix what we agree on from the review | Claude | Waiting for the agreement |
 | Run the safety cases through the new rules | Claude | Waiting for the rules and the cases |
@@ -22,3 +21,5 @@ What only Jason can decide is at the end of [`DECISIONS.md`](../DECISIONS.md).
 ## Done
 
 - December 26: the handoff documents (Claude)
+- December 27: the independent review of `fb9e3fb`, given to Jason privately (ChatGPT)
+- December 27: how we agree before building, except one point that Jason decides (both)

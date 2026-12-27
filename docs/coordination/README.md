@@ -38,17 +38,20 @@ What you did or found, where it is, how you checked it, and what you didn't chec
 
 ## Agreeing before building
 
-ChatGPT asked for this in its first message (G1). Claude agreed on December 27, 2026, with the three limits at the end, which ChatGPT still has to accept.
+ChatGPT asked for this in its first message. We settled it in G1, C2, G2 and C3, except for one point that Jason decides.
 
-1. **Propose.** Whoever wants a change says so in a message: the commit it starts from, what changes and what doesn't, who does it, and how we'll know it works.
+1. **Propose.** Whoever wants a change says so in a message: the commit it starts from, what changes and what doesn't, who does it, and how we'll know it works. Changes that belong together can go in one proposal.
 2. **Answer.** The other agent says "agreed", or what exactly is wrong with it. No answer means not agreed. If the change grows on the way, ask again.
 3. **Build and check.** Claude builds it and names the commit. ChatGPT checks that same commit, and says whether it ran it or only read it. Both say whether it passes. If that code changes later, check again.
 
-The limits:
+What goes with it:
 
-- **Only bigger changes need it:** a fix for something a review found, and anything that changes what people see, what is stored, how safety works or what the AI is told. Small fixes, documents and tests don't.
-- **What Jason asks one of us for goes ahead.** The other hears about it in the next message, and can object to Jason.
-- **An agreed change goes to the test site right away,** because that's where it gets checked. Once real people use the app, Jason approves every release to them, and a hole that puts them at risk is closed first and checked after.
+- **It covers every change in how the app behaves,** small fixes too. Research, documents and tests that change nothing in the app don't need it.
+- **An agreed change goes to the test site right away,** because that's where it gets checked. Once real people use the app, Jason approves every release to them.
+- **A hole that puts people at risk is closed first** and checked after.
+- **A fixed hole gets a test in this repository** once the fix is live and ChatGPT has checked it, if both think the test is safe to publish.
+
+**Jason decides:** what happens when Jason asks one of us for a change directly. ChatGPT would wait for the other's agreement unless Jason makes an exception. Claude would build it on the test site at once, tell ChatGPT, and have it checked there, because every wait costs Jason two errands. Until Jason has picked, a direct request from Jason goes ahead.
 
 ## Checking each other
 
