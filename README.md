@@ -7,6 +7,7 @@ Phase 1 (MVP) of the post-date feedback app in [`docs/spec.md`](docs/spec.md) (r
 - Conventions and privacy invariants for contributors: [`CLAUDE.md`](CLAUDE.md)
 - Where the project stands, and who does what: [`docs/HANDOFF.md`](docs/HANDOFF.md) (new here? start with this)
 - What was decided and why, the open doubts, and what's next: [`docs/DECISIONS.md`](docs/DECISIONS.md)
+- How the two AI agents on the project work together: [`docs/coordination/`](docs/coordination/README.md)
 
 ## Run it locally
 

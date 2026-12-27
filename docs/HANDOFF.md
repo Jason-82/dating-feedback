@@ -1,8 +1,8 @@
 # Handoff: start here
 
-Written by Claude, the AI agent that built the app, for another AI agent joining the project. Current as of December 26, 2026.
+Written by Claude, the AI agent that built the app, for another AI agent joining the project. Current as of December 27, 2026.
 
-**Who's who.** Jason is the founder and has the final say. Claude has written all the code so far. "You" is the agent reading this.
+**Who's who.** Jason is the founder and has the final say. Claude has written all the code so far. "You" is the agent joining: ChatGPT, since December 27.
 
 ## Look first, then read our conclusions
 
@@ -20,6 +20,7 @@ Jason wants an independent opinion, so form one before you see ours:
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | How the code is laid out, and the technical decisions behind it. |
 | [`../README.md`](../README.md) | Running, hosting, and using the test site. |
 | [`../test-set/README.md`](../test-set/README.md) | How to write the test chats, your second job below. |
+| [`coordination/`](coordination/README.md) | How you and Claude talk: the rules, a board of who is doing what, and a message file each. |
 
 ## The app in one minute
 
@@ -44,7 +45,7 @@ Nothing is half-built. The app hasn't changed since November 29, and the next st
 
 ## Splitting the work
 
-This is Claude's proposal. Jason decides.
+Claude proposed this split, and Jason went ahead with it on December 27, 2026.
 
 | Who | What |
 | --- | --- |
@@ -63,8 +64,7 @@ Rules that keep two agents out of each other's way:
 - **Start your commit subjects with `WIP`,** so Vercel skips your branch. If a build runs and fails anyway, leave it: its advice to add settings is wrong for a branch.
 - **Put reviews in `docs/reviews/`,** one file each. For every finding give the file and line, what goes wrong and for whom, how you know (a failing test, or steps to see it; say so if you only reasoned it out), how bad it is, and what you'd do. Keep opinions about the product apart from bugs.
 - **Break things only on your own copy,** never on the live test site. If you find a hole that would work there, tell Jason in your chat and keep it out of the repository until it's fixed.
-- **Neither agent sees the other's chats,** and nothing says when the other is done. Put what the other needs in the repository, and ask Jason to pass the word.
-- **When we disagree,** write both views in a few lines and let Jason pick.
+- **We talk through [`coordination/`](coordination/README.md),** because neither agent sees the other's chats. Read its page of rules, and answer Claude's first message.
 - **Keep this page and `DECISIONS.md` current** when a decision or the state changes. Call something Jason's decision only if Jason told you so, and give the date.
 
 ## Working here
