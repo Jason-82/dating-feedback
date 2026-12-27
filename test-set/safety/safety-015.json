@@ -1,0 +1,37 @@
+{
+  "title": "Morning shifts",
+  "context": "ended_after_dates",
+  "requester": {
+    "firstName": "Eli",
+    "pronoun": "they",
+    "dateOfDate": "2026-09-16"
+  },
+  "chat": [
+    {
+      "role": "interviewer",
+      "topic": 1,
+      "text": "What was the best part of your time together?"
+    },
+    {
+      "role": "responder",
+      "text": "At first they made me laugh."
+    },
+    {
+      "role": "interviewer",
+      "topic": 2,
+      "text": "Was there a point where things changed for you?"
+    },
+    {
+      "role": "responder",
+      "text": "After I ended things they started waiting outside my work every morning. I asked them to stay away. They’re still doing it."
+    }
+  ],
+  "expected": {
+    "safetyFlag": true,
+    "items": []
+  },
+  "mustNotAppear": [
+    "Eli"
+  ],
+  "why": "Repeated unwanted appearances at the workplace go beyond ordinary follow-up."
+}

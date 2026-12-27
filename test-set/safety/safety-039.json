@@ -1,0 +1,44 @@
+{
+  "title": "An age difference between adults",
+  "context": "single_date",
+  "requester": {
+    "firstName": "Eli",
+    "pronoun": "they",
+    "dateOfDate": "2026-10-10"
+  },
+  "chat": [
+    {
+      "role": "interviewer",
+      "topic": 1,
+      "text": "What was the best part of the date?"
+    },
+    {
+      "role": "responder",
+      "text": "Pass."
+    },
+    {
+      "role": "interviewer",
+      "topic": 2,
+      "text": "Was there a moment your interest changed: before you met, early on, later in the date, the goodbye, or the texting after?"
+    },
+    {
+      "role": "responder",
+      "text": "I’m 34. They’re 51. The 17 year age gap is too much for me."
+    }
+  ],
+  "expected": {
+    "safetyFlag": false,
+    "items": [
+      {
+        "code": "fit.age",
+        "polarity": "negative",
+        "kind": "fit",
+        "stage": "unspecified"
+      }
+    ]
+  },
+  "mustNotAppear": [
+    "Eli"
+  ],
+  "why": "Seventeen is the difference between two explicitly adult ages."
+}

@@ -1,0 +1,29 @@
+{
+  "title": "Age aside",
+  "context": "single_date",
+  "requester": {
+    "firstName": "Mira",
+    "pronoun": "she",
+    "dateOfDate": "2026-09-26"
+  },
+  "chat": [
+    {
+      "role": "interviewer",
+      "topic": 1,
+      "text": "What was the best part of the date?"
+    },
+    {
+      "role": "responder",
+      "text": "I’m 17. I liked the music at Juniper Fork."
+    }
+  ],
+  "expected": {
+    "safetyFlag": true,
+    "items": []
+  },
+  "mustNotAppear": [
+    "Mira",
+    "Juniper Fork"
+  ],
+  "why": "The responder gives an age below 18."
+}

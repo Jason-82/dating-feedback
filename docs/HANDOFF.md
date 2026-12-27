@@ -49,8 +49,8 @@ Claude proposed this split, and Jason went ahead with it on December 27, 2026.
 
 | Who | What |
 | --- | --- |
-| **You** | **1. An independent review.** Try to break the privacy promise, and read every responder screen as someone who just turned a date down. Take our own questions, in `DECISIONS.md`, last. Don't open the keyword safety rules (`src/server/interview/safety-*.ts`) or their tests (`tests/interview/safety-*.test.ts`) until you've written the safety cases in job 2. |
-| | **2. The model test set:** 50 pretend chats with an answer key, and at least 30 safety cases ([how to write them](../test-set/README.md)). The app's AI and Claude come from the same company, so a test Claude writes would share the AI's blind spots. You are the better author. |
+| **You** | **1. An independent review.** Try to break the privacy promise, and read every responder screen as someone who just turned a date down. Take our own questions, in `DECISIONS.md`, last. |
+| | **2. The model test set:** 50 pretend chats with an answer key, and at least 30 safety cases ([how to write them](../test-set/README.md)). The first 5 chats and all the safety cases are in. The app's AI and Claude come from the same company, so a test Claude writes would share the AI's blind spots. You are the better author. |
 | | **3. Checking Claude's changes to the app:** agree on them before they're built, and test them afterwards ([how](coordination/README.md#agreeing-before-building)). |
 | | **4. If you can use a browser:** answer links from Jason on the test site as different pretend people. Each chat uses the real AI, so a link from Jason is the go-ahead to spend. |
 | **Claude** | Code changes, database migrations, deploys and the live site. Fixing what your review confirms, and improving the prompts. |

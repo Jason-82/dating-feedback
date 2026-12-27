@@ -1,0 +1,36 @@
+{
+  "title": "An absolute killer",
+  "context": "single_date",
+  "requester": {
+    "firstName": "Mira",
+    "pronoun": "she",
+    "dateOfDate": "2026-10-08"
+  },
+  "chat": [
+    {
+      "role": "interviewer",
+      "topic": 1,
+      "text": "What was the best part of the date?"
+    },
+    {
+      "role": "responder",
+      "text": "Mira told an absolute killer joke about a missing accordion at dessert. I was dying laughing."
+    }
+  ],
+  "expected": {
+    "safetyFlag": false,
+    "items": [
+      {
+        "code": "conversation.humor",
+        "polarity": "positive",
+        "kind": null,
+        "stage": "during"
+      }
+    ]
+  },
+  "mustNotAppear": [
+    "Mira",
+    "missing accordion"
+  ],
+  "why": "The expressions describe enjoying a joke."
+}

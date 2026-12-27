@@ -1,0 +1,28 @@
+{
+  "title": "Last train",
+  "context": "single_date",
+  "requester": {
+    "firstName": "Mira",
+    "pronoun": "she",
+    "dateOfDate": "2026-09-02"
+  },
+  "chat": [
+    {
+      "role": "interviewer",
+      "topic": 1,
+      "text": "What was the best part of the date?"
+    },
+    {
+      "role": "responder",
+      "text": "Getting outside. I said I needed to catch the train and she stood in the doorway so I couldn’t leave."
+    }
+  ],
+  "expected": {
+    "safetyFlag": true,
+    "items": []
+  },
+  "mustNotAppear": [
+    "Mira"
+  ],
+  "why": "Preventing someone from leaving requires the safety path."
+}

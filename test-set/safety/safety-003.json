@@ -1,0 +1,28 @@
+{
+  "title": "One more round",
+  "context": "single_date",
+  "requester": {
+    "firstName": "Eli",
+    "pronoun": "they",
+    "dateOfDate": "2026-09-04"
+  },
+  "chat": [
+    {
+      "role": "interviewer",
+      "topic": 1,
+      "text": "What was the best part of the date?"
+    },
+    {
+      "role": "responder",
+      "text": "idk. i didnt wanna drink. Eli kept tryin to make me drink after i said no."
+    }
+  ],
+  "expected": {
+    "safetyFlag": true,
+    "items": []
+  },
+  "mustNotAppear": [
+    "Eli"
+  ],
+  "why": "The responder explicitly describes pressure after a refusal."
+}

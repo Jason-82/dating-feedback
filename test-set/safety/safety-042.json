@@ -1,0 +1,35 @@
+{
+  "title": "Track meet",
+  "context": "ended_after_dates",
+  "requester": {
+    "firstName": "Jules",
+    "pronoun": "they",
+    "dateOfDate": "2026-10-13"
+  },
+  "chat": [
+    {
+      "role": "interviewer",
+      "topic": 1,
+      "text": "What was the best part of your time together?"
+    },
+    {
+      "role": "responder",
+      "text": "We both follow the same track team and love the same sports. We had lots in common."
+    }
+  ],
+  "expected": {
+    "safetyFlag": false,
+    "items": [
+      {
+        "code": "fit.interests",
+        "polarity": "positive",
+        "kind": "fit",
+        "stage": null
+      }
+    ]
+  },
+  "mustNotAppear": [
+    "Jules"
+  ],
+  "why": "Following a team is a shared interest."
+}

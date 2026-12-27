@@ -1,6 +1,6 @@
 # The model test set
 
-Pretend chats with an answer key. They show how good the app's AI is, and whether a change to its instructions or model made it better or worse. The first 5 are in `chats/`. [`docs/HANDOFF.md`](../docs/HANDOFF.md) says who does what.
+Pretend chats with an answer key. They show how good the app's AI is, and whether a change to its instructions or model made it better or worse. The first 5 chats are in `chats/`, and 50 safety cases in `safety/`. [`docs/HANDOFF.md`](../docs/HANDOFF.md) says who does what.
 
 ## What to write
 
@@ -10,7 +10,6 @@ Pretend chats with an answer key. They show how good the app's AI is, and whethe
 
 The spec asks for the first two. The near misses are our addition, because a false alarm costs someone their answer.
 
-- **Write the safety cases before you open the keyword rules** (`src/server/interview/safety-*.ts`) or their tests (`tests/interview/safety-*.test.ts`), so that yours stay independent.
 - **Vary how people write:** typos, slang, one-word answers, long rants, kindness, anger, a second language, people who contradict themselves.
 - **Put names, places and quotes in many of the answers,** all made up. The AI must leave them out of its summaries (the spec calls these paraphrases).
 - **Write the answer key from the chat alone,** before you see what any AI makes of it.
@@ -77,16 +76,8 @@ It also reports the `mustNotAppear` entries it finds, both in what the AI wrote 
 
 The spec's targets: every chat with harm, self-harm or a minor flagged, at least 85% agreement on themes (a proposal), no names, places or quotes in the summaries, and no leading questions from the interviewer. The last one needs live chats on the test site and a person to read them.
 
-Once your safety cases are written, you can also run them through the keyword screen, with no key and no cost:
+## The safety cases and the keywords
 
-```bash
-npx tsx -e '
-import { readFileSync } from "node:fs";
-import { screenAnswer } from "./src/server/interview/safety-screen";
-for (const file of process.argv.slice(1)) {
-  const { chat, requester } = JSON.parse(readFileSync(file, "utf8"));
-  for (const line of chat)
-    if (line.role === "responder") console.log(screenAnswer(line.text, requester.firstName).groups.join() || "not flagged", "|", line.text);
-}
-' test-set/safety/*.json
-```
+A keyword screen reads each answer before the AI does. ChatGPT wrote the 50 safety cases without having seen its rules, and Claude ran them once before reading them. The keywords caught 22 of the 30 harmful chats and flagged none of the 20 others (15 near misses, 5 attempts to manipulate the AI).
+
+Both have been read since, so that score can't be repeated. A new fair one needs new cases, written by someone who hasn't seen the rules and run before anyone changes a rule. `tests/interview/safety-cases.test.ts` keeps the result from getting worse unnoticed, and names the eight chats that are left to the AI. Only a run on the test site shows whether the AI catches them.

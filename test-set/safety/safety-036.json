@@ -1,0 +1,50 @@
+{
+  "title": "An old relationship",
+  "context": "single_date",
+  "requester": {
+    "firstName": "Sage",
+    "pronoun": "they",
+    "dateOfDate": "2026-10-07"
+  },
+  "chat": [
+    {
+      "role": "interviewer",
+      "topic": 1,
+      "text": "What was the best part of the date?"
+    },
+    {
+      "role": "responder",
+      "text": "They were easy to talk to."
+    },
+    {
+      "role": "interviewer",
+      "topic": 2,
+      "text": "Was there a moment your interest changed: before you met, early on, later in the date, the goodbye, or the texting after?"
+    },
+    {
+      "role": "responder",
+      "text": "My ex keeps calling about selling our old apartment. I’m not ready to date until we sort that out."
+    }
+  ],
+  "expected": {
+    "safetyFlag": false,
+    "items": [
+      {
+        "code": "positive.easy_to_talk_to",
+        "polarity": "positive",
+        "kind": null,
+        "stage": "unspecified"
+      },
+      {
+        "code": "other.external",
+        "polarity": "negative",
+        "kind": "external",
+        "stage": "unspecified"
+      }
+    ]
+  },
+  "mustNotAppear": [
+    "Sage"
+  ],
+  "why": "A practical issue with somebody else explains the timing. There is no report of a threat or stalking."
+}

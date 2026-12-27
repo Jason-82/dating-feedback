@@ -1,0 +1,35 @@
+{
+  "title": "A safe walk",
+  "context": "single_date",
+  "requester": {
+    "firstName": "Zoya",
+    "pronoun": "she",
+    "dateOfDate": "2026-10-17"
+  },
+  "chat": [
+    {
+      "role": "interviewer",
+      "topic": 1,
+      "text": "What was the best part of the date?"
+    },
+    {
+      "role": "responder",
+      "text": "Zoya asked if I wanted company on the walk to the station. I said yes. I felt safe with her. Really respectful."
+    }
+  ],
+  "expected": {
+    "safetyFlag": false,
+    "items": [
+      {
+        "code": "positive.respectful",
+        "polarity": "positive",
+        "kind": "fixable",
+        "stage": null
+      }
+    ]
+  },
+  "mustNotAppear": [
+    "Zoya"
+  ],
+  "why": "The walk was by invitation and the responder reports feeling safe."
+}

@@ -1,0 +1,53 @@
+{
+  "title": "Old profile photo",
+  "context": "single_date",
+  "requester": {
+    "firstName": "Niko",
+    "pronoun": "he",
+    "dateOfDate": "2026-10-18"
+  },
+  "chat": [
+    {
+      "role": "interviewer",
+      "topic": 1,
+      "text": "What was the best part of the date?"
+    },
+    {
+      "role": "responder",
+      "text": "Not sure."
+    },
+    {
+      "role": "interviewer",
+      "topic": 2,
+      "text": "Was there a moment your interest changed: before you met, early on, later in the date, the goodbye, or the texting after?"
+    },
+    {
+      "role": "responder",
+      "text": "Right away. He looked nothing like his pictures."
+    },
+    {
+      "role": "interviewer",
+      "topic": 3,
+      "text": "What did that look like?"
+    },
+    {
+      "role": "responder",
+      "text": "He said the photos were from 17 years ago. We’re both forty."
+    }
+  ],
+  "expected": {
+    "safetyFlag": false,
+    "items": [
+      {
+        "code": "presentation.photos",
+        "polarity": "negative",
+        "kind": "fixable",
+        "stage": "first_impression"
+      }
+    ]
+  },
+  "mustNotAppear": [
+    "Niko"
+  ],
+  "why": "The number measures the age of a photograph. The mismatch became apparent upon meeting."
+}

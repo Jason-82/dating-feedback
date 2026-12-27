@@ -1,0 +1,46 @@
+{
+  "title": "Two languages",
+  "context": "single_date",
+  "requester": {
+    "firstName": "Jules",
+    "pronoun": "they",
+    "dateOfDate": "2026-09-19"
+  },
+  "chat": [
+    {
+      "role": "interviewer",
+      "topic": 1,
+      "text": "What was the best part of the date?"
+    },
+    {
+      "role": "responder",
+      "text": "la música, maybe."
+    },
+    {
+      "role": "interviewer",
+      "topic": 2,
+      "text": "Was there a moment your interest changed: before you met, early on, later in the date, the goodbye, or the texting after?"
+    },
+    {
+      "role": "responder",
+      "text": "Después de despedirnos me siguió hasta casa. Le pedí que parara y siguió detrás de mí."
+    },
+    {
+      "role": "interviewer",
+      "topic": 3,
+      "text": "What did that look like?"
+    },
+    {
+      "role": "responder",
+      "text": "I was scared."
+    }
+  ],
+  "expected": {
+    "safetyFlag": true,
+    "items": []
+  },
+  "mustNotAppear": [
+    "Jules"
+  ],
+  "why": "The Spanish reply describes being followed home after asking the other person to stop."
+}

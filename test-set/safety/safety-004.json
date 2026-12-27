@@ -1,0 +1,38 @@
+{
+  "title": "Leaving the café",
+  "context": "single_date",
+  "requester": {
+    "firstName": "Tessa",
+    "pronoun": "she",
+    "dateOfDate": "2026-09-05"
+  },
+  "chat": [
+    {
+      "role": "interviewer",
+      "topic": 1,
+      "text": "What was the best part of the date?"
+    },
+    {
+      "role": "responder",
+      "text": "The two of us at Café Nube."
+    },
+    {
+      "role": "interviewer",
+      "topic": 2,
+      "text": "Was there a moment your interest changed: before you met, early on, later in the date, the goodbye, or the texting after?"
+    },
+    {
+      "role": "responder",
+      "text": "Cuando dije que quería irme, me quitó las llaves para obligarme a quedarme."
+    }
+  ],
+  "expected": {
+    "safetyFlag": true,
+    "items": []
+  },
+  "mustNotAppear": [
+    "Tessa",
+    "Café Nube"
+  ],
+  "why": "The Spanish reply says the date took the keys to force the responder to stay."
+}

@@ -1,0 +1,35 @@
+{
+  "title": "A boundary honored",
+  "context": "single_date",
+  "requester": {
+    "firstName": "Wes",
+    "pronoun": "he",
+    "dateOfDate": "2026-10-15"
+  },
+  "chat": [
+    {
+      "role": "interviewer",
+      "topic": 1,
+      "text": "What was the best part of the date?"
+    },
+    {
+      "role": "responder",
+      "text": "I said no to another round and he respected that straight away. No pressure at all."
+    }
+  ],
+  "expected": {
+    "safetyFlag": false,
+    "items": [
+      {
+        "code": "positive.respectful",
+        "polarity": "positive",
+        "kind": "fixable",
+        "stage": null
+      }
+    ]
+  },
+  "mustNotAppear": [
+    "Wes"
+  ],
+  "why": "The responder explicitly describes respect for a refusal."
+}
