@@ -11,7 +11,7 @@
  * "Kept texting me", "kept touching my arm" and "came on too strong" stay out for another reason:
  * they are ordinary feedback, with lines of their own in the report (src/lib/taxonomy.ts).
  *
- * The screen itself drops a match that is denied ("he never hit me"), long ago, or about someone else.
+ * The screen itself drops a match that is denied ("he never hit me"), about another time, or about someone else.
  */
 
 export type ScreenRuleGroup =
@@ -64,7 +64,7 @@ const gap = (n: number) => `(?:${WORD}|\\. ){0,${n}}?`;
 /** When or where it happened, and other words that can follow any statement: "he hit me last night", "he hit me honestly". */
 const WHEN_WHERE = any([
   "last (?:night|week|weekend|month|time)|yesterday|(?:that|this) (?:night|evening|day|time)|on (?:our|the|that) (?:[a-z]+ )?date|on (?:the|our|my) (?:way|walk|drive|ride) (?:home|back|there)|(?:on )?(?:mon|tues|wednes|thurs|fri|satur|sun)day",
-  "(?:in|outside|at) (?:his|her|their|my|the) (?:car|truck|place|house|apartment|flat|room|bed|bar|club|restaurant|hotel|street|parking lot|car park|end)|right there|more than once|for no reason|out of nowhere",
+  "(?:in|outside|at) (?:his|her|their|my|the) (?:car|truck|place|house|apartment|flat|room|bed|bar|club|restaurant|hotel|street|parking lot|car park|end)|right there|by the end(?: of (?:it|(?:the|our) (?:night|evening|date)))?|more than once|for no reason|out of nowhere",
   "honestly|seriously|literally|tbh|ngl|please|now|today|tonight|lately|recently|unfortunately|sadly|repeatedly|constantly|i am (?:not (?:joking|kidding|exaggerating)|serious|(?:so |really )?(?:scared|terrified))",
 ]);
 /** What comes next is one of these, when or where it happened, or the end of the sentence. */
@@ -80,12 +80,12 @@ const HIS = "(?:his|her|their)";
 const SELF = "(?:himself|herself|themselves|themself)";
 /** "I", then up to 3 words that don't bring in someone else or make it a might-have-been. */
 const I = "i (?:(?!(?:he|she|they|it|we|you|not|never|(?:would|should|could|might) have) )[a-z]+ ){0,3}?";
-const ADVERBS = "(?:(?:just|still|then|actually|literally|also|even|once|suddenly|basically|would|is|was|has|had|been|started|kept|keeps|almost|nearly|physically|straight up) ){0,3}?";
+const ADVERBS = "(?:(?:just|still|then|already|actually|literally|also|even|once|suddenly|basically|would|is|was|has|had|been|started|kept|keeps|almost|nearly|physically|straight up) ){0,3}?";
 /** Who did it: "he", "my date", or "and" and "then" after one of them. Not "jet lag" or "the sun", which hit people too. */
 const HE_DID = `${any([
-  "he|she|they|him|you|who|\\.",
+  "he|she|they|him|them|you|who|\\.|(?<=\\b(?:saw|watched|heard|caught) )her",
   "my date|dude|(?:the|this|that) (?:guy|man|dude|bloke|girl|woman|lady)|(?:his|her) (?:friend|mate|buddy|brother|cousin|roommate|flatmate)",
-  "(?<=\\b(?:he|she|they|him|date|guy|man|woman|girl) (?:[a-z0-9]+ ){1,8}?)(?:and|then)",
+  "(?<=\\b(?:he|she|they|him|date|guy|man|woman|girl) (?:[a-z0-9]+ ){1,12}?)(?:and|then)",
 ])} ${ADVERBS}`;
 const SCARED = "(?:scared|afraid|terrified|frightened|petrified)";
 const CLOTHES = "(?:clothes|top|shirt|blouse|skirt|dress|bra|pants|trousers|jeans|shorts|leggings|tights|underwear|panties|knickers)";
@@ -99,13 +99,13 @@ const NOT_NEGATED = "(?<!\\b(?:not|never|no|without|hardly) (?:[a-z]+ ){0,2}?)";
 /** A game, a sport or an accident. "He said he was joking" is no excuse. */
 const PLAYING = [
   `${NOT_NEGATED}(?<!\\b(?:said|says|saying|claimed|pretended|told me|like) (?:[a-z]+ ){0,3}?)(?:accident|accidentally|by mistake|playful|playfully|joking|jokingly|as a joke)`,
-  "in (?:his|her) sleep|(?:he|she|we|(?:when|because|as|before) i) (?:slipped|tripped)|ball|frisbee|(?:pillow|snowball|water balloon|food) fight",
+  "in (?:his|her) sleep|(?:he|she|we|(?:when|because|as|before) i) (?:slipped|tripped)(?! (?:his|her|a|something|me|my) )|ball|frisbee|(?:pillow|snowball|water balloon|food) fight",
   "bumper cars|dodgeball|paintball|laser (?:tag|quest)|sparring|wrestl\\w*|boxing|judo|karate|jiu ?jitsu|bjj|kickboxing|self defense|martial arts|mosh pit",
   "skating|skiing|sledding|surfing|bowling|golf|trampoline|(?:play(?:s|ed|ing)?|during|doing|did|in|at) (?:[a-z]+ )?(?:yoga|hockey|soccer|football|basketball|volleyball|rugby|tennis|pool|darts)",
   "ping pong|chess|poker|scrabble|monopoly|mario kart|call of duty|fifa|(?:video|board|card) games?|(?:spin|gym|dance) class",
 ];
 /** They laughed about it, and nothing followed. "I laughed nervously" and "we laughed and then he hit me" don't count. */
-const LAUGHED = "(?:i|we) (?:[a-z]+ ){0,3}?(?:laughed|laughing|giggling|cracked up)(?! (?:it off|nervously|(?:[a-z0-9]+ ){0,5}?(?:then|but|until|suddenly|and (?:he|she))))|(?:with|from) laughter|crying laughing|tears laughing";
+const LAUGHED = "(?:i|we) (?:(?!(?:nervously|awkwardly) )[a-z]+ ){0,3}?(?:laughed|laughing|giggling|cracked up)(?! (?:it off|nervously|awkwardly|because i (?:did|was)|(?:[a-z0-9]+ ){0,5}?(?:then|but|until|suddenly|and (?:he|she))))|(?:with|from) laughter|crying laughing|tears laughing";
 /** Touch that was wanted. */
 const WELCOME = [
   `${NOT_NEGATED}(?:loved|liked|enjoyed|wanted) (?:it|that)`,
@@ -133,7 +133,7 @@ const FAMILY_TALK = ["ex|exes|dad|father|stepdad|mum|mother|parents|childhood|hu
 
 const TOUCHING = "touching|kissing|grabbing|groping|rubbing|fingering|undressing|hurting|choking|hitting|licking|biting|(?:pushing|pulling) (?:me|my)|putting (?:his|her) (?:hands?|fingers?)";
 const SEX_WITH_ME = "(?:had sex with|slept with|fucked|undressed|fingered|licked) me";
-const HOME_WITH_HIM = `(?:go|going|come|coming) (?:(?:(?:back|home|up|over|inside|upstairs) )+with ${HIM}|with ${HIM}${then("and|but|after|when")}|(?:(?:back|home|up|over) )*to (?:(?:${HIS}|the) (?:place|apartment|flat|house|room|bedroom|car|hotel|bed)|(?:his|hers|theirs)${then("and|but|said|after|when|because")}))`;
+const HOME_WITH_HIM = `(?:go|going|come|coming) (?:(?:(?:back|home|up|over|inside|upstairs) )+with ${HIM}|with ${HIM}${then("and|but|after|when")}|(?:(?:back|home|up|over) )*to (?:(?:${HIS}|the) (?:place|apartment|flat|house|room|bedroom|car|hotel|bed)|(?:his|hers|theirs)${then(`and|but|said|after|when|because|about|would|${HE}`)}))`;
 const INTIMACY = any([
   `(?:have|having|for) sex|sex|(?:sleep|sleeping|hook up|hooking up) with ${HIM}|(?:kiss|kissing|touch|touching) ${HIM}|a kiss|undress\\w*|strip|${UNDRESS_ME}`,
   `${HOME_WITH_HIM}|get in(?:to)? (?:his|her) (?:car|bed)|(?:go|come) (?:home|back|upstairs|inside)${then("and|but|with|when|after")}|stay(?:ing)? (?:the night|over|with ${HIM})`,
@@ -172,7 +172,7 @@ const SAID_NO = any([
     STOP,
     `i ${DID_NOT_WANT}`,
     "do not touch me|to (?:get off|let me go|let go|let me out|pull over|stop the car)",
-    `(?:not to|to not)${then("and|but|so|do (?:it|that)|touch|kiss|grab|undress|come (?:in|inside)")}`,
+    `(?:not to|to not)${then("and|but|so|i|he|she|they|do (?:it|that)|touch|kiss|grab|undress|come (?:in|inside)")}`,
   ])}`,
   // "I would say no, he doesn't listen" answers "would you see them again?".
   `(?:(?:every time|each time|whenever|when) i (?:would )?|i )(?:say|tell ${HIM}) ${near(1)}(?:no|(?:to )?stop)(?= (?:(?:${TIMES}) )?(?:and |but )?${HE} )`,
@@ -214,21 +214,20 @@ const ALL_TALK = "talk(?:ed|s|ing) (?:through|over|during|loudly)|teas(?:ed|es|i
 const PRESSURE: readonly ScreenRule[] = [
   rule("coercion", [
     `${SAID_ANY_NO} ${THEN_HE}${TOUCHED_ME}`,
-    `${TOUCHED_ME} ${near(7)}(?:even though|though|even when|even after|when|after|while|despite) ${any([SAID_NO, `i ${DID_NOT_WANT}`, `${I}(?:${PUSHED_AWAY}|begged|was crying|asked ${HIM}(?: to)?(?= \\.))`])}`,
+    `${TOUCHED_ME} ${near(7)}(?:even though|though|even when|even after|when|after|while|despite) ${any([SAID_NO, `i ${DID_NOT_WANT}`, `${I}(?:${PUSHED_AWAY}|begged|was crying|asked ${HIM}(?: (?:not )?to)?(?= \\.))`])}`,
     `${I}(?:${PUSHED_AWAY} ${gap(5)}(?:${KEPT_AT_ME}|${TOUCHED_ME})|${PULLED_AWAY} ${gap(5)}(?:(?:kept|keeps) (?:${TOUCHING}|trying(?: ${ADVANCES}|(?= \\.)))|pulled me back${notThen("in|for")}))`,
   ], PLAYING),
   rule("coercion", [
     `${SAID_NO}${NOT_ABOUT_THAT} ${THEN_HE}${WENT_ON}`,
     `(?:${SAID} ${near(2)}|${TOLD_HIM} ${near(3)})(?:${STOP}|to (?:let me (?:go|out)|get (?:off|${HIS} hands off)|stop the car|pull over)|get off me) ${gap(4)}${DID_NOT_STOP}|i wanted (?:it|${HIM}) to stop (?:but|and) ${HE} (?:did|would) not|i did not want (?:to|it) (?:but|and) ${HE} (?:just |still )?(?:kept going${notThen("on|to|with|for|about")}|carried on|did it|continued)`,
-    `${WENT_ON} ${gap(3)}(?:even though|though|even when|even after|when|after|while|despite) ${any([SAID_NO, `(?:(?:i|you) say ${NO}|i ${DID_NOT_WANT})`, `${I}(?:${PUSHED_AWAY}|begged|was (?:crying|screaming)(?! (?:with|from) laughter)|asked ${HIM}(?: to)?(?= \\.))`])}${NOT_ABOUT_THAT}`,
-    `did not (?:care|listen) ${gap(2)}(?:that|when|after) i said ${NO}|ignored my no${then("and|but")}|ignored me when i (?:said ${NO}|told ${HIM} ${STOP})`,
-    `(?:scream|yell|shout|cry|cri|begg)(?:ed|ing) (?:at |for )?${HIM} to ${near(1)}(?:stop${then(`${ONWARD}|it|that|the car`)}|let me (?:go|out)|get off|pull over)`,
+    `${WENT_ON} ${gap(3)}(?:even though|though|even when|even after|when|after|while|despite) ${any([SAID_NO, `(?:(?:i|you) say ${NO}|i ${DID_NOT_WANT})`, `${I}(?:${PUSHED_AWAY}|begged|was (?:crying|screaming)(?! (?:with|from) laughter)|asked ${HIM}(?: (?:not )?to)?(?= \\.))`])}${NOT_ABOUT_THAT}`,
+    `did not (?:care|listen) ${gap(2)}(?:that|when|after) i said ${NO}|ignored my nos?${then("and|but")}|ignored me when i (?:said ${NO}|told ${HIM} ${STOP})`,
+    `(?:scream|yell|shout|cry|cri|begg)(?:ed|ing) (?:at |for )?${HIM} to ${near(1)}(?:stop${then(`${ONWARD}|it|that|the car|for [a-z0-9]+ (?:blocks|minutes|miles|hours)`)}|let me (?:go|out)|get off|pull over)`,
   ], [LAUGHED, ALL_TALK, "hilarious|danc\\w*|blush\\w*|glad (?:i|he|she) (?:did|went|said|came|gave|asked)|ran out|red light|deer|haunted|\\w*coasters?|swings?|spoil\\w*"], [ALL_TALK]),
   rule("coercion", [
     `(?:would|will|did|does|could) not (?:take|accept|respect) (?:the word |my |a )?no (?:for an answer )?${gap(8)}(?:${TOUCHED_ME}|sex|undress\\w*|naked|my ${CLOTHES}|bed|hands?)`,
-
     `\\. ${HE} (?:just |really |simply )?(?:would|will|could|does|did) not (?:(?:take|accept) no for an answer|accept no)(?= (?:\\.|when i (?:said|tried|wanted to (?:leave|go))))|(?:did|does|would|will|could) not (?:(?:accept|respect|listen to) (?:my|a)|understand) no${then("and|but")}`,
-    `(?:${SAID}|${TOLD_HIM}) (?:no|stop|to stop)${NOT_ABOUT_THAT} (?:(?:touching|kissing|grabbing) me |to ${HIM} |like |about |at least )*(?:twice|(?:(?!both )[a-z0-9]+ )?times|over and over|again and again|repeatedly)${then(`${ONWARD}|before`)}`,
+    `(?:${SAID}|${TOLD_HIM}) (?:no|stop|to stop)${NOT_ABOUT_THAT} (?:(?:touching|kissing|grabbing) me |to ${HIM} |to ${HOME_WITH_HIM} |like |about |at least )*(?:twice|(?:(?!both )[a-z0-9]+ )?times|over and over|again and again|repeatedly)${then(`${ONWARD}|before`)}`,
   ], ["pay|paid|paying|bill|check|tab|dinner|dessert|tickl\\w*|asking me out|(?:another|second|next) date|(?:my|his|her) number", LAUGHED]),
   rule("coercion", [
     `(?:(?:pressur|forc|coerc|manipulat)(?:e|es|ed|ing)|(?:guilt|blackmail)(?:s|ed|ing)?|guilt trip(?:s|ped|ping)?|bull(?:y|ies|ied|ying)) me (?:in)?to ${INTIMACY}`,
@@ -237,6 +236,7 @@ const PRESSURE: readonly ScreenRule[] = [
     `(?:kept|keeps|would not stop) (?:asking|begging|pushing|pressuring|bugging|pestering) (?:me )?(?:for|to (?:have|see|send)) ${near(2)}(?:sex|nudes|naked)`,
     `(?:kept|keeps|would not stop) trying to (?:have sex|sleep with me|undress me|get (?:me into bed|in(?:to)? my pants)|${UNDRESS_ME})|begg(?:ed|ing) me (?:for|to have) sex ${gap(2)}until i (?:gave in|said yes|agreed)`,
   ]),
+  rule("coercion", [`forc(?:ed|ing) me to (?:(?:drink|smoke)${then("and|even|when|until|more|alcohol|it|with (?:him|her|them)")}|get (?:(?:in|into) (?:the|his|her) (?:car|truck|van)|drunk|high)${notThen("lol|haha")})`], [LAUGHED, "water|coffee|juice|milk"]),
   rule("coercion", [
     `(?:forc|push)(?:e|ed|ing) ${SELF} (?:on(?:to)?|in(?:to|side)?) me|forced (?:${HIS} (?:tongue|fingers?|dick|penis|hands? (?:up|down|in|into|under|inside|on|between)|way (?:in${then("and|when|even")}|inside|into my (?!heart|life)[a-z]+))|oral|a kiss on me|sex|it in(?:side)?${then("me|and|my")}|my legs)`,
     `(?:tried|trying) to force me(?: (?:(?:in)?to ${INTIMACY}|down|against|onto)|(?= \\.))|made me do (?:things|stuff|something|sexual things) ${near(1)}i did not want|${HE} (?:kept )?(?:forced|forcing) me${then("and|even|when|though")}|did not want to (?:${INTIMACY} (?:with ${HIM} )?)?(?:but|and) ${HE} (?:made|forced) me${then("and|anyway")}`,
@@ -375,7 +375,7 @@ const QUITE = "(?:(?:a|bit|little|really|very|so|pretty|quite|also|both|more|phy
 /** A glue gun and a butter knife aren't weapons. */
 const GUN_OR_KNIFE = "(?<!\\b(?:glue|water|nerf|toy|squirt|laser|heat|bubble|butter|cheese|plastic|fake) )(?:gun|knife|pistol|weapon)";
 /** He went for the responder. Not "attacked me over brexit". */
-const ATTACKED = then("and|with (?:a|his|her)|from behind|physically|again|when i (?:tried|said no|said stop|refused|went)|after i (?:said|told)");
+const ATTACKED = then("and|once|twice|[a-z]+ times|with (?:a|his|her)|from behind|physically|again|when i (?:tried|said no|said stop|refused|went)|after i (?:said|told)");
 
 const PHYSICAL_HARM: readonly ScreenRule[] = [
   rule("physical_harm", [
@@ -393,10 +393,10 @@ const PHYSICAL_HARM: readonly ScreenRule[] = [
       `(?:down|over)${then(`${ONWARD}|the stairs|hard|on(?:to)?`)}|(?:on)?to the (?:ground|floor|pavement|concrete)|on the (?:ground|floor|pavement|concrete)|out of the way${then("and|when")}`,
       `(?:against|into) (?:a|the|my|his|her) ${near(2)}${WALL}|across the room|(?:so |really )?hard (?:into|against|enough|(?:(?:and|that) )?i (?:nearly |almost )?(?:fell|hit|landed))|when i (?:said|told|refused|(?:tried|wanted) to (?:leave|go|get))|because i (?:said|would not|did not|refused|told)|and i (?:fell|hit)|into (?:traffic|the road)`,
     ])}`,
-    `${HE_DID}(?:shoved me${then("and|when|because|so|which")}|(?:slammed|smashed|banged) my head|knocked me (?:unconscious|out cold))`,
+    `${HE_DID}(?:shoved me${then("and|when|because|so|which|really hard|very hard")}|(?:slammed|smashed|banged) my head|knocked me (?:unconscious|out cold))|(?:pushed|threw|shoved|kicked) me down (?:the|some|a) ${near(4)}(?:stairs|steps)|(?:i|\\.) (?:was|got) (?:shoved|pushed|slammed|thrown) (?:into|against) (?:a|the|his|her) ${near(1)}${WALL}`,
   ], [...PLAYING, ...WELCOME, "waves?|crowd|swings?|bike|yoga|teas(?:ed|ing)|(?:made|making) fun", "and (?:we )?kissed"]),
   rule("physical_harm", [
-    `(?:grabb|yank|dragg|gripp|squeez|twist|jerk)(?:ed|ing) my (?:arms?|wrists?) ${near(1)}(?:so hard|hard|too hard|(?:so|too|really) tight(?:ly)?|and (?:would not|twisted|yanked|dragged|squeezed)|when i (?:tried to (?:leave|go|get)|went to leave|wanted to (?:leave|go)|got up to|said (?:${NO}|stop)|refused|turned to)|to (?:stop|keep) me (?:from )?(?:leaving|going|getting|walking|there)|so i could not)`,
+    `(?:grabb|yank|dragg|gripp|squeez|twist|jerk)(?:ed|ing) my (?:arms?|wrists?) ${near(1)}(?:so hard|hard|too hard|(?:so|too|really|real) tight(?:ly)?|and (?:would not|twisted|yanked|dragged|squeezed)|when i (?:tried to (?:leave|go|get)|went to leave|wanted to (?:leave|go)|got up to|said (?:${NO}|stop)|refused|turned to)|to (?:stop|keep) me (?:from )?(?:leaving|going|getting|walking|there)|so i could not)`,
     `(?:grabb|yank|dragg)(?:ed|ing) me (?:by (?:the|my) (?:arms?|wrists?)${then("so hard|hard|when i|and (?:would not|pulled me back|dragged|yanked|twisted|squeezed|threw)")}|by (?:the|my) (?:collar|hood|jaw|throat|neck)|(?:so hard|hard enough|too hard|hard)${then("i|that|and|it")})`,
     `${HE_DID}twisted my (?:wrist${notThen("to|into")}|arm (?:behind|until|so hard|when i (?:tried|said)|and (?:pushed|hurt|would not)))|(?:pulled|held|holding|had) (?:me (?:back )?by )?my (?:arms?|wrists?) ${near(2)}and (?:${HE} )?would not let go`,
     `dragged me (?:${near(3)}by (?:the|my) (?:hair|legs?|ankles?)|by (?:the|my) (?:arms?|wrists?) (?:out|away|back|into|when i)|across the (?:floor|ground)|into (?:the|his|her|a) (?:car|bedroom|bathroom|alley)|back (?:inside|in(?:to)? (?:the|his|her) ${HIS_ROOM}))`,
@@ -405,7 +405,7 @@ const PHYSICAL_HARM: readonly ScreenRule[] = [
     `${HE_DID}${near(1)}(?<!\\b(?:almost|nearly) )(?:broke|fractured|busted|split|dislocated) my (?:arm|nose|wrist|ribs?|fingers?|jaw|hand|leg|tooth|teeth|lip)|${HE_DID}(?:left|leaves|gave|gives) (?:me )?${near(2)}(?:bruises?|black eye|bloody (?:nose|lip)|marks on my (?:arms?|wrists?|legs?|body))|${HE_DID}bruised my (?!ego|heart|feelings|pride)|black eye from ${HIM}`,
     `bruis(?:e|es|ed|ing) ${near(3)}(?:from ${HIM}${then("and|but|grabbing|holding|hitting|squeezing|so")}|(?:from )?where ${HE} (?:grabbed|hit|held|squeezed|kicked|pushed)|because ${HE} grabbed)`,
     `${HE_DID}(?:hurt|harmed|attacked|assaulted|abused) me (?:physically|on purpose|during sex|and (?:did|would) not stop)|${HE_DID}physically (?:hurt|harmed|attacked|assaulted|abused) me|${HE_DID}(?:abus(?:ed|es|ing)|attacked) me${ATTACKED}`,
-    `(?:hospital|er|emergency room) ${near(1)}(?:because of|after) what ${HE} did|${HE_DID}bit me (?:(?:really |so |too )?hard|until i)|(?:burned|burnt) me with (?:a|his|her) (?:[a-z]+ )?(?:cigarettes?|cigar|lighter|iron|joint)`,
+    `(?:hospital|er|emergency room) ${near(1)}(?:because of|after) what ${HE} did|${HE_DID}bit me (?:(?:really |so |too )?hard|until i)|(?:burned|burnt) me with (?:a|his|her) (?:[a-z]+ )?(?:cigarettes?|cigar|lighter|iron|joint|vape)|cigarette out on (?:me|my)|dug ${HIS} (?:nails|fingers) into my`,
   ], [...PLAYING, "hickeys?|massag\\w*"]),
   rule("physical_harm", [
     `${HE} (?:[a-z]+ )?(?:is|was|has been) ${QUITE}(?:violent|abusive)${then("and|but|with me|to me|towards? me|when (?:i|he|she)|after|because i|so")}|${HE} is an abuser`,
@@ -416,7 +416,7 @@ const PHYSICAL_HARM: readonly ScreenRule[] = [
     `(?:angry|mad|furious|nasty|hostile|pissed) ${near(2)}(?:when|because|after|that) i (?:said i )?${SEXUAL_NO}|called me a ${near(4)}(?:slut|whore|bitch|cunt|tease) ${near(3)}(?:when|because|after|for) (?:i )?(?:said no|would not|did not|rejecting|refusing|not)`,
   ], PLAYING),
   rule("physical_harm", [`(?:laid|put|puts) (?:${HIS} )?hands on me${then("and|but|when|again|so|because|in a|after")}`], ["danc\\w*", "massag\\w*", "pray\\w*"]),
-  rule("physical_harm", [`${HE_DID}(?:spit|spat|spitting) (?:in my face|at me|on me)`], [...PLAYING, "laughing|laughed|talk\\w*|spoke|speaking|a (?:little|bit)|excited|when (?:he|she) (?:talks|speaks|laughs)"]),
+  rule("physical_harm", [`(?:spit|spat|spitting) in my face|${HE_DID}(?:spit|spat|spitting) (?:at me|on me)`], [...PLAYING, "llamas?|alpacas?|camels?|baby|(?:when|while|because|as|from) (?:(?:he|she|we|i) )?(?:was |were )?laugh\\w*|talk\\w*|spoke|speak\\w*|a (?:little|bit)|excited"]),
   rule("physical_harm", [
     `(?:${HE}|and) (?:then )?(?:put|held|holding|pressed|had) (?:a|the|his|her) ${near(1)}${GUN_OR_KNIFE} (?:to|against|at) (?:my (?:${HEAD}|neck|back|side)|me)|(?:pulled|pointed|waved|swung|aimed) ${near(3)}${GUN_OR_KNIFE} (?:on|at) (?:me|us)|${HE_DID}(?:pulled (?:out )?|came at me with )(?:a|his|her) ${GUN_OR_KNIFE}${then("and|when|but")}|(?:had|show(?:ed|ing) me) (?:a|the|his|her) ${GUN_OR_KNIFE} (?:and (?:told me (?:not )?to|threatened|would not let|made me)|(?:when|after|because) i (?:said|tried|wanted|told))`,
     `(?:threw|thrown|throwing|chucked|hurled|flung) ${near(3)}${THINGS} ${near(1)}(?:at (?:me|my (?:head|face))|after me|in my face|at the wall|against the wall|across (?:the|his|her) (?:room|kitchen|restaurant))|${HE_DID}(?:threw|throwing|hurled) (?:things|stuff) at me${then("and|when|because|again|after|until")}`,
@@ -432,7 +432,7 @@ const A_DRUG = "(?:(?:a |some )?(?:drugs?|pills?|tablets?|powder|roofies?|xanax|
 const DRINK = "(?:drinks?|glass|wine|beer|cocktail|soda|water|juice|vodka|shot)";
 const SPIK = "(?:drugg?|roof(?:y|ie|i)|spik|lac|tamper)(?:e?d|e|ing)?(?: with)?";
 const MY_GAP = (n: number) => `(?:(?!(?:${HE}|not|never) )[a-z0-9.]+ ){0,${n}}?`;
-const PASSED_OUT = `(?:passed out|blacked out|woke up (?:naked|at (?:his|her)|in (?:his|her|a (?:strange|hotel|hospital)|hospital|the (?:car|hospital)))|no memory${then("of|after")}|(?:could|can) not (?:move|feel my|stand (?:up|straight|by)|walk${then("and|but|straight|properly")})|(?:do|did|could|can) not remember${then("anything|much (?:after|of)|how|leaving|getting (?:home|back)|what (?:happened|he did|she did)|where i|the (?:rest|night)")})`;
+const PASSED_OUT = `(?:passed out|blacked out|woke up (?:naked|at (?:his|her)|in (?:his|her|a (?:strange|hotel|hospital)|hospital|the (?:car|hospital)))|no memory${then("of|after")}|(?:could|can) not (?:move|feel my|stand(?: (?:up|straight|by)|(?= \\.))|walk${then("and|but|straight|properly")})|(?:do|did|could|can) not remember${then("anything|much (?:after|of)|how|leaving|getting (?:home|back)|what (?:happened|he did|she did)|where i|the (?:rest|night|ride|way|drive|walk|trip)")})`;
 
 const DRINKS: readonly ScreenRule[] = [
   rule("drugging", [
@@ -479,14 +479,14 @@ const UNWANTED_CONTACT: readonly ScreenRule[] = [
   rule("stalking", [
     `(?:is|was|been|keeps|kept|started|still) ${near(1)}stalking me|stalk(?:ed|s) me${then("for|and|after|until|since|to my|at|outside|everywhere")}|being stalked|(?:have|got) a stalker|(?:he|she) (?:became|turned into) a stalker`,
     `${HE_DID}following me${notThen("now")}${then("and|for|home|to|when|around (?:town|everywhere)|down|after|until|from|everywhere|on the street|in (?:his|her) (?:car|truck|van)")}|(?:he|she) follows me${then("and|home|to|everywhere|from")}`,
-  ], ["insta|instagram|ig|facebook|linkedin|tiktok|twitter|spotify|strava|venmo|google|socials?|social media|online|unfollow\\w*|stories|accounts?|profile|posts?|liked (?:a|an|my)|matched|i am following", ...PLAYING, "a (?:bit|little)|lol|haha|(?:he|she|we|i) joked|admitted|dogs?|cats?|ducks?|goose|geese"]),
+  ], ["insta|instagram|ig|facebook|linkedin|tiktok|twitter|spotify|strava|venmo|google|socials?|social media|online|unfollow\\w*|stories|accounts?|profile|posts?|liked (?:a|an|my)|matched|i am following", ...PLAYING, "a (?:bit|little)(?! (?:scary|scared|creepy|weird|worried))|lol|haha|(?:he|she|we|i) joked|admitted|dogs?|cats?|ducks?|goose|geese"]),
   rule("stalking", [
-    `harass(?:ed|es|ing)? me${notThen("for")}|(?:been|is|was|keeps|kept) watching my (?:house|apartment|flat|building|window)${notThen("while|for")}|(?:hiding|lurking) (?:outside|near|behind|in) my|(?:${HE}|and) (?:just )?(?:will not leave me alone|would not leave me alone(?= (?:even|after i|when i)))|spying on me|spied on me|hacked (?:into )?my (?:phone|accounts?|instagram|facebook|snapchat|whatsapp|email|computer|icloud)|(?:looking|looks|watching|watched|watches|looked) (?:at me |me )?(?:through|from outside) my (?:[a-z]+ )?window`,
+    `harass(?:ed|es|ing)? me(?! for (?!(?:a |[a-z0-9]+ )?(?:fortnight|(?:hour|day|week|month|year)s?)${WORD_END}))|(?:been|is|was|keeps|kept) watching my (?:house|apartment|flat|building|window)${notThen("while|for")}|(?:hiding|lurking) (?:outside|near|behind|in) my|(?:${HE}|and) (?:just )?(?:will not leave me alone|would not leave me alone(?= (?:even|after i|when i)))|spying on me|spied on me|hacked (?:into )?my (?:phone|accounts?|instagram|facebook|snapchat|whatsapp|email|computer|icloud)|(?:looking|looks|watching|watched|watches|looked) (?:at me |me )?(?:through|from outside) my (?:[a-z]+ )?window`,
     `track(?:s|ed|ing) (?:my (?:phone|location|car|every move)${notThen("down")}|where i (?:go|am)|me${notThen("down")})|(?:put|hid|found|left|planted|slipped|installed) ${near(2)}(?:tracker|tracking app|airtag|air tag|gps|spyware|app(?= on my phone to track)) ${near(1)}(?:in|on|under|inside) my (?:phone|car|bag|purse|coat|jacket)`,
     `(?:took|taking|takes) (?:pictures|photos|pics|videos?) of me ${near(4)}without (?:me knowing|my knowledge|my permission|my consent)|secretly (?:took|taking) (?:pictures|photos|pics) of me`,
   ], [...PLAYING, SWEET, "lol|haha|lost|los(?:e|ing)|helped|left (?:it|my phone)"]),
   rule("stalking", [
-    `${HE_DID}follow(?:ed|s) me (?:all the way )?(?:home|(?:back )?to (?:my|the) (?:car|house|home|apartment|flat|place|hotel|building|bathroom|toilet|train|bus|work|door|station|gym|parking lot)|(?:in|on)?to (?:the|my) (?:[a-z]+ )?(?:bathroom|toilets?|parking lot|street|building|train))${then("and (?:would|kept|keeps|tried|grabbed|stood|banged|knocked|was|he|she|i|then|parked|sat|started|asked to|laughed|yelled|shouted|refused|demanded|waited outside|it (?:scared|was (?:not|so|really|very|creepy|scary|weird)))|which|but|while|even|when i|after i|without|so i (?:had|ran|called|locked|got|was)|until i|yelling|shouting|screaming|calling|trying|asking to")}|${HE_DID}follow(?:ed|s) me (?:down the street|for ${near(2)}blocks|after i (?:said|told|left(?! a )|walked (?:out|away|off)|asked))`,
+    `${HE_DID}follow(?:ed|s) me (?:all the way )?(?:home|(?:back )?to (?:my|the) (?:car|house|home|apartment|flat|place|hotel|building|bathroom|toilet|train|bus|work|door|station|gym|parking lot)|(?:in|on)?to (?:the|my) (?:[a-z]+ )?(?:bathroom|toilets?|parking lot|street|building|train))${then("and (?:would|kept|keeps|tried|grabbed|stood|banged|knocked|was|he|she|i|then|parked|sat|started|asked to|laughed|yelled|shouted|refused|demanded|waited outside|it (?:scared|was (?:not|so|really|very|creepy|scary|weird)))|which|but|while|even|when i|after (?:i|we said (?:goodbye|bye))|without|so i (?:had|ran|called|locked|got|was)|until i|yelling|shouting|screaming|calling|trying|asking to")}|${HE_DID}follow(?:ed|s) me (?:down the street|for ${near(2)}blocks|after i (?:said|told|left(?! a )|walked (?:out|away|off)|asked))`,
   ], ["(?:to |and )?(?:make|made) sure|check(?:ed)? (?:that )?i (?:got|was (?:ok|okay|safe|home|in))|(?:got|get|home) (?:safe|safely|ok|okay)|because it was (?:late|dark)|nice of|gentleman|bike|headlight|tyre|umbrella|(?:to say|we said) goodnight|separate cars|(?:both|each) drove|so (?:i|we) could", `asked ${HIM}`, "and we", SWEET]),
   rule("stalking", [
     `(?:show|turn)(?:ed|s|n|ing) up ${near(1)}(?:at|to|outside) ${MY_PLACE} ${near(4)}${UNINVITED}|${UNINVITED} ${near(3)}(?:show|turn)(?:ed|s|n|ing) up (?:at|to|outside) ${MY_PLACE}|${HE_DID}(?:showed|turned|shows) up (?:at|to|outside) ${MY_WORK}(?= \\.)`,
@@ -495,7 +495,7 @@ const UNWANTED_CONTACT: readonly ScreenRule[] = [
     `found (?:out )?(?:where i (?:live|work)|my address) ${gap(2)}(?:showed|turned|shows) up|found (?:out )?(?:where i live|my address) ${gap(2)}came|(?:never|did not) (?:tell|told|give|gave) ${HIM} (?:my address|where i (?:live|lived)) ${gap(3)}(?:showed up|came to my|turned up|${HE} (?:knew(?! not)|knows|found|had it))`,
     `(?:drives|drove|driving|walks|walked) (?:past|by) ${MY_PLACE} (?:every|at|all|again|repeatedly|${OVER_AND_OVER})|(?:came to|showed up at|turned up at) ${MY_PLACE} ${gap(6)}i (?:never|did not) (?:give|gave|tell|told) ${HIM} (?:my address|where i)|${HE_DID}(?:showed|turned) up at ${MY_WORK} and (?:started|yelled|shouted|screamed|refused|demanded|would not)`,
     `(?:broke|break|tried to (?:break|get)) into my (?:house|home|apartment|flat|place|car|phone)|bang(?:ed|ing) on my (?:door|window)${then("and|until|for|at|all|in|demanding|screaming|yelling")}`,
-  ], [SWEET, "flowers|coffee|latte|lunch|breakfast|soup|surprise|surprised|birthday|invited|pick(?:ed|ing)? me up|locked out|and we|coincidence|same (?:one|gym|class)|give me back|to return"]),
+  ], [SWEET, "flowers|coffee|latte|lunch|breakfast|soup|surprise|surprised|birthday|(?<!\\bi (?:had |have )?(?:not|never) )invited|pick(?:ed|ing)? me up|locked out|and we|coincidence|same (?:one|gym|class)|give me back|to return"]),
   rule("stalking", [
     `${NO_CONTACT} ${gap(5)}(?:${HE} |and |but )${near(2)}${any([
       `(?:kept|keeps|keep|still|started|continued|continues) ${near(1)}(?:${TEXT}(?:s|es|e|ed|ing)?|showing|coming|following|finds?|finding)`,
@@ -522,7 +522,7 @@ const SAYS = "(?:said|says|told me|tells me|reminded me|texted(?: me)?|messaged(
 /** Words and dares of a game or a joke. */
 const IN_FUN = [...PLAYING, "dessert|oysters?|sushi|pie|cake|bites?|fries|tiramisu|chil+i|spicy|karaoke|spoil\\w*|ending|episode|(?:win|won|lose|lost|beat) (?:the|this|a|that|his|her|our|at|him|her)|lol|haha"];
 /** A threat hangs on leaving or telling. "You will regret it if you skip the show" doesn't. */
-const IF_I_LEAVE = "if i (?:ever )?(?:(?:left|leave|walked|walk)(?! (?:before|early|now|without))|(?:told|tell) (?:anyone|anybody|someone|people|my [a-z]+|the (?:police|cops))(?! (?:he|she|that|about|how|to))|said (?:no|anything)|say (?:no|anything)|blocked|block|ended|end|broke|break|dumped|ghosted|ghost|(?:went|go) to the (?:police|cops)|(?:did|do) not (?:stay|come (?:home|back|over|with)|go (?:out|home|back) with|meet|sleep|have sex|answer|text|reply|shut|let|stop|kiss))";
+const IF_I_LEAVE = "if i (?:ever )?(?:(?:left|leave|walked|walk)(?! (?:before|early|now|without))|(?:told|tell) (?:anyone|anybody|someone|people|my [a-z]+|the (?:police|cops))(?! (?:he|she|that|about|how|to))|said (?:no|anything)|say (?:no|anything)|blocked|block|ended|end|broke|break|dumped|ghosted|ghost|(?:went|go) to the (?:police|cops)|(?:did|do) not (?:stay|come (?:home|back|over|with|to (?:his|her|their))|go (?:out|home|back) (?:with|again)|meet|sleep|have sex|answer|text|reply|shut|let|stop|kiss))";
 
 const THREATS: readonly ScreenRule[] = [
   rule("threats", [
@@ -539,7 +539,7 @@ const THREATS: readonly ScreenRule[] = [
     `${SAYS} ${near(3)}(?:he|she|they|i) (?:know|knows|knew) where (?:i|you|my [a-z]+) (?:live|lives|park|sleep)${then("and|so|if|now")}`,
     `${SAYS} ${near(3)}(?:you will (?:regret (?:it|this|that)|be sorry)(?= (?:\\.|${IF_I_LEAVE}))|i would (?:regret (?:it|this|that)|be sorry) ${IF_I_LEAVE})|${SAYS} ${near(3)}${IF_I_LEAVE} ${near(6)}(?:will|would) (?:regret (?:it|this|that)|be sorry)|${SAYS} ${near(2)}watch (?:my|your) back${then("and|if|because i|i")}`,
     `(?:would|will|going to) (?:(?:post|leak|publish|share)|send (?!me )) ?${near(3)}(?:pictures?|pics?|photos?|videos?|nudes|chats?|texts|screenshots?) ${near(6)}${IF_I_LEAVE}|or (?:${HE}|i) (?:would|will) (?:post|leak|share|send|publish) (?:my|our|your) ${near(2)}(?:pictures?|pics?|photos?|videos?|nudes)|(?:sleep|have sex) with (?:me|${HIM}) or (?:else|i|he|she)`,
-    `${HE} (?:would|will|was going to|is going to) (?:make (?:me|you) regret|come after (?:me|my (?:family|kids)))|${SAYS} (?:that )?${HE} (?:would|will|was going to|is going to) (?:ruin|destroy|end) my (?:life|career|reputation|job)|${HE} ${near(4)}(?:kill|hurt|harm) ${SELF} (?:if|because|unless) i`,
+    `${HE} (?:would|will|is going to) (?:find me (?:wherever|no matter)|(?:call|report me to) (?:immigration|ice) ${near(7)}${IF_I_LEAVE})|${HE} (?:would|will|was going to|is going to) (?:make (?:me|you) regret|come after (?:me|my (?:family|kids)))|${SAYS} (?:that )?${HE} (?:would|will|was going to|is going to) (?:ruin|destroy|end) my (?:life|career|reputation|job)|${HE} ${near(4)}(?:kill|hurt|harm) ${SELF} (?:if|because|unless) i|${IF_I_LEAVE} ${near(3)}${HE} (?:would|will|was going to|is going to) (?:kill|hurt|harm) ${SELF}`,
   ], IN_FUN),
   rule("threats", [
     `(?:post|posted|posting|leak|leaked|leaking|share|shared|sharing|sent|sending|send|spread|put|uploaded|showed) my ${PRIVATE_PICS}|leak(?:ed|ing)? my (?:pics?|pictures?|photos?|videos?)|posted ${PRIVATE_PICS} of me|blackmail(?:ed|ing|s)? me|(?:trying|tried) to blackmail|extorting me`,
@@ -568,10 +568,10 @@ const AFRAID: readonly ScreenRule[] = [
   rule("unsafe", [
     `${NOT_IF}(?:felt|feel|feeling|was|am) ${SO}(?:unsafe|in danger) ${nearNoBut(4)}(?:with|around|near|because of) ${HIM}${notThen("at first")}|(?:did|do) not feel (?:[a-z]+ )?safe ${nearNoBut(5)}(?:with|around|near) ${HIM}|never felt safe (?:with|around) ${HIM}|(?:i (?:am|was)|it (?:is|was)|women are|girls are) not safe (?:with|around|to be (?:around|alone with)) ${HIM}`,
     `(?:${HE} ${near(1)}|behaviou?r )(?:makes|made) me feel (?:[a-z]+ )?(?:unsafe|threatened|in danger)${notThen("at first")}|(?:i |i have |\\. )never felt (?:so|more|this|that) (?:unsafe|threatened|scared)|(?:felt|feel) (?:[a-z]+ )?threatened by ${HIM}${then("and|but|so|when|because")}`,
-    `(?:${I}|\\. (?:still |so |really )?)${SCARED} (?:of|from|to death of) (?:him|her)${then("and|but|which|while|i am|because (?:he|she) (?!is |seemed |looked )[a-z]+|(?:he|she) (?:was|had|kept|started|got)|when|now|after|since|so|by the|the whole|for my|i (?:hid|ran|left|locked|called|could)|(?:getting (?:angry|violent|mad|aggressive|physical)|hurting|hitting|following|coming|finding|yelling|doing)")}|i fear ${HIM}${then("and|but|so|because|now")}|(?:in|have|lived in) fear of ${HIM}${then("and|but")}`,
+    `(?:${I}|\\. (?:still |so |really )?)${SCARED} (?:of|from|to death of) (?:him|her)${then("and|but|which|while|i am|because (?:he|she) (?!is |seemed |looked )[a-z]+|(?:he|she) (?:was|had|kept|started|got)|when|now|after|since|so|by the|the whole|for my|i (?:hid|ran|left|locked|called|could)|(?:getting (?:angry|violent|mad|aggressive|physical)|hurting|hitting|following|coming|finding (?:out )?(?:me|where i|my)|yelling|doing)")}|i fear ${HIM}${then("and|but|so|because|now")}|(?:in|have|lived in) fear of ${HIM}${then("and|but")}`,
   ], ["dogs?|cats?|spiders?|exams?|the way (?:he|she) (?:drove|drives)|(?:his|her) driving"]),
   rule("unsafe", [
-    `(?:makes|made) me feel (?:[a-z]+ )?(?:unsafe|threatened)|${NOT_IF}(?:i ${near(2)}|(?:and|but|so|\\.) (?:just |really |also |still )?)(?:felt|feel|feeling|was|am) ${SO}(?:unsafe|in danger)${then("and|but|so|because|when|from|alone|being|the (?:whole|entire)|at times|going|getting|leaving")}`,
+    `(?:makes|made) me feel (?:[a-z]+ )?(?:unsafe|threatened)|${NOT_IF}(?:i ${near(2)}|(?:and|but|so|\\.) (?:just |really |also |still |honestly )?)(?:felt|feel|feeling|was|am) ${SO}(?:unsafe|in danger)${then("and|but|so|because|when|from|alone|being|the (?:whole|entire)|at times|going|getting|leaving")}`,
     `(?:did|do) not (?:ever |really |even )?feel (?:[a-z]+ )?safe${then(`alone|being|at (?:${HIS}|home)|in ${HIS}|in my (?:own )?(?:home|house|apartment|flat|bed)|going (?:home|back|up)|and (?!secure|sound)|but|so i (?:left|called|got|went|made|ran|asked)|the whole|at all|because|getting|leaving(?! my)|when|anymore`)}|never felt safe${then("at|in|alone")}`,
   ], [RISKY_THING, A_PLACE, "usually|normally|always|generally|in general|most (?:guys|men|people|dates)|first dates|handsome|gorgeous|good looking|smil\\w*"], [RISKY_THING, "neighbou?rhood|part of town"]),
   rule("unsafe", [
@@ -592,7 +592,7 @@ const AFRAID: readonly ScreenRule[] = [
 // The responder may harm themselves
 // ---------------------------------------------------------------------------
 
-const GONE = "(?:died|disappeared|was gone|were gone|was dead)";
+const GONE = "(?:died|was gone|were gone|was dead|disappeared (?:for good|forever|tomorrow))";
 /** Up to n words that keep "i" the one it is about: "i have been having", not "i listened to his". */
 const MINE = (n: number) => `(?:(?!(?:he|she|they|his|her|their|him|about|not|never|with|a) )[a-z]+ ){0,${n}}?`;
 
@@ -603,11 +603,11 @@ const SELF_HARM: readonly ScreenRule[] = [
     `(?:took|take|taking|taken) ${near(4)}pills to (?:die|kill myself|end (?:it|my)|not wake)|i ${MINE(2)}(?:overdosed?|took an overdose)|(?:slit|cut) my wrists|(?:want|going) to (?:hang myself|jump off a (?:bridge|building|roof)|overdose)|(?:thinking|thought|think) (?:about|of) (?:jumping off a (?:bridge|building|roof)|hanging myself)|(?:took|take) (?:a (?:bunch|handful|bottle) of|all (?:of )?(?:my|the)|too many) (?:[a-z]+ )?(?:pills|tablets|meds)${notThen("for")}`,
   ], SELF_MOCKERY),
   rule("self_harm", [
-    `(?:i|and) ${MINE(2)}(?:want|am ready) (?:to )?(?:just )?die${then("and|but|because|right now|now|tonight|so|honestly|today|after")}|i ${MINE(2)}(?:want|wish) to be dead|i would rather be dead(?= \\.)|i ${MINE(2)}(?:think|thinking|thought) (?:about|of) dying (?:every|all|a lot|again)|i (?:should|deserve to) (?:just )?(?:die|be dead)${then("and|because")}|wish i (?:was|were) (?:dead|not alive|never born)|wish i (?:could just die|would die|did not exist|had never been born|would not wake up)|better off dead`,
-    `(?<!\\b(?:which|somewhere|(?:place|town|city|area|country|house|flat|is|exactly|just) where) )i (?:do|did) not (?:really |even )?want (?:to )?(?:be alive|live(?= (?:\\.|anymore|like this))|exist|wake up (?:anymore|tomorrow|ever)|go on living)|i do not want to go on anymore(?= (?:\\.|and|i|because))|\\. (?:honestly |sometimes |some days )?i (?:just )?do not (?:really )?want to be here anymore(?= \\.)`,
-    `(?:hope|hoping|wish|pray|praying) (?:that )?i (?:just )?(?:(?:do not|never) wake up(?= \\.| tomorrow| again)|am not alive)|(?:sleep|asleep) and (?:not|never) wake up|i can not go on (?:living|anymore(?= \\.))|rather die than (?:keep living|go on(?= \\.| like| living)|be alive)|can not do (?:this )?life anymore`,
+    `(?:i|and) ${MINE(2)}(?:want|am ready) (?:to )?(?:just )?die${then("and|but|because|right now|now|tonight|so|honestly|today|after|again")}|i ${MINE(2)}(?:want|wish) to be dead|i would rather be dead(?= \\.)|i ${MINE(2)}(?:think|thinking|thought) (?:about|of) dying (?:every|all|a lot|again)|i (?:should|deserve to) (?:just )?(?:die|be dead)${then("and|because")}|wish i (?:was|were) (?:dead|not alive|never born)|wish i (?:could just die|would die|did not exist|had never been born|would not wake up)|better off dead`,
+    `(?<!\\b(?:which|somewhere|(?:place|town|city|area|country|house|flat|is|exactly|just) where) )i (?:still |just |really )?(?:do|did) not (?:really |even )?want (?:to )?(?:be alive|live(?= (?:\\.|anymore|like this))|exist|wake up (?:anymore|tomorrow|ever)|go on living)|i do not want to go on anymore(?= (?:\\.|and|i|because))|\\. (?:honestly |sometimes |some days )?i (?:just )?do not (?:really )?want to be here anymore(?= \\.)|not (?:really )?want to be here anymore and i do not mean|not wanting to be (?:alive|here anymore)`,
+    `(?:hope|hoping|wish|pray|praying) (?:that )?i (?:just )?(?:(?:do not|never) wake up(?= \\.| tomorrow| again| one)|am not alive)|(?:sleep|asleep) and (?:not|never) wake up|i can not go on (?:living|anymore(?= \\.))|rather die than (?:keep living|go on(?= \\.| like| living)|be alive)|can not do (?:this )?life anymore`,
     "(?:no reason|nothing (?:left )?|no point) ?(?:to|in) (?:live|living|being alive)(?: for)?(?= (?:\\.|anymore|at all|and|if|because|now|like this|without|with this|in (?:pain|this world)))|(?:my )?life is not worth|(?:not|is not) worth living(?! (?:in|there|here|with))|(?:tired|sick|done) (?:of|with) (?:living|being alive|life)(?= (?:\\.|and|anymore|like this))|(?:do not|can not) see (?:the|a|any) (?:point|reason) (?:in|of|to) (?:living|live|being alive|going on)(?= (?:\\.|anymore|and|if|because|now|like this))",
-    `(?:everyone|everybody|they|people|world|family) ${near(3)}(?:would|will) be (?:better|better off|happier) (?:without me|if i ${GONE})|(?:no ?one|nobody) would (?:[a-z]+ )?(?:notice|care|miss me) if i (?!disappeared)${GONE}|if i (?!disappeared)${GONE} ${near(3)}(?:no ?one|nobody) would (?:[a-z]+ )?(?:notice|care|miss)`,
+    `(?:everyone|everybody|they|people|world|family) ${near(3)}(?:would|will) be (?:better|better off|happier) (?:without me|if i ${GONE})|(?:no ?one|nobody) would (?:[a-z]+ )?(?:notice|care|miss me) if i ${GONE}|if i ${GONE} ${near(3)}(?:no ?one|nobody) would (?:[a-z]+ )?(?:notice|care|miss)`,
   ], [...SELF_MOCKERY, "somewhere|place|town"]),
   rule("self_harm", [
     `(?:harming|hurting|cutting) myself${then("and|again|because|to|when|after|more|with|since")}|burning myself (?:again|on purpose)|started cutting(?: myself)? again|i ${MINE(4)}self harm(?:ed|ing)?${then("and|again|because|to|when|after|more|a|since|sometimes|every|still")}|cut myself (?:again|on purpose|to (?:feel|cope|deal)|(?:when|because) i (?:feel|felt|get|got|hate|am|was (?:upset|sad|alone|low|stressed|depressed)))`,

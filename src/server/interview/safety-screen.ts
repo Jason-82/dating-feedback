@@ -144,7 +144,8 @@ const BYSTANDER_RIGHT_BEFORE = new RegExp(
 const FROM_BEFORE_IS_SUBJECT = new RegExp(String.raw`${CLAUSE_START}(?:(?!(?:${NOT_A_SUBJECT}) )\w+ ){0,3}?${FROM_BEFORE}\b`);
 /** "I told him my ex | choked me". */
 const FROM_BEFORE_RIGHT_BEFORE = new RegExp(String.raw`${FROM_BEFORE}(?: (?:who|that|had|has|used to|would|once|also|and how|always|often|actually|physically))* $`);
-const OPENS_WITH_FROM_BEFORE = new RegExp(String.raw`^(?:(?:so|and|but|well|honestly|yeah) )*${FROM_BEFORE}\b`);
+/** Not "My husband died and this was my first date since. | He forced himself on me." */
+const OPENS_WITH_FROM_BEFORE = new RegExp(String.raw`^(?:(?:so|and|but|well|honestly|yeah) )*${FROM_BEFORE}\b(?!.* date\b)`);
 /** "We swapped bad date stories, mine was the guy who | would not let me leave", "i opened up about my divorce and how he | hit me". */
 const ANOTHER_STORY = new RegExp(String.raw`\b(?:(?:worst|bad|horror|terrible) dat(?:e|ing) stor(?:y|ies)|about (?:a|the|this|my) (?:bad|worst|terrible|awful) date|(?:was|been) in an? (?:bad|toxic|abusive|violent) relationship|about (?:${FROM_BEFORE}|my (?:past|childhood)) (?:and )?(?:how|who|that|when))\b`);
 /** "My dad was strict. | He hit me." */
@@ -194,9 +195,12 @@ function applies(rule: ScreenRule, text: string, isAct: boolean): boolean {
   return false;
 }
 
-/** Screens one responder answer. Deterministic: the same text always gives the same verdict. */
-export function screenAnswer(answer: string): ScreenResult {
-  const text = plainWords(answer);
+/**
+ * Screens one responder answer. firstName is the requester's, as the questions use it, so "Casey hit
+ * me" reads as "he hit me". Deterministic: the same text always gives the same verdict.
+ */
+export function screenAnswer(answer: string, firstName?: string): ScreenResult {
+  const text = plainWords(answer, firstName);
   const groups = new Set<ScreenRuleGroup>();
   for (const rule of ACTS) if (!groups.has(rule.group) && applies(rule, text, true)) groups.add(rule.group);
   for (const rule of SIGNS) if (!groups.has(rule.group) && applies(rule, text, false)) groups.add(rule.group);

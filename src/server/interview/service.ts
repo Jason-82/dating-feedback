@@ -262,7 +262,7 @@ async function takeAnswer(tx: AppContext, p: InterviewParticipants, answer: stri
   if (command) return finished(await endNormally(tx, locked, { entries, state, turns: row.turns }, "responder_done", closing, now));
 
   const draft: Draft = { entries, state: afterAnswer(state, answer), turns: row.turns + 1 };
-  const screen = screenAnswer(answer);
+  const screen = screenAnswer(answer, p.firstName);
   if (anyFlag(screen)) return finished(await endFlagged(tx, p, locked, draft, screen, "keyword_screen", now));
   if (!(await linkIsOpen(tx, row.requestId, now))) return finished(await endNormally(tx, locked, draft, "closed", closing, now));
   const cap = capReached(draft.turns, row.startedAt, now);

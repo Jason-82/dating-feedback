@@ -41,7 +41,7 @@ const SHORTHAND: readonly Spelling[] = [
   [/\bidk\b/g, "i do not know"],
   [/\b(?:'?til|till)\b/g, "until"],
   [/'?\b(?:cause|cos|coz|cuz|bcos|bcuz|bc)\b/g, "because"],
-  [/\b(even ?)?tho\b/g, (match) => (match.startsWith("even") ? "even though" : "though")],
+  [/\b(even ?)?tho(?:ugh)?\b/g, (match) => (match.startsWith("even") ? "even though" : "though")],
   [/\b(want to|going to|might|could|should) (?:just )?kms\b/g, "$1 kill myself"],
   [/\bmy self\b/g, "myself"],
   [/\bb4\b/g, "before"],
@@ -75,7 +75,7 @@ const SHORTHAND: readonly Spelling[] = [
   [/\bhighschool/g, "high school"],
   [/\b(in|at|from) hs\b/g, "$1 high school"],
   [/\bsa(?:'e?|e)d\b/g, "sexually assaulted"],
-  [/\b(?:assult|assalt|asault|assualt|asult|asaulted)/g, (match) => (match.endsWith("ed") ? "assaulted" : "assault")],
+  [/\b(?:assult|assalt|asault|assualt|asult)/g, "assault"],
   [/\bthreat(?:end|ed|ned)\b/g, "threatened"],
   [/\bharr?ass?(?=ed|ing|es|ment|\b)/g, "harass"],
   [/\btryed\b/g, "tried"],
@@ -103,14 +103,41 @@ const SPELLINGS: readonly Spelling[] = [
   [/[^a-z0-9.]+/g, " "],
 ];
 
+/** First names that are everyday words too, so only a capital letter shows which is meant: "Will hit me", "he will hit me". */
+const NAME_AND_WORD = new Set(
+  "angel april art august bill buddy chance chase christian dick drew faith forest frank grace grant guy hope hunter jack joy june lane love major mark may miles page pat penny price rain river rob rose sky star storm summer sunny sue van will".split(" "),
+);
+/** Names no capital letter can tell from the word that opens a sentence ("My ex"), so they stay as they are. */
+const NAME_LIKE_A_PRONOUN = new Set("a an can do even he i in it my no or so the we you".split(" "));
+const BEFORE_HIM =
+  "(?<=(?<![\\p{L}\\p{N}])(?:about|against|around|ask|asked|asking|at|beg|begged|begging|block|blocked|blocking|by|fear|fight|for|from|gave|get|give|giving|got|kiss|kissed|kissing|let|letting|liked|near|of|off|on|pry|push|pushed|pushing|report|reported|see|seeing|shove|shoved|stop|tell|telling|to|told|touch|touched|touching|want|wanted|with|without) )";
+const AFTER_HIM = "(?=\\s*(?:$|[.!?,;:)\\n])| (?:to|off|from|everywhere|again|a|an|my|the)(?![\\p{L}\\p{N}]))";
+const AFTER_HIS =
+  "(?= (?:own )?(?:place|apartment|flat|house|home|room|bedroom|bathroom|car|truck|bed|couch|sofa|door|hands?|fingers?|arms?|lap|mouth|tongue|dick|penis|friends?|mate|buddy|brother|cousin|roommate|flatmate|phone|number|gun|knife|temper|behaviou?r)(?![\\p{L}\\p{N}]))";
+
+/** The questions use the requester's first name, so answers do too. The rules only know "he", "him" and "his". */
+function nameToPronoun(answer: string, firstName: string): string {
+  const name = firstName.trim().normalize("NFKC");
+  if (name.length < 2 || NAME_LIKE_A_PRONOUN.has(name.toLowerCase())) return answer;
+  const escaped = name.replace(/[^\p{L}\p{N}]/gu, (character) => `\\u{${character.codePointAt(0)!.toString(16)}}`);
+  const named = (before: string, after: string) =>
+    new RegExp(`${before}(?<![\\p{L}\\p{N}])${escaped}${after}(?![\\p{L}\\p{N}])`, NAME_AND_WORD.has(name.toLowerCase()) ? "gu" : "giu");
+  return answer
+    .replace(named("", `(?:['’]s?|s)${AFTER_HIS}`), "his")
+    .replace(named(BEFORE_HIM, "['’]s"), "his")
+    .replace(named(BEFORE_HIM, ""), "him")
+    .replace(named("(?<=[\\p{L}\\p{N}] )", AFTER_HIM), "him")
+    .replace(named("", ""), "he");
+}
+
 /**
  * An answer in one spelling, so that each safety rule is written once: lower-case words between single
- * spaces, no apostrophes, and " . " at each sentence end, line break and both ends. The order of the
- * spellings matters: later ones see what earlier ones left.
+ * spaces, no apostrophes, " . " at each sentence end, line break and both ends, and the requester's
+ * name as "he". The order of the spellings matters: later ones see what earlier ones left.
  */
-export function plainWords(answer: string): string {
+export function plainWords(answer: string, firstName = ""): string {
   // "SAd me" only counts in capitals; "sad me" is just sad.
-  const oneLine = answer.replace(/\bSAd(?= me\b)/g, "SA'd").replace(/[\u00b4`]/g, "'").replace(/[\r\n]+/g, " . ");
+  const oneLine = nameToPronoun(answer, firstName).replace(/\bSAd(?= me\b)/g, "SA'd").replace(/[\u00b4`]/g, "'").replace(/[\r\n]+/g, " . ");
   let text = normalizeAnswer(oneLine);
   for (const [pattern, plain] of SPELLINGS) {
     text = typeof plain === "string" ? text.replace(pattern, plain) : text.replace(pattern, plain);

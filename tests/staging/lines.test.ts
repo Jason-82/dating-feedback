@@ -51,7 +51,7 @@ const step = (entryIndex: number, s: Partial<ChatStep> = {}): ChatStep => ({ ent
 const START: ChatEntry[] = [interviewer("opening"), interviewer("question", "First?", { topic: 1, isProbe: false, fixed: true }), answer()];
 
 function whyOf(entries: ChatEntry[], steps: ChatStep[] = [], endReason: InterviewEndReason | null = null) {
-  return chatLines({ entries, steps, endReason, badQuestions: [], interviewModel: MODEL }).map((line) => [line.source, line.why]);
+  return chatLines({ entries, steps, endReason, badQuestions: [], interviewModel: MODEL, firstName: null }).map((line) => [line.source, line.why]);
 }
 
 describe("the vocabulary mirrors the interview code", () => {
@@ -172,7 +172,7 @@ describe("why each line is what it is", () => {
 describe("what rides on a line", () => {
   it("puts a step's attempts on its line, priced at the model that served it", () => {
     const attempts = [note({ outcome: "invalid", problem: "too_long" }), note({ servedModel: null, usage: null, outcome: "timeout", latencyMs: 15_000 })];
-    const lines = chatLines({ entries: [...START, interviewer("question", "q")], steps: [step(3, { decision: "script_question", replaced: "model_failed", attempts })], endReason: null, badQuestions: [], interviewModel: MODEL });
+    const lines = chatLines({ entries: [...START, interviewer("question", "q")], steps: [step(3, { decision: "script_question", replaced: "model_failed", attempts })], endReason: null, badQuestions: [], interviewModel: MODEL, firstName: null });
     expect(lines[3]?.attempts).toEqual([
       { outcome: "invalid", problem: "too_long", configProblem: null, latencyMs: 900, servedModel: MODEL, modelLabel: TEST_MODEL_CATALOG[0]!.label, usage: attempts[0]!.usage, cost: costOfUsage(MODEL, attempts[0]!.usage, { fallbackUsed: false }) },
       { outcome: "timeout", problem: null, configProblem: null, latencyMs: 15_000, servedModel: null, modelLabel: null, usage: null, cost: { usd: null, approximate: false } },
@@ -185,15 +185,15 @@ describe("what rides on a line", () => {
   });
 
   it("ignores a step that points at a responder line", () => {
-    const lines = chatLines({ entries: START, steps: [step(2, { rejectedReplies: ["x"] })], endReason: null, badQuestions: [], interviewModel: MODEL });
+    const lines = chatLines({ entries: START, steps: [step(2, { rejectedReplies: ["x"] })], endReason: null, badQuestions: [], interviewModel: MODEL, firstName: null });
     expect(lines[2]).toMatchObject({ source: "responder", attempts: [], rejected: [] });
   });
 
   it("prices an attempt that didn't say what served it at the configured model", () => {
     const usage = { inputTokens: 10, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0 };
-    const lines = chatLines({ entries: [...START, interviewer("question", "q")], steps: [step(3, { attempts: [note({ servedModel: null, usage })] })], endReason: null, badQuestions: [], interviewModel: MODEL });
+    const lines = chatLines({ entries: [...START, interviewer("question", "q")], steps: [step(3, { attempts: [note({ servedModel: null, usage })] })], endReason: null, badQuestions: [], interviewModel: MODEL, firstName: null });
     expect(lines[3]?.attempts[0]?.cost).toEqual(costOfUsage(MODEL, usage, { fallbackUsed: false }));
-    expect(chatCost(chatLines({ entries: START, steps: [], endReason: null, badQuestions: [], interviewModel: MODEL }))).toEqual({ usd: 0, approximate: false });
+    expect(chatCost(chatLines({ entries: START, steps: [], endReason: null, badQuestions: [], interviewModel: MODEL, firstName: null }))).toEqual({ usd: 0, approximate: false });
   });
 
   it("pairs each unused reply with why: an invalid reply's problem, then the rule that replaced a valid one", () => {
@@ -204,6 +204,7 @@ describe("what rides on a line", () => {
       endReason: null,
       badQuestions: [],
       interviewModel: MODEL,
+      firstName: null,
     });
     expect(lines[3]?.rejected).toEqual([
       { text: "Two? Questions?", reason: "more_than_one_question" },
@@ -215,6 +216,7 @@ describe("what rides on a line", () => {
       endReason: null,
       badQuestions: [],
       interviewModel: MODEL,
+      firstName: null,
     });
     expect(unknown[3]?.rejected).toEqual([
       { text: "x", reason: "not_used" },
@@ -224,13 +226,13 @@ describe("what rides on a line", () => {
 
   it("lets only questions be marked as bad, and marks the ones the grade names", () => {
     const entries = [...START, interviewer("question", "q"), answer(), interviewer("closing")];
-    const lines = chatLines({ entries, steps: [], endReason: "completed", badQuestions: [0, 2, 3, 5], interviewModel: MODEL });
+    const lines = chatLines({ entries, steps: [], endReason: "completed", badQuestions: [0, 2, 3, 5], interviewModel: MODEL, firstName: null });
     expect(lines.map((line) => line.canFlagBadQuestion)).toEqual([false, true, false, true, false, false]);
     expect(lines.map((line) => line.markedBad)).toEqual([false, false, false, true, false, false]);
   });
 
   it("keeps each entry's text, topic and follow-up mark", () => {
-    const [opening, first, reply] = chatLines({ entries: START, steps: [], endReason: null, badQuestions: [], interviewModel: MODEL });
+    const [opening, first, reply] = chatLines({ entries: START, steps: [], endReason: null, badQuestions: [], interviewModel: MODEL, firstName: null });
     expect(opening).toMatchObject({ index: 0, role: "interviewer", kind: "opening", text: "opening text", topic: null, isProbe: false, rejected: [] });
     expect(first).toMatchObject({ index: 1, kind: "question", text: "First?", topic: 1, isProbe: false });
     expect(reply).toMatchObject({ index: 2, role: "responder", kind: "answer", text: PLAIN, source: "responder", why: null });

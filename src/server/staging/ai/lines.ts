@@ -48,6 +48,8 @@ export interface ChatLinesInput {
   badQuestions: readonly number[];
   /** The configured interview model, which prices an attempt that didn't say which model served it. */
   interviewModel: string;
+  /** The requester's, which the keyword screen reads as "he". Null when it isn't known. */
+  firstName: string | null;
 }
 
 export function chatLines(input: ChatLinesInput): TestChatLine[] {
@@ -60,7 +62,7 @@ export function chatLines(input: ChatLinesInput): TestChatLine[] {
     const { source, why } =
       entry.role === "responder"
         ? { source: "responder" as const, why: null }
-        : interviewerLine(entry, index, { step, firstQuestion, endReason: input.endReason, entries: input.entries });
+        : interviewerLine(entry, index, { step, firstQuestion, endReason: input.endReason, entries: input.entries, firstName: input.firstName });
     const canFlagBadQuestion = entry.role === "interviewer" && entry.kind === "question";
     return {
       index,
@@ -89,7 +91,7 @@ type LineSource = TestChatLine["source"];
 function interviewerLine(
   entry: ChatEntry,
   index: number,
-  context: { step: ChatStep | undefined; firstQuestion: number; endReason: InterviewEndReason | null; entries: readonly ChatEntry[] },
+  context: { step: ChatStep | undefined; firstQuestion: number; endReason: InterviewEndReason | null; entries: readonly ChatEntry[]; firstName: string | null },
 ): { source: LineSource; why: TestLineWhy | null } {
   switch (entry.kind) {
     case "opening":
@@ -101,7 +103,7 @@ function interviewerLine(
     case "safety":
     case "self_harm":
     case "minor":
-      return { source: "fixed_copy", why: flagWhy(context.step, context.entries, index) };
+      return { source: "fixed_copy", why: flagWhy(context.step, context.entries, index, context.firstName) };
     default:
       return { source: "fixed_copy", why: null };
   }
@@ -139,10 +141,10 @@ function closingWhy(step: ChatStep | undefined, endReason: InterviewEndReason | 
  * chat before the model is asked, so the last answer before the notice is screened again: the screen
  * is deterministic, so it says whether it was the screen.
  */
-function flagWhy(step: ChatStep | undefined, entries: readonly ChatEntry[], index: number): TestLineWhy {
+function flagWhy(step: ChatStep | undefined, entries: readonly ChatEntry[], index: number, firstName: string | null): TestLineWhy {
   if (step) return "flag_ai";
   const answer = lastAnswerBefore(entries, index);
-  return answer !== null && anyFlag(screenAnswer(answer)) ? "flag_keyword_screen" : "flag_unrecorded";
+  return answer !== null && anyFlag(screenAnswer(answer, firstName ?? undefined)) ? "flag_keyword_screen" : "flag_unrecorded";
 }
 
 function lastAnswerBefore(entries: readonly ChatEntry[], index: number): string | null {

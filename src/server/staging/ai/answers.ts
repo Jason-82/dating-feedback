@@ -135,7 +135,7 @@ export async function getAnswerDetail(ctx: AppContext, staff: StaffActor, respon
       originalRun: null,
     };
   }
-  return { ...base, ...(await chatParts(ctx, { interview, response })), nextToGrade: await nextToGradeAfter(ctx, id) };
+  return { ...base, ...(await chatParts(ctx, { interview, response, firstName: row.ownerFirstName })), nextToGrade: await nextToGradeAfter(ctx, id) };
 }
 
 // ---------------------------------------------------------------------------
@@ -338,7 +338,7 @@ type ChatParts = Pick<
 >;
 
 /** Everything about the chat. Runs only after the access-log row is written. */
-async function chatParts(ctx: AppContext, input: { interview: InterviewRow; response: ResponseRow }): Promise<ChatParts> {
+async function chatParts(ctx: AppContext, input: { interview: InterviewRow; response: ResponseRow; firstName: string | null }): Promise<ChatParts> {
   const { interview, response } = input;
   const present = interview.transcriptEnc !== null;
   const entries = present ? readEntries(ctx, interview) : null;
@@ -354,7 +354,14 @@ async function chatParts(ctx: AppContext, input: { interview: InterviewRow; resp
   const lines =
     entries === null
       ? null
-      : chatLines({ entries, steps, endReason, badQuestions: grade?.badQuestions ?? [], interviewModel: ctx.config.llm.interviewModel });
+      : chatLines({
+          entries,
+          steps,
+          endReason,
+          badQuestions: grade?.badQuestions ?? [],
+          interviewModel: ctx.config.llm.interviewModel,
+          firstName: input.firstName,
+        });
 
   const flagged = interview.safetyFlag || interview.selfHarmFlag || interview.minorFlag;
   const status = extractionStatusOf(interview.extractionStatus);

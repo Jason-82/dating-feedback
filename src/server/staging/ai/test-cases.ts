@@ -432,7 +432,7 @@ export async function getTestCase(ctx: AppContext, staff: StaffActor, caseId: st
   const summary = caseSummaryOf(ctx, row, results[0] ? lastResultOf(results[0]) : null);
   return {
     ...summary,
-    lines: chatLines({ entries: transcript?.entries ?? [], steps: [], endReason: null, badQuestions: [], interviewModel: ctx.config.llm.interviewModel }),
+    lines: chatLines({ entries: transcript?.entries ?? [], steps: [], endReason: null, badQuestions: [], interviewModel: ctx.config.llm.interviewModel, firstName: responder?.requesterFirstName ?? null }),
     quick: quickView(row.quickTaps),
     responder: {
       requesterFirstName: responder?.requesterFirstName ?? null,

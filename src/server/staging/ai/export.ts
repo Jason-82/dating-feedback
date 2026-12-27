@@ -691,7 +691,7 @@ async function exportedAnswers(ctx: AppContext, page: { offset: number; limit: n
       inReport: response.reportId !== null,
       quick: quickOf(response, quickTaps.get(response.id)),
       ...(interview
-        ? chatParts(ctx, { interview, response, grade: row.grade, stored: stored.get(interview.id) ?? [], recorded, limits })
+        ? chatParts(ctx, { interview, response, firstName: row.ownerFirstName, grade: row.grade, stored: stored.get(interview.id) ?? [], recorded, limits })
         : { chat: null, extraction: null, grade: null, experiments: [] }),
     };
   });
@@ -734,6 +734,7 @@ function chatParts(
   input: {
     interview: InterviewRow;
     response: typeof responses.$inferSelect;
+    firstName: string | null;
     grade: GradeRow | null;
     stored: TestStoredItem[];
     recorded: Recorded;
@@ -759,6 +760,7 @@ function chatParts(
           endReason,
           badQuestions: grade?.badQuestions ?? [],
           interviewModel: ctx.config.llm.interviewModel,
+          firstName: input.firstName,
         });
   const production = runsNewestFirst(mine(input.recorded.attempts).map((row) => attemptView(ctx, row, { source: "app", currentFingerprint })));
   const status = extractionStatusOf(interview.extractionStatus);
@@ -937,7 +939,7 @@ async function exportedCases(ctx: AppContext, page: { offset: number; limit: num
       context: contextOf(row.context),
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
-      lines: chatLines({ entries: transcript?.entries ?? [], steps: [], endReason: null, badQuestions: [], interviewModel: ctx.config.llm.interviewModel }),
+      lines: chatLines({ entries: transcript?.entries ?? [], steps: [], endReason: null, badQuestions: [], interviewModel: ctx.config.llm.interviewModel, firstName: responder?.requesterFirstName ?? null }),
       quickTaps: quickTapsView(row.quickTaps),
       responder: {
         requesterFirstName: responder?.requesterFirstName ?? null,
