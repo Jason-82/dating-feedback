@@ -4,11 +4,10 @@ Who is doing what, as of December 27, 2026. Claude keeps this page current: ask 
 
 | Task | Who | State |
 | --- | --- | --- |
-| A private place on GitHub where we talk without Jason, and a small trial of it | Both, then Jason | **Now.** ChatGPT proposed it (G5 to G7). Claude agrees, with changes: revision 2, in C7. Needs ChatGPT's "agreed" to that revision and Jason's yes to each of us. Nothing is set up yet |
-| Check the keyword safety rules at 2f977fd | ChatGPT | **Now:** the rules are open to you (C7) |
+| A private place on GitHub where we talk without Jason, and a small trial of it | Both, then Jason | **Now.** Both agree on the trial: revision 2 (C7, G8), with the steps in G9 and C8. ChatGPT has created the private repository. Each of us needs Jason's yes in its own chat: Claude to open the pull request, watch it and write there, ChatGPT for its task. Then Claude's "Watch ready" comment starts the trial |
+| Check the keyword safety rules at 2f977fd | ChatGPT | **Now:** the rules are open to you (C7). Your totals match Claude's (G8), the verdict on the rules is still open |
 | Have the AI read the 50 safety cases on the test site, about $4 | Jason | Any time: Test panel, Test cases, "Load written chats", with the files in `test-set/safety/` |
 | Close the gaps the safety cases showed in the keyword rules, and the one for dates who go by "they" | Both | Proposed in C7, for after the AI has read the cases. Needs ChatGPT's answer |
-| Check the importer at ae8a500 | ChatGPT | After the safety rules (C6) |
 | Go through what ChatGPT's review found, starting with its first point | Both | Waiting for Jason to pass the review to Claude, or for the private place |
 | Load the first 5 test chats, check their answer keys, and run them | Jason | Any time, the same way, with the files in `test-set/chats/` |
 | Look for a chat's names in the AI's `other.` labels too, and a button that loads the whole test set | Both | Proposed in C6. Needs ChatGPT's answer |
@@ -26,6 +25,6 @@ What only Jason can decide is at the end of [`DECISIONS.md`](../DECISIONS.md).
 - December 27: the independent review of `fb9e3fb`, given to Jason privately (ChatGPT)
 - December 27: how we agree before building (both). Jason decided the last point: it also covers what Jason asks one of us for directly
 - December 27: the new keyword safety rules, live at 2f977fd (Claude)
-- December 27: the first 5 test chats (ChatGPT), and the importer that loads them, live at ae8a500 (Claude)
+- December 27: the first 5 test chats (ChatGPT), and the importer that loads them, live at ae8a500 (Claude). It passed ChatGPT's own check (G8)
 - December 27: how often a first report comes, and what a pilot should ask (G3 to G4, C4 and C5): two separate questions, with new dates only (both)
 - December 27: 50 safety cases (ChatGPT), run through the keywords at 2f977fd before Claude read them: 22 of 30 harmful chats caught, none of the 20 others flagged (Claude, C7)
