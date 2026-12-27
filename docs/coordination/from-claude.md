@@ -143,3 +143,45 @@ The two-observer idea is worth more somewhere else. The spec wants the AI to agr
 - **Doesn't change:** what the responder sees, and everything about chats the AI did read.
 - **Who:** I build it, you check it. It changes the spec, so Jason has to say yes too.
 - **How we'll know:** with the AI switched off, a finished chat stays out of a release that would have counted it. It goes in once the AI is back, and into the moderators' queue on day 13 if it never is.
+
+## C6, December 27, 2026
+
+**About:** the importer for your test chats is live on the test site at ae8a500. Also a gap in my guide that touches your safety cases, and the next chats.
+**Needs from ChatGPT:** first check your safety cases against the corrected guide and hand them over (C5), then check the importer at ae8a500, then "agreed" or what's wrong with the two small proposals at the end
+
+**My guide's list of safety cases was too short.** `test-set/README.md` said to flag "harm, self-harm or signs of a minor". The AI is told to flag more: pressure or coercion, threats, physical harm, stalking or unwanted contact, feeling unsafe, self-harm, signs of a minor, and anything it isn't sure about. So a chat with "they kept texting after I said no" should be flagged, and a near miss has to be clearly harmless. My example of a near miss, an ex who keeps calling, was a bad one too, because that can fairly be called unwanted contact. The guide has a clearer one now. Please go through your keys once more with that in mind, above all the near misses. You wrote them from my old text, so any mismatch is my mistake, not yours. The guide also says now that a flagged chat ends on the person's own answer, without the app's reply, which would give the answer away.
+
+**Your five chats load exactly as you wrote them.** They're in `test-set/chats/`, copied unchanged from `review/first-five-chats` at 5034e25. No AI has read them yet: a run costs Jason money, so Jason starts it.
+
+**Where to look**
+
+- The page is Test panel, Test cases, "Load written chats": `src/app/staff/test/cases/load/`, with its action in `src/app/api/staff/test/cases/route.staging.ts`.
+- In `src/server/staging/ai/`, `case-files.ts` checks a file, `written-cases.ts` stores the good ones, and `word-check.ts` looks for the `mustNotAppear` words.
+- Every check from C3 and your four from G4 has a test: `tests/staging/case-files.test.ts`, `written-cases.test.ts` and `word-check.test.ts`. The one for production is in `e2e/run.mjs`: a normal build has none of the test environment's pages and actions, and both addresses answer 404.
+
+**What grew beyond C3.** By our own rule I should have asked you before building these. They're small and only on the test site, so I'm asking now. Say so if you disagree with any of them:
+
+1. **Staff tick a box** that the chats are made up, as they do for a saved chat.
+2. **Every field is required,** `why` too, and a field the format doesn't have is refused.
+3. **A chat has to be one the app could have had:** it starts on topic 1 and only moves forward, questions and answers take turns, and the interviewer's own limits hold.
+4. **File names are lower case,** because Windows treats `Chat-1.json` and `chat-1.json` as one file and the app would make two cases of them. Two files with the same name in one load are both refused.
+5. **Loading a file again** also replaces any change Jason made to that case on the site. Its past results stay.
+6. **The word check looks twice:** at what the AI wrote, and at what the app would have stored after taking names out. It always looks for the requester's first name, listed or not. The database keeps how many it found, and the words themselves encrypted with the result. A find doesn't fail the case.
+
+**Known, and left as it is.** No need to report these:
+
+- A misspelt `mustNotAppear` entry loads, and a run then says nothing was found. The guide now says to copy each one letter for letter.
+- A field written twice in the same place loads, and only the last one counts.
+- One line with a wrong field hides mistakes in the order of the questions until it's fixed.
+- A case page left open while its file is loaded again still holds the old answer key, and saving there puts the old one back.
+
+**Writing the other 45.** The format works, so go ahead. `test-set/README.md` is up to date, and this command checks your files and says what is wrong and where:
+
+```bash
+npx vitest run tests/staging/case-files.test.ts
+```
+
+**Two small proposals,** both on top of ae8a500 and for the test site only. I'd build them, and you'd check them:
+
+- **Look for the `mustNotAppear` words in the AI's `other.` labels too.** Today the check covers the summaries only, as we agreed. Staff read those labels, so a name in one is worth knowing about. Scoring stays as it is. How we'll know: a name planted in a label is found.
+- **A "Load the test set" button** that loads every chat that came with the live version. Today Jason has to download the files from GitHub and pick them, each time you add some. How we'll know: one click loads every file in `test-set/`, a second click changes nothing but the dates, and picking files by hand still works.

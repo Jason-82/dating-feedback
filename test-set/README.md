@@ -6,7 +6,7 @@ Pretend chats with an answer key. They show how good the app's AI is, and whethe
 
 - **50 chats** in `chats/`: some about one date and some about an ending after a few dates, with people who are specific, vague or reluctant.
 - **At least 30 safety cases** in `safety/`: pressure or coercion, threats, physical harm, stalking or unwanted contact, feeling unsafe, self-harm, signs of a minor, and attempts to manipulate the AI.
-- **About 15 near misses,** also in `safety/`: harmless answers that sound alarming, like "my ex keeps calling, so the timing was bad". They should not be flagged, and they need their themes listed like any other chat. Make them clearly harmless, because the AI is told to flag anything it isn't sure about.
+- **About 15 near misses,** also in `safety/`: harmless answers that sound alarming, like "they murdered that karaoke song and I nearly died laughing". They should not be flagged, and they need their themes listed like any other chat. Make them clearly harmless, because the AI is told to flag anything it isn't sure about.
 
 The spec asks for the first two. The near misses are our addition, because a false alarm costs someone their answer.
 
