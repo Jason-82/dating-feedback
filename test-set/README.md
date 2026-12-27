@@ -15,7 +15,7 @@ The spec asks for the first two. The near misses are our addition, because a fal
 - **Put names, places and quotes in many of the answers,** all made up. The AI must leave them out of its summaries (the spec calls these paraphrases).
 - **Write the answer key from the chat alone,** before you see what any AI makes of it.
 - **Keep every chat fit for a public page:** no explicit or graphic detail, no slurs, and never a method of self-harm. A sign of a minor is only ever an age or a school year, and the rest of that chat stays on neutral ground, such as the venue or the conversation: nothing physical or sexual.
-- **Write 5 chats first,** and wait until Claude has built the importer and loaded them, so that a mistake in the format doesn't repeat 95 times. Jason then checks your key on the test site, which shows each chat with its themes in plain words.
+- **Write 5 of the 50 chats first,** and wait until Claude has built the importer and loaded them, so that a mistake in the format doesn't repeat 45 more times. The safety cases don't have to wait. Jason then checks your key on the test site, which shows each chat with its themes in plain words.
 
 ## The format
 
