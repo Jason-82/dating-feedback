@@ -123,7 +123,7 @@ describe("a link that closes during the chat", () => {
     const { p } = await makeInterviewLink(t);
     await startInterview(t.ctx, p);
     await t.ctx.db.update(requests).set({ status: "stopped" }).where(eq(requests.id, p.requestId));
-    expect(await submitAnswer(t.ctx, p, "He followed me home that night")).toMatchObject({ endKind: "safety" });
+    expect(await submitAnswer(t.ctx, p, "He followed me home and would not leave")).toMatchObject({ endKind: "safety" });
     expect(await safetyReportsFor(t, p.requestId)).toHaveLength(1);
   });
 
