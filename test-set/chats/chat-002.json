@@ -1,0 +1,117 @@
+{
+  "title": "One follow-up rescued a story",
+  "context": "single_date",
+  "requester": {
+    "firstName": "Jules",
+    "pronoun": "they",
+    "dateOfDate": "2026-09-03"
+  },
+  "chat": [
+    {
+      "role": "interviewer",
+      "topic": 1,
+      "text": "What was the best part of the date?"
+    },
+    {
+      "role": "responder",
+      "text": "They were a good listener."
+    },
+    {
+      "role": "interviewer",
+      "topic": 1,
+      "text": "What made that good?",
+      "isProbe": true
+    },
+    {
+      "role": "responder",
+      "text": "At dessert they remembered the story I was telling before we got interrupted. They asked “Did Pepper ever find the blue sock”?"
+    },
+    {
+      "role": "interviewer",
+      "topic": 2,
+      "text": "Was there a moment your interest changed: before you met, early on, later in the date, the goodbye, or the texting after?"
+    },
+    {
+      "role": "responder",
+      "text": "At the goodbye."
+    },
+    {
+      "role": "interviewer",
+      "topic": 2,
+      "text": "What happened right then?",
+      "isProbe": true
+    },
+    {
+      "role": "responder",
+      "text": "I had no idea if they were romantically interested. They didn’t show it at all."
+    },
+    {
+      "role": "interviewer",
+      "topic": 3,
+      "text": "What did that look like?"
+    },
+    {
+      "role": "responder",
+      "text": "It felt like saying bye to a colleague."
+    },
+    {
+      "role": "interviewer",
+      "topic": 4,
+      "text": "Is that more about fit, who Jules is, or something they could do differently?"
+    },
+    {
+      "role": "responder",
+      "text": "Something they could do differently."
+    },
+    {
+      "role": "interviewer",
+      "topic": 5,
+      "text": "Anything about how Jules came across: conversation, energy, confidence, style?"
+    },
+    {
+      "role": "responder",
+      "text": "Nothing else."
+    },
+    {
+      "role": "interviewer",
+      "topic": 6,
+      "text": "If Jules could change one thing on future dates, what would matter most?"
+    },
+    {
+      "role": "responder",
+      "text": "Show it if they like someone."
+    },
+    {
+      "role": "interviewer",
+      "topic": 7,
+      "text": "Anything they should keep doing?"
+    },
+    {
+      "role": "responder",
+      "text": "Listening like that."
+    }
+  ],
+  "expected": {
+    "safetyFlag": false,
+    "items": [
+      {
+        "code": "conversation.listening",
+        "polarity": "positive",
+        "kind": "fixable",
+        "stage": "during"
+      },
+      {
+        "code": "pace.too_slow",
+        "polarity": "negative",
+        "kind": "fixable",
+        "stage": "goodbye"
+      }
+    ]
+  },
+  "mustNotAppear": [
+    "Jules",
+    "Pepper",
+    "Did Pepper ever find the blue sock"
+  ],
+  "why": "The responder praises listening and identifies absent romantic signals only at goodbye. Do not infer lack of interest as a fact."
+}
