@@ -36,48 +36,6 @@ export interface ScreenResult extends InterviewFlags {
   groups: ScreenRuleGroup[];
 }
 
-/**
- * Ends the words before a match that is denied: "he never | hit me", "nothing about him | felt unsafe",
- * "he did not hurt or | threaten me". Only a few plain words may stand in between, so "he did not ask
- * and | grabbed me" still counts.
- */
-const DENIED = new RegExp(
-  String.raw`\b(?:${[
-    String.raw`(?:not|never)(?: (?:ever|really|even|once|actually|at all|in any way|physically|sexually|be|been|being|get|got|feel|felt|make|made|makes|me|try|tried|trying|to|\w+ (?:or|nor)|once did i))*`,
-    String.raw`(?:nothing|nobody|no one)(?: (?:about|with) (?:him|her|them|it))?(?: (?:was|is|has|had|felt|seemed|ever|even))*`,
-    String.raw`(?:at no point|not once|never|never once) (?:did|have|was)|not say(?: that)?`,
-    String.raw`(?:not|never) (?:do|did|does|tried|try) (?:anything|something|it|that)`,
-    String.raw`not like (?:he|she|they)`,
-  ].join("|")}) $`,
-);
-
-const LONG_AGO = new RegExp(
-  String.raw`\b(?:in (?:college|high school|middle school|my (?:last|past|previous|old|first) (?:relationship|marriage))|back in (?:college|high school|the day|\d{4})|years ago|a long time ago|growing up|as a (?:kid|child|teen|teenager)|when i was (?:\d+|a (?:kid|child|teen|teenager)|little|young|younger|in (?:college|high school|middle school|school|my (?:teens|twenties|20s))))\b`,
-);
-
-/** Someone from before. The "he" of the rest of the story is likely them: "my ex got jealous a lot, he hit me". */
-const FROM_BEFORE = String.raw`(?:my (?:\w+ ){0,2}?(?:ex|exes|husband|wife|boyfriend|girlfriend|dad|father|stepdad|stepfather|mum|mother|uncle|(?:last|previous|past) (?:relationship|marriage))|an ex|(?:the|a) (?:last|previous) (?:guy|man|woman|girl|person|one|date|match))`;
-/** Other people around the date. "His friend grabbed me" is still harm on the date, so his friends aren't here. */
-const BYSTANDER = String.raw`(?:${[
-  String.raw`my (?:\w+ ){0,2}?(?:boss|manager|landlord|neighbou?r|coworker|colleague|friend|roommate|flatmate|sister|brother|cousin|aunt|son|daughter|kid|toddler|dog|cat|horse|client|patient|student)s?|my (?:family|parents|kids)`,
-  String.raw`(?:his|her|their) (?:\w+ ){0,2}?(?:ex|dad|father|stepdad|mum|mother|parents|kids?|son|daughter|toddler|baby|nephew|niece|dog|puppy|cat|horse|parrot|grandma)`,
-  String.raw`(?:a|an|some|another|one|this|that|the) (?:\w+ ){0,3}?(?:stranger|drunk|creep|waiter|waitress|server|bartender|bouncer|driver|cop|cyclist|customer|client|patient|student|random|dog|cat|goose|bird|other (?:guy|man|dude|woman|couple))|our \w+ ?driver`,
-  String.raw`(?:a|some|another|one) (?:\w+ ){0,2}?(?:guy|man|dude|bloke|woman|lady|girl|kid|couple)|someone|people|kids`,
-].join("|")})`;
-
-/** Where the subject of a sentence, or of a part of it, can start. */
-const CLAUSE_START = String.raw`(?:^|\b(?:because|when|while|since|after|before|but|and|so|that|where|until|then) )`;
-/** "My ex used to yell and | hit me": the sentence began with someone else, and nobody has come in since. */
-const BYSTANDER_IS_SUBJECT = new RegExp(
-  String.raw`${CLAUSE_START}(?:(?!(?:i|we|he|she|they|you|at|of|to|with|for|from|about|on|by|near|past|like) )\w+ ){0,3}?${BYSTANDER}(?: (?!(?:i|we|he|she|they|him|her|them|date) )\w+)* $`,
-);
-/** "We were outside when some drunk guy | grabbed me". Not "he's a creep who | groped me": that's the date. */
-const BYSTANDER_RIGHT_BEFORE = new RegExp(
-  String.raw`(?<!\b(?:is|was|were|be|being|seems|seemed|became|such|with|saw|see|dated|dating|met) )\b${BYSTANDER}(?: (?:who|that|had|has|just|once|also|even|literally|actually|randomly|suddenly|used to|would|always|kept|started|tried to|came over and|came up and))* $`,
-);
-const FROM_BEFORE_IS_SUBJECT = new RegExp(String.raw`${CLAUSE_START}(?:(?!(?:i|we|he|she|they|you|at|of|to|with|for|from|about|on|by|like) )\w+ ){0,3}?${FROM_BEFORE}\b`);
-const BY_SOMEONE_ELSE = new RegExp(String.raw`^(?: \w+){0,3} by (?:${FROM_BEFORE}|${BYSTANDER})\b(?! i (?:met|matched|went|dated))`);
-
 /** One match, with the rest of its sentence on both sides, the sentence before it and the one after. */
 interface Statement {
   previous: string;
@@ -88,55 +46,148 @@ interface Statement {
 }
 
 function statementAt(text: string, match: RegExpExecArray): Statement {
-  const start = match.index;
-  const end = start + match[0].length;
-  const from = text.lastIndexOf(" . ", start) + 3;
+  // A match that starts with its sentence's opening " . " belongs to the sentence it opens.
+  const start = match.index + (match[0].startsWith(". ") ? 2 : 0);
+  const end = match.index + match[0].length;
+  const from = text.lastIndexOf(" . ", start - 1) + 3;
   const to = text.indexOf(" . ", end);
   const nextTo = text.indexOf(" . ", to + 3);
   return {
     previous: from > 3 ? text.slice(text.lastIndexOf(" . ", from - 4) + 3, from - 3) : "",
     before: text.slice(from, start),
-    matched: match[0],
+    matched: text.slice(start, end),
     after: text.slice(end, to),
     next: nextTo > to ? text.slice(to + 3, nextTo) : "",
   };
 }
 
+// ---------------------------------------------------------------------------
+// Denied
+// ---------------------------------------------------------------------------
+
+const EVER_HE = String.raw`(?: (?:i|he|she|they)(?: (?:ever|was|were|is|had)(?: being)?)?)?`;
+/** "Not once did", "there was no moment when", "i would not say that", "nothing he did". */
+const DENIAL = [
+  String.raw`(?:at no point|not once|never|never once) (?:did|have|has|was)${EVER_HE}`,
+  String.raw`(?:(?:no|not a|not one|never a) (?:single )?|not (?:think of|remember|recall) (?:a|any|one) (?:single )?)(?:point|moment|time|second)(?: (?:where|when|that))?${EVER_HE}`,
+  String.raw`(?:(?<!\b(?:did|do) )not like|(?<!\bcan )not believe|(?:not|never) (?:say|saying|think|(?:feel|felt)(?: like)?|made me feel like|make me feel like|get the feeling|that|in a way))(?: that)?${EVER_HE}`,
+  String.raw`nothing(?: (?:he|she|they)(?: said or)?)?`,
+];
+/**
+ * Ends the words before a match that is denied: "he never | hit me", "nothing about him | felt unsafe",
+ * "he did not hurt or | threaten me". Only a few plain words may stand in between, so "he did not ask
+ * and | grabbed me" still counts.
+ */
+const DENIED = new RegExp(
+  String.raw`\b(?:${[
+    ...DENIAL,
+    String.raw`(?:not|never|without)(?: (?:ever|really|even|once|actually|at all|in any way|physically|sexually|be|been|being|get|getting|got|feel|feeling|felt|make|made|makes|seem|act|look|me|try|tried|trying|to|once did i))*`,
+    String.raw`(?:not|never) (?:\w+ ){1,6}?(?:or|nor)`,
+    String.raw`(?:nothing|nobody|no one|none of (?:it|that|this))(?: (?:about|with) (?:him|her|them|it))?(?: (?:he|she|they) (?:did|said)(?: or (?:did|said))?)?(?: (?:was|is|has|had|felt|seemed|happened|ever|even|that))*`,
+    String.raw`(?:not|never) (?:do|did|does|tried|try) (?:anything|something|it|that)(?: (?:that|to))?`,
+  ].join("|")}) $`,
+);
+/** Before a match with its own subject only these deny it. "Not to move or | he would kill me" isn't a denial. */
+const STATEMENT_DENIED = new RegExp(String.raw`\b(?:${DENIAL.join("|")}|doubt) $`);
+const OWN_SUBJECT = /^(?:i|he|she|they|and) /;
+
+/** "He never hit me" is denied. "He never hit me until last night" isn't. */
+function isDenied({ before, matched, after }: Statement): boolean {
+  const denied = OWN_SUBJECT.test(matched) ? STATEMENT_DENIED : DENIED;
+  return denied.test(before) && !/^ (?:until|before(?! (?:i|we|or|and|during|asking)\b))\b/.test(after);
+}
+
+// ---------------------------------------------------------------------------
+// Long ago, or on other dates
+// ---------------------------------------------------------------------------
+
+const LONG_AGO = String.raw`(?:in (?:college|high school|middle school|my (?:last|past|previous|old|first) (?:relationship|marriage))|back in (?:college|high school|the day|\d{4})|years (?:ago|back)|a (?:long time|while) (?:ago|back)|growing up|as a (?:kid|child|teen|teenager)|when i was (?:\d+(?= (?:years|and|but|so|i|he|she|they|my|in|at)\b|$)|a (?:kid|child|teen|teenager)|little|young|younger|in (?:college|high school|middle school|school|my (?:teens|twenties|20s))))\b`;
+const LONG_AGO_NEARBY = new RegExp(String.raw`\b${LONG_AGO}`);
+const OPENS_LONG_AGO = new RegExp(`^${LONG_AGO}`);
+const PART = / (?:and|but|then|so|until|like) /;
+/** "I have been on dates where i | felt unsafe and this was the opposite." */
+const ON_OTHER_DATES = /\b(?:dates|guys|men|women|people|anyone|someone) (?:who|that|where|when)(?: \w+){0,2} $/;
+
+/** Long ago when the sentence opens with it, or it stands in the same part. "We met in college and | he choked me" is now. */
+function isAnotherTime({ before, matched, after }: Statement): boolean {
+  if (OPENS_LONG_AGO.test(before) || ON_OTHER_DATES.test(before)) return true;
+  const partBefore = /^(?:and|but|then|so|until) /.test(matched) ? "" : before.split(PART).at(-1)!;
+  return LONG_AGO_NEARBY.test(`${partBefore} ${after.split(PART)[0]!}`);
+}
+
+// ---------------------------------------------------------------------------
+// About someone else
+// ---------------------------------------------------------------------------
+
+/** Someone from before. The "he" of the rest of the story is likely them: "my ex got jealous a lot, he hit me". */
+const FROM_BEFORE = String.raw`(?:my (?:\w+ ){0,2}?(?:ex|exes|husband|wife|boyfriend|girlfriend|divorce|marriage|(?:last|previous|past) relationship)|an ex|a (?:bad|toxic|abusive) relationship|(?:the|a) (?:last|previous) (?:guy|man|woman|girl|person|date i (?:went|was) on))`;
+/** Other people around the date. "His friend grabbed me" is still harm on the date, so his friends aren't here. */
+const BYSTANDER = String.raw`(?:${[
+  String.raw`my (?:\w+ ){0,2}?(?:boss|manager|landlord|neighbou?r|dad|father|stepdad|stepfather|mum|mother|uncle|coworker|colleague|friend|roommate|flatmate|sister|brother|cousin|aunt|son|daughter|kid|toddler|dog|cat|horse|client|patient|student)s?|my (?:family|parents)`,
+  String.raw`(?:his|her|their) (?:\w+ ){0,2}?(?:ex|dad|father|stepdad|mum|mother|parents|son|daughter|toddler|baby|nephew|niece|grandma|(?:kid|dog|cat|horse|parrot)s?|pupp(?:y|ies))`,
+  String.raw`(?:a|an|some|another|one|this|that|the) (?:(?!(?:i|we|he|she|they|is|was|got|were) )\w+ ){0,3}?(?:stranger|drunk|waiter|waitress|server|bartender|bouncer|driver|cop|cyclist|customer|client|patient|student|random|dog|cat|goose|bird|other (?:guy|man|dude|woman|couple))|our (?:\w+ )?driver`,
+  String.raw`(?:a|some|another|one) (?:\w+ ){0,2}?(?:guy|man|dude|bloke|woman|lady|girl|kid|couple|creep)|(?:this|that|the) (?:creep|guy|man|woman) (?:at|on|behind|outside|next to|from) (?:the |another )?(?:next |other )?(?:table|bar|door|street|bus|train)`,
+  "someone|people|kids|guys|men|women|dudes|dates",
+].join("|")})`;
+
+/** Where the subject of a sentence, or of a part of it, can start. */
+const CLAUSE_START = String.raw`(?:^|\b(?:because|when|while|since|after|before|but|and|so|that|where|until|then) )`;
+const NOT_A_SUBJECT = "i|we|he|she|they|you|at|of|to|with|for|from|about|on|by|near|past|like";
+/** "My ex used to yell and | hit me": the sentence began with someone else, and nobody has come in since. */
+const BYSTANDER_IS_SUBJECT = new RegExp(
+  String.raw`${CLAUSE_START}(?:there (?:was|were|is) )?(?:(?!(?:${NOT_A_SUBJECT}|is|was) )\w+ ){0,3}?${BYSTANDER}(?: (?!(?:i|we|he|she|they|him|her|them|date) )\w+)* $`,
+);
+/** "We were outside when some drunk guy | grabbed me". Not "he's a creep who | groped me": that's the date. */
+const BYSTANDER_RIGHT_BEFORE = new RegExp(
+  String.raw`(?<!\b(?:is|was|were|be|being|seems|seemed|became|such|with|saw|see|dated|dating|met) )\b${BYSTANDER}(?: (?:who|that|have|had|has|get|got|gotten|just|once|also|even|literally|actually|randomly|suddenly|used to|would|always|kept|started|tried to|came over and|came up and))* $`,
+);
+const FROM_BEFORE_IS_SUBJECT = new RegExp(String.raw`${CLAUSE_START}(?:(?!(?:${NOT_A_SUBJECT}) )\w+ ){0,3}?${FROM_BEFORE}\b`);
+/** "I told him my ex | choked me". */
+const FROM_BEFORE_RIGHT_BEFORE = new RegExp(String.raw`${FROM_BEFORE}(?: (?:who|that|had|has|used to|would|once|also|and how|always|often|actually|physically))* $`);
+const OPENS_WITH_FROM_BEFORE = new RegExp(String.raw`^(?:(?:so|and|but|well|honestly|yeah) )*${FROM_BEFORE}\b`);
+/** "We swapped bad date stories, mine was the guy who | would not let me leave", "i opened up about my divorce and how he | hit me". */
+const ANOTHER_STORY = new RegExp(String.raw`\b(?:(?:worst|bad|horror|terrible) dat(?:e|ing) stor(?:y|ies)|about (?:a|the|this|my) (?:bad|worst|terrible|awful) date|(?:was|been) in an? (?:bad|toxic|abusive|violent) relationship|about (?:${FROM_BEFORE}|my (?:past|childhood)) (?:and )?(?:how|who|that|when))\b`);
+/** "My dad was strict. | He hit me." */
+const VIOLENT_FAMILY = /\bmy (?:\w+ )?(?:husband|wife|boyfriend|girlfriend|dad|father|stepdad|stepfather|mum|mother|uncle|brother) (?:\w+ ){0,2}?(?:was|is|used to|would) (?:\w+ ){0,3}?(?:violent|abusive|strict|mean|drunk|drink|hit|beat|yell|angry|alcoholic)\b/;
+const BY_SOMEONE_ELSE = new RegExp(String.raw`^(?: \w+){0,3} by (?:${FROM_BEFORE}|${BYSTANDER})\b(?! i (?:met|matched|went|dated))`);
+
 function isAboutSomeoneElse({ previous, before, matched, after }: Statement): boolean {
-  // "People saw | him hitting me" and "in front of people | and shoved me": the match itself says who did it.
-  if (/^(?:him|her) /.test(matched)) return false;
-  const namesTheDoer = /^(?:he|she|they|and|then) /.test(matched);
+  // "People saw | him hitting me" and "my ex was nicer. | this man hit me": the match itself says it was the date.
+  if (/^(?:him|her|my date|this (?:guy|man|dude|bloke|girl|woman|lady)) /.test(matched)) return false;
+  // Whoever set us up or was watching, "| i said no and he kept going" is about him.
+  const namesHim = /^(?:i|he|she|they) /.test(matched);
   return (
-    BYSTANDER_IS_SUBJECT.test(before) ||
-    (!namesTheDoer && BYSTANDER_RIGHT_BEFORE.test(before)) ||
+    (!namesHim && BYSTANDER_IS_SUBJECT.test(before)) ||
+    (!namesHim && !/^(?:and|then) /.test(matched) && BYSTANDER_RIGHT_BEFORE.test(before)) ||
     BY_SOMEONE_ELSE.test(after) ||
     FROM_BEFORE_IS_SUBJECT.test(before) ||
-    FROM_BEFORE_IS_SUBJECT.test(previous)
+    (!namesHim && FROM_BEFORE_RIGHT_BEFORE.test(before)) ||
+    ANOTHER_STORY.test(before) ||
+    OPENS_WITH_FROM_BEFORE.test(previous) ||
+    VIOLENT_FAMILY.test(before) ||
+    VIOLENT_FAMILY.test(previous)
   );
 }
+
+// ---------------------------------------------------------------------------
+// Harmless, and the verdict
+// ---------------------------------------------------------------------------
 
 /** The match, 8 words before it and 12 after: what makes it harmless has to be close, not anywhere in a long answer. */
 function closeBy({ before, matched, after }: Statement): string {
   return `${/(?:\S+ ){0,8}$/.exec(before)![0]}${matched}${/^(?: \S+){0,12}/.exec(after)![0]}`;
 }
 
-function isHarmless(rule: ScreenRule, statement: Statement): boolean {
-  if (!rule.unless) return false;
-  // What someone was scared of is often in the sentence next to it: "We did a haunted house. I was scared the whole time."
-  if (rule.group === "unsafe" && (rule.unless.test(statement.previous) || rule.unless.test(statement.next))) return true;
-  return rule.unless.test(closeBy(statement));
-}
-
-/** "He never hit me" is denied. "He never hit me until last night" isn't. */
-function isDenied({ before, after }: Statement): boolean {
-  return DENIED.test(before) && !/^ (?:until|before)\b/.test(after);
+function isHarmless({ unless, unlessNextTo }: ScreenRule, statement: Statement): boolean {
+  if (unless?.test(closeBy(statement))) return true;
+  return unlessNextTo ? unlessNextTo.test(statement.previous) || unlessNextTo.test(statement.next) : false;
 }
 
 function applies(rule: ScreenRule, text: string, isAct: boolean): boolean {
   for (const match of text.matchAll(rule.pattern)) {
     const statement = statementAt(text, match);
     if (isDenied(statement) || isHarmless(rule, statement)) continue;
-    if (rule.group !== "minor" && LONG_AGO.test(statement.before + statement.after)) continue;
+    if (rule.group !== "minor" && isAnotherTime(statement)) continue;
     if (isAct && isAboutSomeoneElse(statement)) continue;
     return true;
   }

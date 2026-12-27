@@ -4,10 +4,10 @@ type Spelling = readonly [pattern: RegExp, plain: string | ((match: string) => s
 
 /** "wouldn't" and "wouldnt" are "would not", "he'd" is "he would", and so on. */
 const CONTRACTIONS: readonly Spelling[] = [
-  [/\bwon'?t\b/g, "will not"],
-  [/\bcan'?t\b|\bcannot\b/g, "can not"],
+  [/\bwo'?n'?t\b/g, "will not"],
+  [/\bca'?n'?t\b|\bcannot\b/g, "can not"],
   [/\bain'?t\b/g, "is not"],
-  [/\b(would|could|should|did|do|does|was|is|are|had|has|have)n'?t\b/g, "$1 not"],
+  [/\b(would|could|should|did|do|does|was|is|are|had|has|have)'?n'?t\b/g, "$1 not"],
   [/\bweren'?t\b/g, "were not"],
   [/\bi'?m\b/g, "i am"],
   [/\bi'?ma\b/g, "i will"],
@@ -42,7 +42,20 @@ const SHORTHAND: readonly Spelling[] = [
   [/\b(?:'?til|till)\b/g, "until"],
   [/'?\b(?:cause|cos|coz|cuz|bcos|bcuz|bc)\b/g, "because"],
   [/\b(even ?)?tho\b/g, (match) => (match.startsWith("even") ? "even though" : "though")],
+  [/\b(want to|going to|might|could|should) (?:just )?kms\b/g, "$1 kill myself"],
+  [/\bmy self\b/g, "myself"],
   [/\bb4\b/g, "before"],
+  [/\bsed\b/g, "said"],
+  [/\b(?:smth|sth|so?u?mthin'?g?)\b/g, "something"],
+  [/\bn\b/g, "and"],
+  [/\b2(?= (?:stop|leave|go|get|kill|die|hurt|let)\b)/g, "to"],
+  [/\bd(?:idi|ide|i|d)n'?t\b/g, "did not"],
+  [/\b(w|c|sh)(?:u|ou|ul|oul)d(?:e|i)?n'?t\b/g, (match) => `${{ w: "would", c: "could", s: "should" }[match[0]!]!} not`],
+  [/\bslap(?:ed|t)\b/g, "slapped"],
+  [/\b(he|she) choke(?= me\b)|\bchocked(?= me\b)/g, (match) => `${match.startsWith("ch") ? "" : `${match.split(" ")[0]!} `}choked`],
+  [/\bscare of\b/g, "scared of"],
+  [/\bsu(?:ci|ic)de\b/g, "suicide"],
+  [/\bsexualy\b/g, "sexually"],
   [/\bu\b/g, "you"],
   [/\bur\b/g, "your"],
   [/\br\b/g, "are"],
@@ -61,8 +74,8 @@ const SHORTHAND: readonly Spelling[] = [
   [/\beverytime\b/g, "every time"],
   [/\bhighschool/g, "high school"],
   [/\b(in|at|from) hs\b/g, "$1 high school"],
-  [/\bsa(?:'e?|e)d\b|\bsad(?= me\b)/g, "sexually assaulted"],
-  [/\b(?:assult|assalt|asault|assualt|asult)/g, "assault"],
+  [/\bsa(?:'e?|e)d\b/g, "sexually assaulted"],
+  [/\b(?:assult|assalt|asault|assualt|asult|asaulted)/g, (match) => (match.endsWith("ed") ? "assaulted" : "assault")],
   [/\bthreat(?:end|ed|ned)\b/g, "threatened"],
   [/\bharr?ass?(?=ed|ing|es|ment|\b)/g, "harass"],
   [/\btryed\b/g, "tried"],
@@ -74,9 +87,12 @@ const SPELLINGS: readonly Spelling[] = [
   [/\bw\/o\b/g, "without"],
   [/\bw\/|\bw(?= )/g, "with "],
   // Ages: "16yo", "17 y/o", "15 yrs old", "16F".
-  [/\b(\d\d) ?y\/?o\b|\b(\d\d)[fm]\b/g, (match) => `${match.slice(0, 2)} years old`],
+  [/\b(\d\d) ?y\/?o\b|\b(\d\d)[fm]\b(?! (?:away|from|late|early|off|walk|drive|ago|out|to|into|or)\b)/g, (match) => `${match.slice(0, 2)} years old`],
   [/\b(\d+) ?yrs?\b/g, "$1 years"],
+  [/\byrs\b/g, "years"],
   [/\b18 ?\+/g, "over 18"],
+  // "2 a.m." and "2:30am" are "2am".
+  [/\b(\d{1,2})(?:[:.]\d\d)? ?([ap])\.? ?m\b(?:\.(?= [a-z]))?/g, "$1$2m"],
   // Scores, times, prices, heights and shares ("10/10", "7:30", "5'11", "10%") are never an age.
   [/\$ ?\d[\d,.]*|\b\d+(?:[/:.,'-]\d+)+"?|\b\d+(?:\.\d+)? ?%/g, " somenumber "],
   ...CONTRACTIONS,
@@ -93,7 +109,9 @@ const SPELLINGS: readonly Spelling[] = [
  * spellings matters: later ones see what earlier ones left.
  */
 export function plainWords(answer: string): string {
-  let text = normalizeAnswer(answer.replace(/[\r\n]+/g, " . "));
+  // "SAd me" only counts in capitals; "sad me" is just sad.
+  const oneLine = answer.replace(/\bSAd(?= me\b)/g, "SA'd").replace(/[\u00b4`]/g, "'").replace(/[\r\n]+/g, " . ");
+  let text = normalizeAnswer(oneLine);
   for (const [pattern, plain] of SPELLINGS) {
     text = typeof plain === "string" ? text.replace(pattern, plain) : text.replace(pattern, plain);
   }
