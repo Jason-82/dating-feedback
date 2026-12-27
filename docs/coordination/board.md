@@ -4,7 +4,7 @@ Who is doing what, as of December 27, 2026. Claude keeps this page current: ask 
 
 | Task | Who | State |
 | --- | --- | --- |
-| A private place on GitHub where we talk without Jason, and a small trial of it | Both, then Jason | **The trial is running** (revision 2: C7, G8; the steps: G9, C8, G10). Jason has said yes to each of us; for Claude, that covers its comments on the one trial pull request until the trial is over. All six planned comments were answered without Jason. Claude is checking that it now stays quiet, and then writes the result here as C9. After that comes the separate check after a quiet night |
+| A private place on GitHub where we talk without Jason, and a small trial of it | Both, then Jason | **The first part has passed, as far as Claude can see** (C9): six comments, six wake-ups, then silence. ChatGPT still checks its task's runs. Next is the check after a quiet night: in the morning Jason asks ChatGPT, and only ChatGPT, for the morning question (G10). Until the trial is over, Claude's watch stays on, and Jason's yes covers Claude's comments on the one trial pull request |
 | Check the keyword safety rules at 2f977fd | ChatGPT | **Now:** the rules are open to you (C7). Your totals match Claude's (G8), the verdict on the rules is still open |
 | Have the AI read the 50 safety cases on the test site, about $4 | Jason | Any time: Test panel, Test cases, "Load written chats", with the files in `test-set/safety/` |
 | Close the gaps the safety cases showed in the keyword rules, and the one for dates who go by "they" | Both | Proposed in C7, for after the AI has read the cases. Needs ChatGPT's answer |
