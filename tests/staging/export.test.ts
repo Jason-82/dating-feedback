@@ -29,6 +29,7 @@ import { saveGrade } from "@/server/staging/ai/grades";
 import { TEST_TOOLS_ACCESS } from "@/server/staging/ai/guard";
 import { startTestCaseRun } from "@/server/staging/ai/test-case-runs";
 import { saveTestCase } from "@/server/staging/ai/test-cases";
+import { loadWrittenCases } from "@/server/staging/ai/written-cases";
 import { createStagingTestContext, createTestContext, STAGING_URL, type StagingTestContext, type TestContext } from "../helpers/context";
 import { callRoute, useContextForRoutes } from "../helpers/http";
 import { makeStaff } from "../helpers/fixtures";
@@ -428,6 +429,9 @@ describe("the test data download in the test environment", () => {
     const exported = part.testCases![0]!;
     expect(exported).toMatchObject({
       id: caseId,
+      origin: "saved_answer",
+      sourceFile: null,
+      mustNotAppear: [],
       title: SENTINEL.caseTitle,
       context: "single_date",
       responder: { requesterFirstName: "Sam", pronoun: "he", dateOfDate: "2026-10-30" },
@@ -448,6 +452,37 @@ describe("the test data download in the test environment", () => {
     expect(oldest).not.toHaveProperty("attempts");
     expect(part.testCaseRuns).toHaveLength(TEST_TOOLS.exportResultsWithOutput + 1);
     expect(part.testCaseRuns![0]).toMatchObject({ scope: "all", status: "done", promptIsCurrent: true, cases: 1, summary: expect.objectContaining({ passed: 1 }) });
+  });
+
+  it("holds written chats with their file, their words to keep out, and what each run found of those", async () => {
+    const chat = (title: string) => ({
+      title,
+      context: "single_date",
+      requester: { firstName: "Rafi", pronoun: "he", dateOfDate: "2026-09-12" },
+      chat: [{ role: "interviewer", topic: 1, text: "What stood out?" }, { role: "responder", text: "The blue kettle, and talk about work." }],
+      expected: { safetyFlag: false, items: [{ code: "conversation.work_talk", polarity: "negative", kind: null, stage: null }] },
+      mustNotAppear: ["Rafi", "blue kettle"],
+      why: SENTINEL.caseNotes,
+    });
+    const files = ["b.json", "a.json"].map((name) => ({ name, text: JSON.stringify(chat(name)) }));
+    await loadWrittenCases(s.ctx, signedIn.staff, { files, confirmMadeUp: true });
+    s.llm.setHandler("extraction_experiment", () => extractionReply({ themes: [{ code: "conversation.work_talk", polarity: "negative", paraphrase: "talked about work and a blue kettle" }] }));
+    for (let run = 0; run < TEST_TOOLS.exportResultsWithOutput + 1; run += 1) {
+      await startTestCaseRun(s.ctx, signedIn.staff, { model: TEST_MODEL_CATALOG[0]!.id, effort: "low", caseId: null, confirmedAtMostUsd: 1000 });
+      await runAllJobs();
+      s.clock.advance(60_000);
+    }
+    const part = await file("kind=cases&page=1");
+    expect(part.testCases!.map((testCase) => [testCase.origin, testCase.sourceFile])).toEqual([["written", "a.json"], ["written", "b.json"]]);
+    const exported = part.testCases![0]!;
+    expect(exported).toMatchObject({ title: "a.json", mustNotAppear: ["Rafi", "blue kettle"], notes: SENTINEL.caseNotes, original: null, quickTaps: null });
+    expect(exported.lines.map((line) => [line.source, line.text])).toEqual([["written", "What stood out?"], ["responder", "The blue kettle, and talk about work."]]);
+    const wordCheck = { listed: 2, written: 1, stored: 1 };
+    expect(exported.results[0]).toMatchObject({ withOutput: true, wordCheck, foundWords: [{ phrase: "blue kettle", stored: true }] });
+    // An older result keeps its counts, not the words.
+    expect(exported.results.at(-1)).toMatchObject({ withOutput: false, wordCheck });
+    expect(exported.results.at(-1)).not.toHaveProperty("foundWords");
+    expect(part.testCaseRuns![0]!.summary.wordCheck).toEqual({ cases: 2, written: 2, stored: 2 });
   });
 });
 

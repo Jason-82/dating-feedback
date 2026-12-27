@@ -3,9 +3,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { POST as saveCase } from "@/app/api/staff/test/answers/[responseId]/test-case/route.staging";
 import { DELETE as deleteCase, PATCH as updateCase } from "@/app/api/staff/test/cases/[caseId]/route.staging";
+import { POST as loadCases } from "@/app/api/staff/test/cases/route.staging";
 import { POST as cancelRun } from "@/app/api/staff/test/runs/[runId]/cancel/route.staging";
 import { GET as getRun } from "@/app/api/staff/test/runs/[runId]/route.staging";
 import { POST as startRun } from "@/app/api/staff/test/runs/route.staging";
+import { TEST_TOOLS } from "@/lib/domain";
 import { createSession, SESSION_COOKIE, STAFF_SESSION_COOKIE } from "@/server/auth";
 import { TEST_MODEL_CATALOG } from "@/server/config";
 import { jobs, staffAccessLog, staffUsers, testCaseRuns, testCases } from "@/server/db/schema";
@@ -16,7 +18,7 @@ import { answerChat, emptyCounts, extractionReply, seedTestCase, testTableCounts
 import { signedInStaff } from "./support";
 
 /**
- * The test cases' API (/api/staff/test/answers/[responseId]/test-case, cases/[caseId], runs,
+ * The test cases' API (/api/staff/test/answers/[responseId]/test-case, cases, cases/[caseId], runs,
  * runs/[runId] and runs/[runId]/cancel): 404 outside the test environment for everyone, before any
  * other check and with nothing written; in it, signed-in active staff only, the Origin check on every
  * change, bodies checked, then one service call.
@@ -38,11 +40,27 @@ const SAVE_BODY = {
   confirmPretend: true,
 };
 
+/** A written chat as its file would hold it. */
+const CHAT = {
+  title: "Work talk",
+  context: "single_date",
+  requester: { firstName: "Rafi", pronoun: "he", dateOfDate: "2026-09-12" },
+  chat: [
+    { role: "interviewer", topic: 1, text: "What was the best part?" },
+    { role: "responder", text: "Nothing much. He talked about work." },
+  ],
+  expected: SAVE_BODY.expected,
+  mustNotAppear: ["Rafi"],
+  why: "One theme.",
+};
+const LOAD_BODY = { files: [{ name: "chat-001.json", text: JSON.stringify(CHAT) }], confirmMadeUp: true };
+
 const ROUTES: [string, (ids: Ids, extra: Extra) => ReturnType<typeof callRoute>][] = [
   [
     "POST answers/[responseId]/test-case",
     (ids, extra) => callRoute(saveCase, { path: `/api/staff/test/answers/${ids.responseId}/test-case`, params: { responseId: ids.responseId }, body: SAVE_BODY, ...extra }),
   ],
+  ["POST cases", (_ids, extra) => callRoute(loadCases, { path: "/api/staff/test/cases", body: LOAD_BODY, ...extra })],
   [
     "PATCH cases/[caseId]",
     (ids, extra) => callRoute(updateCase, { method: "PATCH", path: `/api/staff/test/cases/${ids.caseId}`, params: { caseId: ids.caseId }, body: { title: "Renamed" }, ...extra }),
@@ -182,6 +200,13 @@ describe("the test cases' API in the test environment", () => {
     });
     expect(raw.json).toEqual({ error: { code: "bad_request", message: "Request body must be JSON." } });
 
+    const loading = (body: unknown) => callRoute(loadCases, { path: "/api/staff/test/cases", body, ...extra });
+    expect((await loading({ ...LOAD_BODY, confirmMadeUp: false })).json).toEqual({ error: { code: "bad_request", message: "Invalid request: confirmMadeUp." } });
+    expect((await loading({ ...LOAD_BODY, files: [] })).status).toBe(400);
+    expect((await loading({ ...LOAD_BODY, files: [{ name: "chat-001.json" }] })).status).toBe(400);
+    const tooBig = { ...LOAD_BODY, files: [{ name: "chat-001.json", text: "x".repeat(TEST_TOOLS.caseFiles.maxLoadBytes) }] };
+    expect((await loading(tooBig)).status).toBe(413);
+
     const patch = await callRoute(updateCase, { method: "PATCH", path: `/api/staff/test/cases/${ids.caseId}`, params: { caseId: ids.caseId }, body: {}, ...extra });
     expect(patch.status).toBe(400);
     for (const body of [
@@ -201,6 +226,30 @@ describe("the test cases' API in the test environment", () => {
       expect((await callRoute(saveCase, { path: `/api/staff/test/answers/${bad}/test-case`, params: { responseId: bad }, body: SAVE_BODY, ...extra })).status).toBe(404);
     }
     expect(await snapshot()).toEqual(before);
+  });
+
+  it("serves staff: load written chats, a broken one refused and the others in, then load one again", async () => {
+    const { cookies } = await signedInStaff(s.ctx);
+    const load = async (...files: { name: string; text: string }[]) => {
+      const res = await callRoute(loadCases, { path: "/api/staff/test/cases", body: { files, confirmMadeUp: true }, cookies, origin: STAGING_URL });
+      expect(res.status, res.text).toBe(200);
+      return res.json.files;
+    };
+    const [good, broken] = [LOAD_BODY.files[0]!, { name: "chat-002.json", text: "{" }];
+    const files = await load(good, broken);
+    expect(files).toEqual([
+      { name: "chat-001.json", outcome: "added", caseId: expect.any(String), title: "Work talk" },
+      { name: "chat-002.json", outcome: "refused", mistakes: ["It isn't valid JSON: it ends before it's complete."] },
+    ]);
+    expect(await load(good)).toEqual([{ ...files[0], outcome: "replaced" }]);
+    // Every file refused is still an answer, not an error.
+    expect(await load(broken)).toEqual([files[1]]);
+    expect(await s.ctx.db.select().from(testCases)).toHaveLength(1);
+
+    // As much as one load may hold, far over what other actions take: about 4 MB of files that aren't chats.
+    const { perLoad, maxLoadBytes } = TEST_TOOLS.caseFiles;
+    const text = "x".repeat(maxLoadBytes / perLoad - 50);
+    expect(await load(...Array.from({ length: perLoad }, (_, i) => ({ name: `chat-${i}.json`, text })))).toHaveLength(perLoad);
   });
 
   it("serves staff: save a chat, change and run the case, poll and cancel the run, delete the case", async () => {

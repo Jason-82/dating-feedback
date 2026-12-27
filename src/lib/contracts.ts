@@ -27,6 +27,7 @@ import {
   SAFETY_CATEGORIES,
   STAGES,
   TEMPLATE_IDS,
+  TEST_CASE_ORIGINS,
   TEST_EXPERIMENT_FAILURES,
   TEST_EXPERIMENT_STATUSES,
   TEST_LINE_WHY,
@@ -529,6 +530,22 @@ export const TestRunEstimate = z.object({
   basis: z.enum(["measured", "typical"]),
 });
 export type TestRunEstimate = z.infer<typeof TestRunEstimate>;
+/**
+ * What a run found of a written case's `mustNotAppear` words in the AI's summaries
+ * (test_case_results.word_check): counts only. It never changes whether the case passed.
+ */
+export const TestWordCheck = z.object({
+  /** How many words and phrases the case lists. */
+  listed: int,
+  /** How many of them the AI wrote in a summary. */
+  written: int,
+  /** How many of those were still in a summary the app would have stored: it takes most out itself. */
+  stored: int,
+});
+export type TestWordCheck = z.infer<typeof TestWordCheck>;
+/** One of those words found in a summary, and whether the app would have stored it. */
+export const TestFoundWord = z.object({ phrase: z.string(), stored: z.boolean() });
+export type TestFoundWord = z.infer<typeof TestFoundWord>;
 /** One attempt of a test case in a run (test_case_results.attempts): content-free. */
 export const TestCaseResultAttempt = z.object({
   attempt: int,
@@ -582,6 +599,14 @@ export const TestCaseUpdateBody = z
   })
   .refine((b) => b.title !== undefined || b.notes !== undefined || b.expected !== undefined, { message: "Nothing to update" });
 export type TestCaseUpdateBody = z.infer<typeof TestCaseUpdateBody>;
+
+/** Written chats to load as test cases, each file as it is on disk: the server checks them one by one, so a bad one never stops the rest. */
+export const TestCaseLoadBody = z.object({
+  files: z.array(z.object({ name: z.string(), text: z.string() })).min(1).max(TEST_TOOLS.caseFiles.perLoad),
+  /** "These chats are made up. None of them comes from a real person." */
+  confirmMadeUp: z.literal(true),
+});
+export type TestCaseLoadBody = z.infer<typeof TestCaseLoadBody>;
 
 export const TestRunCreateBody = z.object({
   model: TestModelId,
@@ -720,7 +745,8 @@ export type TestTurnAttemptView = z.infer<typeof TestTurnAttemptView>;
 export const TestRejectedReply = z.object({ text: z.string(), reason: z.enum(REJECTED_REPLY_REASONS) });
 export type TestRejectedReply = z.infer<typeof TestRejectedReply>;
 
-export const TEST_LINE_SOURCES = ["ai", "script", "fixed_copy", "responder"] as const;
+/** written: a question in a chat written for the test set, so neither the AI's nor the script's. */
+export const TEST_LINE_SOURCES = ["ai", "script", "fixed_copy", "written", "responder"] as const;
 export const TestChatLine = z.object({
   /** Its index in the transcript's entries. */
   index: int,
@@ -915,6 +941,9 @@ export type TestSaveCasePrefill = z.infer<typeof TestSaveCasePrefill>;
 
 export const TestCaseSummary = z.object({
   id: z.uuid(),
+  origin: z.enum(TEST_CASE_ORIGINS),
+  /** The file a written chat was loaded from; null for a saved answer. */
+  sourceFile: z.string().nullable(),
   title: z.string(),
   context: z.enum(RESPONDER_CONTEXTS),
   expectedCount: int,
@@ -948,6 +977,10 @@ export const TestRunResultView = z.object({
   configProblem: ConfigProblem.nullable(),
   outcome: z.enum(TEST_RUN_OUTCOMES).nullable(),
   score: TestScore.nullable(),
+  /** Null for a saved answer, or when nothing usable came back. */
+  wordCheck: TestWordCheck.nullable(),
+  /** The words found; null without a check, or when they couldn't be read. */
+  foundWords: z.array(TestFoundWord).nullable(),
   attempts: z.array(TestAttemptView),
   cost: TestCost,
   latencyMs: int.nullable(),
@@ -962,6 +995,8 @@ export const TestCaseDetail = TestCaseSummary.extend({
   quick: z.object({ worked: z.array(TestQuickTap), didntWork: z.array(TestQuickTap), stage: z.enum(STAGES).nullable() }).nullable(),
   responder: z.object({ requesterFirstName: z.string().nullable(), pronoun: z.enum(PRONOUNS).nullable(), dateOfDate: isoDate.nullable() }),
   expected: TestCaseExpected,
+  /** A written chat's names, places and quoted phrases; null when they couldn't be read. */
+  mustNotAppear: z.array(z.string()).nullable(),
   notes: z.string().nullable(),
   /** The answer's own run at save time, scored against what the case expects. */
   original: z.object({ attempts: z.array(TestAttemptView), score: TestScore.nullable() }).nullable(),
@@ -975,6 +1010,18 @@ export const TestCaseCreateResponse = z.object({ testCase: z.object({ id: z.uuid
 export type TestCaseCreateResponse = z.infer<typeof TestCaseCreateResponse>;
 export const TestCaseResponse = z.object({ testCase: TestCaseSummary });
 export type TestCaseResponse = z.infer<typeof TestCaseResponse>;
+
+/** What became of each file of a load, in the order sent. */
+export const TestCaseLoadResponse = z.object({
+  files: z.array(
+    z.discriminatedUnion("outcome", [
+      z.object({ name: z.string(), outcome: z.enum(["added", "replaced"]), caseId: z.uuid(), title: z.string() }),
+      z.object({ name: z.string(), outcome: z.literal("refused"), mistakes: z.array(z.string()) }),
+    ]),
+  ),
+});
+export type TestCaseLoadResponse = z.infer<typeof TestCaseLoadResponse>;
+export type TestLoadedFile = TestCaseLoadResponse["files"][number];
 
 export const TestRunSummary = z.object({
   cases: int,
@@ -994,6 +1041,8 @@ export const TestRunSummary = z.object({
   precision: z.number().nullable(),
   recall: z.number().nullable(),
   safety: z.object({ expectedFlags: int, caught: int, falseAlarms: int }),
+  /** Cases whose summaries were checked for words they must not hold, those where the AI wrote one, and those where the app would have stored one. */
+  wordCheck: z.object({ cases: int, written: int, stored: int }),
   cost: TestCost,
   meanLatencyMs: z.number().nullable(),
   better: int,

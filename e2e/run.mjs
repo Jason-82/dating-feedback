@@ -7,7 +7,7 @@
 // and console email, then drives three browsers (requester, responder, a second device) with
 // Playwright. The production CSP is active, so any blocked script or style fails the run.
 import { spawn } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -246,6 +246,17 @@ async function run(browser, serverLog) {
   const datesJson = await (await requester.request.get(`${BASE}/api/dates`)).json();
   const linkKeys = Object.keys(datesJson.dates[0].link).sort().join(",");
   check("the date API exposes only the link's status fields", linkKeys === "context,createdAt,expiresAt,status,templateId", linkKeys);
+
+  // ---- The testing tools aren't in this build ------------------------------------------------
+  const built = Object.keys(JSON.parse(readFileSync(new URL("../.next/server/app-paths-manifest.json", import.meta.url), "utf8")));
+  const testOnly = built.filter((route) => route.includes("/staff/test"));
+  check("the build has none of the test environment's pages and actions", built.length > 0 && testOnly.length === 0, testOnly.join(", "));
+  const nowhere = [];
+  for (const path of ["/staff/test", "/staff/test/cases", "/staff/test/cases/load"]) nowhere.push(await requester.request.get(`${BASE}${path}`));
+  const load = { files: [{ name: "chat-001.json", text: "{}" }], confirmMadeUp: true };
+  nowhere.push(await requester.request.post(`${BASE}/api/staff/test/cases`, { data: load, headers: { origin: BASE } }));
+  const statuses = nowhere.map((res) => res.status()).join(",");
+  check("the test panel, and the page and action that load written chats, answer 404", statuses === "404,404,404,404", statuses);
 
   // ---- Pages render under the production CSP with no errors ---------------------------------
   check("no console errors or CSP violations", problems.length === 0, problems.join(" | "));

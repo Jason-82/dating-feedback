@@ -27,6 +27,7 @@ import {
   type Pronoun,
   type ResponderContext,
   type Stage,
+  type TestCaseOrigin,
   type TestRunScope,
   type TestRunStatus,
   type TestSkipReason,
@@ -62,7 +63,7 @@ import { INTERVIEW_PROMPT_VERSION } from "../../interview/service";
 import { decryptTranscript, type TranscriptEntry } from "../../interview/transcript";
 import { LIST_ACCESS_OBJECT_ID, parseBody, type StaffActor } from "../../moderation/access-log";
 import { lastUsable, runsNewestFirst, skipReasonOf } from "./answers";
-import { isUnreadable, openCaseNotes, openCaseOriginal, openCaseResponder, openCaseTranscript, readableOrNull } from "./codecs";
+import { isUnreadable, openCaseMustNotAppear, openCaseNotes, openCaseOriginal, openCaseResponder, openCaseTranscript, readableOrNull } from "./codecs";
 import { experimentStatusOf } from "./experiments";
 import { gradesTheExtraction, gradeViewOf } from "./grades";
 import { assertTestToolsCaller, logTestToolsRead } from "./guard";
@@ -70,7 +71,7 @@ import { chatLines } from "./lines";
 import { modelLabel } from "./models";
 import { sumCosts } from "./pricing";
 import { expectedFromGrade, extractedFromKept, scoreExtraction, summarizeScores, type Extracted } from "./scoring";
-import { changesOf, resultView, summarizedResultOf, titleOf, type ResultChange, type ResultWithRun } from "./test-cases";
+import { changesOf, NEWEST_CASES_FIRST, resultView, summarizedResultOf, titleOf, type ResultChange, type ResultWithRun } from "./test-cases";
 import { attemptView, callView, chatStepOf, plainAttemptView, storedItemView } from "./views";
 
 /**
@@ -186,6 +187,9 @@ interface QuickTap {
 
 export interface ExportedCase {
   id: string;
+  origin: TestCaseOrigin;
+  /** The file a written chat was loaded from. */
+  sourceFile: string | null;
   title: string;
   context: ResponderContext;
   createdAt: string;
@@ -194,6 +198,8 @@ export interface ExportedCase {
   quickTaps: { worked: QuickTap[]; didntWork: QuickTap[]; stage: Stage | null } | null;
   responder: { requesterFirstName: string | null; pronoun: Pronoun | null; dateOfDate: string | null };
   expected: TestCaseExpected;
+  /** A written chat's names, places and quoted phrases. */
+  mustNotAppear: string[];
   notes: string | null;
   original: { attempts: TestAttemptView[]; score: TestScore | null } | null;
   sourceVersions: { extraction: string | null; extractionPromptFingerprint: string | null; interviewPrompt: string | null };
@@ -203,7 +209,7 @@ export interface ExportedCase {
 
 export type ExportedResult =
   | (TestRunResultView & { withOutput: true })
-  | (Omit<TestRunResultView, "attempts" | "caseTitle"> & { withOutput: false });
+  | (Omit<TestRunResultView, "attempts" | "caseTitle" | "foundWords"> & { withOutput: false });
 
 export interface ExportedRun {
   id: string;
@@ -480,12 +486,12 @@ async function estimatedCaseSizes(db: Db): Promise<{ sizes: number[]; firstPartR
     .select({
       id: testCases.id,
       content: sql<number>`(octet_length(${testCases.titleEnc}) + octet_length(${testCases.transcriptEnc}) + octet_length(${testCases.responderEnc})
-        + coalesce(octet_length(${testCases.notesEnc}), 0))::int`,
+        + coalesce(octet_length(${testCases.mustNotAppearEnc}), 0) + coalesce(octet_length(${testCases.notesEnc}), 0))::int`,
       original: sql<number>`coalesce(octet_length(${testCases.originalEnc}), 0)::int`,
       jsonb: sql<number>`(coalesce(octet_length(${testCases.quickTaps}::text), 0) + octet_length(${testCases.expected}::text))::int`,
     })
     .from(testCases)
-    .orderBy(desc(testCases.createdAt), desc(testCases.id));
+    .orderBy(...NEWEST_CASES_FIRST);
   // Each case's results, newest run first, as the file lists them.
   const results = await db
     .select({
@@ -569,7 +575,7 @@ function fileHeader(
 const README_COMMON: Record<string, string> = {
   file:
     "Test data from the date feedback app's test environment, for a person or an AI to read. It is meant to hold only answers " +
-    "testers wrote while playing pretend people: share it only if that is true of every one. Times are UTC. exportedAt, the model " +
+    "testers wrote while playing pretend people, and chats made up for the test set: share it only if that is true of every one. Times are UTC. exportedAt, the model " +
     "calls, and the test cases with their runs are on real time; testTime and the answers (their chats, attempts, grades and " +
     "re-runs) are on the test environment's clock, which can run ahead of real time.",
   versions:
@@ -619,13 +625,16 @@ const README_ANSWERS: Record<string, string> = {
 
 const README_CASES: Record<string, string> = {
   testCases:
-    "Every test case in this part, newest first: a chat a tester saved on purpose with what the AI should find (expected; with a " +
-    "safety flag expected, no themes). lines is the saved chat. responder holds what the scrubber needs. original is the chat's " +
-    "own extraction when it was saved, scored against what the case expects.",
+    "Every test case in this part, newest first: a chat a tester saved on purpose (origin saved_answer) or one written for the test " +
+    "set and loaded from its file (origin written, with its sourceFile), and what the AI should find (expected; with a safety flag " +
+    "expected, no themes). lines is the chat. responder holds what the scrubber needs. mustNotAppear is a written chat's names, " +
+    "places and quoted phrases, which no summary may hold. original is a saved chat's own extraction when it was saved, scored " +
+    "against what the case expects.",
   "testCases.results":
     "The case's results in runs, newest first: the latest few with every attempt and what the model sent back, older ones with " +
     "their scores only. outcome pass: everything matched; pass_with_differences: the same themes, but a 'when' or type differs; " +
-    "change: against the case's previous result on the same model and effort.",
+    "change: against the case's previous result on the same model and effort. wordCheck: of the case's mustNotAppear words, how " +
+    "many the AI wrote in a summary and how many of those the app would have stored (foundWords names them); it never changes outcome.",
   testCaseRuns: "In the first part only: every run of the test cases, newest first, with its estimate when it started and a summary of its results.",
 };
 
@@ -922,7 +931,7 @@ async function modelCallLog(ctx: Pick<AppContext, "db" | "clock">): Promise<Pick
 type CaseRow = typeof testCases.$inferSelect;
 
 async function exportedCases(ctx: AppContext, page: { offset: number; limit: number }, limits: OutputLimits): Promise<ExportedCase[]> {
-  const rows = await ctx.db.select().from(testCases).orderBy(desc(testCases.createdAt), desc(testCases.id)).offset(page.offset).limit(page.limit);
+  const rows = await ctx.db.select().from(testCases).orderBy(...NEWEST_CASES_FIRST).offset(page.offset).limit(page.limit);
   if (rows.length === 0) return [];
   const results = await resultsOfCases(ctx.db, rows.map((row) => row.id));
   const changes = await changesOf(ctx.db, results);
@@ -933,13 +942,25 @@ async function exportedCases(ctx: AppContext, page: { offset: number; limit: num
     const transcript = readableOrNull(openCaseTranscript(ctx.crypto, row.id, row.transcriptEnc));
     const responder = readableOrNull(openCaseResponder(ctx.crypto, row.id, row.responderEnc));
     const own = results.filter(({ result }) => result.caseId === row.id);
+    // The test_cases check holds it to the list.
+    const origin = row.origin as TestCaseOrigin;
     return {
       id: row.id,
+      origin,
+      sourceFile: row.sourceFile,
       title,
       context: contextOf(row.context),
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
-      lines: chatLines({ entries: transcript?.entries ?? [], steps: [], endReason: null, badQuestions: [], interviewModel: ctx.config.llm.interviewModel, firstName: responder?.requesterFirstName ?? null }),
+      lines: chatLines({
+        entries: transcript?.entries ?? [],
+        written: origin === "written",
+        steps: [],
+        endReason: null,
+        badQuestions: [],
+        interviewModel: ctx.config.llm.interviewModel,
+        firstName: responder?.requesterFirstName ?? null,
+      }),
       quickTaps: quickTapsView(row.quickTaps),
       responder: {
         requesterFirstName: responder?.requesterFirstName ?? null,
@@ -947,6 +968,7 @@ async function exportedCases(ctx: AppContext, page: { offset: number; limit: num
         dateOfDate: responder?.dateOfDate ?? null,
       },
       expected,
+      mustNotAppear: readableOrNull(openCaseMustNotAppear(ctx.crypto, row.id, row.mustNotAppearEnc)) ?? [],
       notes: readableOrNull(openCaseNotes(ctx.crypto, row.id, row.notesEnc)),
       original: originalOf(ctx, row, expected, currentFingerprint),
       sourceVersions: {
@@ -1000,6 +1022,7 @@ function scoresOnly(withRun: ResultWithRun, change: ResultChange): ExportedResul
     configProblem: result.configProblem as ExportedResult["configProblem"],
     outcome: summarized.outcome,
     score: summarized.score,
+    wordCheck: summarized.wordCheck,
     cost: summarized.cost,
     latencyMs: summarized.latencyMs,
     change,

@@ -17,7 +17,8 @@ import { costOfUsage, sumCosts } from "./pricing";
  * A chat as the AI testing tools show it: each line, whether it is the AI's words, the script's or
  * fixed text, and why. Lines after a model call carry the step the recorder kept for them (its
  * attempts and the replies the server didn't use); a chat read before the tools existed, or a saved
- * test case, has no steps, and its lines say what the transcript itself shows.
+ * test case, has no steps, and its lines say what the transcript itself shows. The questions of a
+ * chat written for the test set are its writer's: neither the AI nor the script asked them.
  */
 
 /** A transcript entry as either a chat or a saved test case holds it (no time needed). */
@@ -42,6 +43,8 @@ export interface ChatStep {
 
 export interface ChatLinesInput {
   entries: readonly ChatEntry[];
+  /** Whether the chat was written for the test set. */
+  written?: boolean;
   steps: readonly ChatStep[];
   endReason: InterviewEndReason | null;
   /** Entry indexes the grade marks as bad questions. */
@@ -62,7 +65,9 @@ export function chatLines(input: ChatLinesInput): TestChatLine[] {
     const { source, why } =
       entry.role === "responder"
         ? { source: "responder" as const, why: null }
-        : interviewerLine(entry, index, { step, firstQuestion, endReason: input.endReason, entries: input.entries, firstName: input.firstName });
+        : input.written
+          ? { source: "written" as const, why: null }
+          : interviewerLine(entry, index, { step, firstQuestion, endReason: input.endReason, entries: input.entries, firstName: input.firstName });
     const canFlagBadQuestion = entry.role === "interviewer" && entry.kind === "question";
     return {
       index,

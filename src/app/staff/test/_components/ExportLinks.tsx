@@ -3,7 +3,7 @@ import type { TestExportPart } from "@/lib/contracts";
 
 export const EXPORT_HINT =
   "Holds every answer and chat, what the AI sent back, the themes it kept and dropped, your grades and notes, and your test " +
-  "cases with their runs. No emails, date labels or link addresses. Only share it if every answer in it was written by a tester.";
+  "cases with their runs. No emails, date labels or link addresses. Only share it if every answer in it was written by a tester or made up for the test set.";
 export const EXPORT_LOGGED = "Each download is recorded in the staff access log.";
 
 /**

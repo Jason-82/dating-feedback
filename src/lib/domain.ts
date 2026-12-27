@@ -382,8 +382,8 @@ export type TestResultError = (typeof TEST_RESULT_ERRORS)[number];
 export const TEST_WAITING_REASONS = ["over_budget"] as const;
 export type TestWaitingReason = (typeof TEST_WAITING_REASONS)[number];
 
-/** Where a test case came from. Only saved answers for now; generated pretend responders would add their own. */
-export const TEST_CASE_ORIGINS = ["saved_answer"] as const;
+/** Where a test case came from: a chat saved from an answer to a test link, or one written for the test set (test-set/) and loaded from its file. */
+export const TEST_CASE_ORIGINS = ["saved_answer", "written"] as const;
 export type TestCaseOrigin = (typeof TEST_CASE_ORIGINS)[number];
 
 /** The headline of the panel's "Is the AI answering?" card. */
@@ -443,4 +443,19 @@ export const TEST_TOOLS = {
   maxNotesChars: 4000,
   maxExpectedItems: 40,
   maxMissedItems: 20,
+  /**
+   * Written chats loaded from the test set's files (test-set/README.md). One load is one request, kept
+   * under the host's 4.5 MB request limit; a chat at every limit fits well inside maxFileChars.
+   */
+  caseFiles: {
+    perLoad: 100,
+    maxLoadBytes: 4_000_000,
+    maxFileChars: 60_000,
+    maxNameChars: 100,
+    /** A case's `mustNotAppear` words and phrases. */
+    maxMustNotAppear: 40,
+    maxMustNotAppearChars: 200,
+    /** The most mistakes a refused file lists. */
+    maxMistakesShown: 12,
+  },
 } as const;

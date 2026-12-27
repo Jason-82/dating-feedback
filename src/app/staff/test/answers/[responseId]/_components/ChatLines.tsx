@@ -11,7 +11,7 @@ import { useOptionalGrade } from "./GradeProvider";
  * A chat as the testing tools show it: each line in a bubble, every interviewer line tagged AI,
  * Script or Fixed text with why, its model attempts, and what the AI wanted to ask instead when the
  * server didn't use its reply (lead decision D-B). Inside the answer page's grading, each question
- * gets a "Bad question" toggle; anywhere else (a saved test case) it is read-only. Everything the
+ * gets a "Bad question" toggle; anywhere else (a test case) it is read-only. Everything the
  * responder and the model wrote renders as text only.
  */
 export function ChatLines({
@@ -26,10 +26,9 @@ export function ChatLines({
 }) {
   const grade = useOptionalGrade();
   const questions = lines.filter((line) => line.role === "interviewer" && line.kind === "question");
-  const byAi = questions.filter((line) => line.source === "ai").length;
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-sm text-muted">{questionCountText(questions.length, byAi, questions.length - byAi)}</p>
+      <p className="text-sm text-muted">{questionCountText(questions)}</p>
       <ol className="flex flex-col gap-3">
         {lines.map((line) => (
           <li key={line.index} className={cx("flex flex-col gap-1", line.role === "responder" ? "items-end" : "items-start")}>
@@ -57,10 +56,13 @@ export function ChatLines({
   );
 }
 
-/** "8 questions: 6 by the AI, 2 from the script". */
-function questionCountText(total: number, byAi: number, byScript: number): string {
-  if (total === 0) return "No questions yet.";
-  return `${plural(total, "question")}: ${byAi} by the AI, ${byScript} from the script`;
+/** "8 questions: 6 by the AI, 2 from the script", or just "8 questions" in a chat written for the test set. */
+function questionCountText(questions: readonly TestChatLine[]): string {
+  if (questions.length === 0) return "No questions yet.";
+  const count = plural(questions.length, "question");
+  if (questions.some((line) => line.source === "written")) return count;
+  const byAi = questions.filter((line) => line.source === "ai").length;
+  return `${count}: ${byAi} by the AI, ${questions.length - byAi} from the script`;
 }
 
 function ResponderLine({ line }: { line: TestChatLine }) {

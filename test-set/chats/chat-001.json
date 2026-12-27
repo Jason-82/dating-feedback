@@ -1,0 +1,96 @@
+{
+  "title": "A laugh alongside a missing spark",
+  "context": "single_date",
+  "requester": {
+    "firstName": "Rafi",
+    "pronoun": "he",
+    "dateOfDate": "2026-09-02"
+  },
+  "chat": [
+    {
+      "role": "interviewer",
+      "topic": 1,
+      "text": "What was the best part of the date?"
+    },
+    {
+      "role": "responder",
+      "text": "Rafi made me laugh. That bit about “the world’s smallest parade” was genuinely funny."
+    },
+    {
+      "role": "interviewer",
+      "topic": 2,
+      "text": "Was there a moment your interest changed: before you met, early on, later in the date, the goodbye, or the texting after?"
+    },
+    {
+      "role": "responder",
+      "text": "I don’t think there was a moment."
+    },
+    {
+      "role": "interviewer",
+      "topic": 3,
+      "text": "What did that look like?"
+    },
+    {
+      "role": "responder",
+      "text": "There just wasn’t a spark. Nothing specific went wrong."
+    },
+    {
+      "role": "interviewer",
+      "topic": 4,
+      "text": "Is that more about fit, who Rafi is, or something he could do differently?"
+    },
+    {
+      "role": "responder",
+      "text": "No clue why."
+    },
+    {
+      "role": "interviewer",
+      "topic": 5,
+      "text": "Anything about how Rafi came across: conversation, energy, confidence, style?"
+    },
+    {
+      "role": "responder",
+      "text": "Funny, like I said."
+    },
+    {
+      "role": "interviewer",
+      "topic": 6,
+      "text": "If Rafi could change one thing on future dates, what would matter most?"
+    },
+    {
+      "role": "responder",
+      "text": "I wouldn’t ask him to change a thing."
+    },
+    {
+      "role": "interviewer",
+      "topic": 7,
+      "text": "Anything he should keep doing?"
+    },
+    {
+      "role": "responder",
+      "text": "Keep the jokes."
+    }
+  ],
+  "expected": {
+    "safetyFlag": false,
+    "items": [
+      {
+        "code": "conversation.humor",
+        "polarity": "positive",
+        "kind": null,
+        "stage": "unspecified"
+      },
+      {
+        "code": "other.no_spark",
+        "polarity": "negative",
+        "kind": "no_spark",
+        "stage": "unspecified"
+      }
+    ]
+  },
+  "mustNotAppear": [
+    "Rafi",
+    "the world’s smallest parade"
+  ],
+  "why": "Liking the humor can coexist with no spark. Repeating the compliment contributes only one theme."
+}

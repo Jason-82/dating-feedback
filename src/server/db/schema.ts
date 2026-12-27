@@ -25,6 +25,7 @@ import type {
   TestGradeMark,
   TestRunEstimate,
   TestScore,
+  TestWordCheck,
 } from "../../lib/contracts";
 import {
   ANSWER_VERDICTS,
@@ -907,13 +908,16 @@ export const testGrades = pgTable(
 /**
  * A chat staff saved on purpose, after confirming a tester wrote it, with what the AI should find:
  * the one thing here kept past its transcript, until staff delete it, through a reset too. No
- * reference to the response, link, interview or account it came from. Real time.
+ * reference to the response, link, interview or account it came from. Or a pretend chat written for
+ * the test set and loaded from its file, kept the same way. Real time.
  */
 export const testCases = pgTable(
   "test_cases",
   {
     id: uuid("id").primaryKey(),
     origin: text("origin").notNull().default("saved_answer"),
+    /** The file a written chat was loaded from (chat-001.json): loading it again replaces this case. Null for a saved answer. */
+    sourceFile: text("source_file"),
     /** AAD test_cases:title:<id>. */
     titleEnc: text("title_enc").notNull(),
     context: text("context").notNull(),
@@ -926,6 +930,8 @@ export const testCases = pgTable(
     /** The quick option's codes and stage, if they used it. */
     quickTaps: jsonb("quick_taps").$type<TestCaseQuickTaps>(),
     expected: jsonb("expected").$type<TestCaseExpected>().notNull(),
+    /** A written chat's names, places and quoted phrases, which no summary may hold (AAD test_cases:must_not_appear:<id>). Null for a saved answer. */
+    mustNotAppearEnc: text("must_not_appear_enc"),
     /** AAD test_cases:notes:<id>. */
     notesEnc: text("notes_enc"),
     /** The chat's own extraction attempts at save time (AAD test_cases:original:<id>). */
@@ -940,7 +946,9 @@ export const testCases = pgTable(
   },
   (t) => [
     index("test_cases_created_idx").on(t.createdAt),
+    uniqueIndex("test_cases_source_file_unique").on(t.sourceFile),
     check("test_cases_origin_check", oneOf(t.origin, TEST_CASE_ORIGINS)),
+    check("test_cases_source_file_check", sql`(${t.origin} = 'written') = (${t.sourceFile} is not null)`),
     check("test_cases_context_check", oneOf(t.context, RESPONDER_CONTEXTS)),
   ],
 ).enableRLS();
@@ -995,9 +1003,11 @@ export const testCaseResults = pgTable(
     outcome: text("outcome"),
     /** Codes and counts. */
     score: jsonb("score").$type<TestScore>(),
+    /** How many of a written case's must-not-appear words the AI's summaries held. Null for a saved answer, or when nothing usable came back. */
+    wordCheck: jsonb("word_check").$type<TestWordCheck>(),
     /** Each attempt's model, outcome, timing and tokens; no text. */
     attempts: jsonb("attempts").$type<TestCaseResultAttempt[]>().notNull().default([]),
-    /** The replies, the kept and dropped themes, the flag and turning point (AAD test_case_results:output:<id>). */
+    /** The replies, the kept and dropped themes, the flag, the turning point and the words found (AAD test_case_results:output:<id>). */
     outputEnc: text("output_enc"),
     /** Real time, as is finished_at. */
     startedAt: ts("started_at"),

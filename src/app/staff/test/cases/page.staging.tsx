@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Card, Notice } from "@/components/ui";
+import { Card, LinkButton, Notice } from "@/components/ui";
 import { isStagingEnv } from "@/server/config";
 import { casesOverview } from "@/server/staging/ai/test-case-runs";
 import { StaffShell } from "../../_components/StaffShell";
@@ -17,8 +17,8 @@ export function generateMetadata(): Metadata {
 }
 
 /**
- * The saved test cases (test environment only, staff only): run them all on a model and effort, see
- * how the latest runs compare, and open a case or a run. Reads titles and counts only: a case's
+ * The test cases (test environment only, staff only): run them all on a model and effort, see how the
+ * latest runs compare, load written ones, and open a case or a run. Reads titles and counts only: a case's
  * chat is read, and logged, on its own page.
  */
 export default async function TestCasesPage() {
@@ -31,15 +31,20 @@ export default async function TestCasesPage() {
     <StaffShell
       current="test"
       title="Test cases"
-      subtitle="Chats you saved, with what the AI should find. Run them after a prompt change, or to compare models."
+      subtitle="Chats you saved or loaded, with what the AI should find. Run them after a prompt change, or to compare models."
       back={{ href: "/staff/test", label: "Test panel" }}
     >
       <div className="flex flex-col gap-8">
         <TestNav current="cases" />
-        <p className="text-sm text-muted">{`Current extraction prompt: ${overview.extractionVersion} · ${overview.currentFingerprint.slice(0, 6)}`}</p>
+        <div className="flex flex-col gap-3">
+          <p className="text-sm text-muted">{`Current extraction prompt: ${overview.extractionVersion} · ${overview.currentFingerprint.slice(0, 6)}`}</p>
+          <LinkButton href="/staff/test/cases/load" prefetch={false} variant="secondary" className="self-start">
+            Load written chats
+          </LinkButton>
+        </div>
 
         {overview.cases.length === 0 ? (
-          <Notice>No test cases yet. Open an answer, grade it, then &apos;Save as a test case&apos;.</Notice>
+          <Notice>No test cases yet. Open an answer, grade it, then &apos;Save as a test case&apos;, or load chats written for testing.</Notice>
         ) : (
           <>
             {active ? (
@@ -76,7 +81,7 @@ export default async function TestCasesPage() {
 
             <section aria-labelledby="cases-list" className="flex flex-col gap-3">
               <h2 id="cases-list" className="text-lg font-semibold">
-                {`Saved cases (${overview.cases.length})`}
+                {`Cases (${overview.cases.length})`}
               </h2>
               <CaseList cases={overview.cases} />
             </section>

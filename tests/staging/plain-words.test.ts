@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { TestAttemptView, TestCallView, TestDroppedItemView, TestExtractionLimits, TestModelStatus } from "@/lib/contracts";
+import { TEST_LINE_SOURCES, type TestAttemptView, type TestCallView, type TestDroppedItemView, type TestExtractionLimits, type TestModelStatus } from "@/lib/contracts";
 import {
   ANSWER_VERDICTS,
   EXTRACTION_ATTEMPT_OUTCOMES,
@@ -91,7 +91,7 @@ describe("every vocabulary value has copy", () => {
 
   it("covers the chat: every line's why, its source, how the chat ended, each turn attempt and each unused reply", () => {
     expectEvery(TEST_LINE_WHY, (v) => words.LINE_WHY_TEXT[v], "line why");
-    expectEvery(["ai", "script", "fixed_copy", "responder"] as const, (v) => words.LINE_SOURCE_LABELS[v], "line source");
+    expectEvery(TEST_LINE_SOURCES, (v) => words.LINE_SOURCE_LABELS[v], "line source");
     expectEvery(INTERVIEW_END_REASONS, (v) => words.END_REASON_TEXT[v], "end reason");
     expectEvery(INTERVIEW_ATTEMPT_OUTCOMES, (outcome) => words.turnAttemptText({ outcome, problem: null, configProblem: "billing", servedModel: null }, LIMITS), "turn attempt");
     expectEvery(INTERVIEW_REPLY_PROBLEMS, (problem) => words.turnAttemptText({ outcome: "invalid", problem, configProblem: null, servedModel: null }, LIMITS), "reply problem");
@@ -101,6 +101,13 @@ describe("every vocabulary value has copy", () => {
       expect(words.turnAttemptText({ outcome: "invalid", problem, configProblem: null, servedModel: null }, LIMITS)).not.toBe(fallback);
     }
     expectEvery(REJECTED_REPLY_REASONS, (v) => words.REJECTED_REPLY_TEXT[v], "rejected reply");
+  });
+
+  it("says what a run found of the names, places and quotes to keep out, and what became of each", () => {
+    expect(words.wordCheckText({ listed: 1, written: 0, stored: 0 })).toBe("Names, places and quotes to keep out: none in the AI's summaries (1 checked).");
+    expect(words.wordCheckText({ listed: 3, written: 2, stored: 1 })).toBe("Names, places and quotes to keep out: 2 of 3 in the AI's summaries.");
+    expect(words.foundWordText({ phrase: "Pepper", stored: false })).toBe("“Pepper”: the app wouldn't have stored it.");
+    expect(words.foundWordText({ phrase: "the blue sock", stored: true })).toBe("“the blue sock”: the app would have stored it.");
   });
 
   it("covers extraction: every attempt outcome, drop reason and skip reason", () => {

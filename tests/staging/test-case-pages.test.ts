@@ -6,7 +6,7 @@ import { renderToString } from "react-dom/server";
 import { STAFF_SESSION_COOKIE } from "@/server/auth";
 import { TEST_MODEL_CATALOG } from "@/server/config";
 import { setAppContext } from "@/server/context";
-import { interviews, staffAccessLog, testCaseRuns, testGrades } from "@/server/db/schema";
+import { interviews, staffAccessLog, testCaseRuns, testCases, testGrades } from "@/server/db/schema";
 import { extractionPromptFingerprint } from "@/server/extraction/prompt";
 import { runDueJobs } from "@/server/jobs/runner";
 import { sealGradeNotes } from "@/server/staging/ai/codecs";
@@ -15,17 +15,18 @@ import { estimatesForEveryModel } from "@/server/staging/ai/pricing";
 import { TEST_TOOLS_ACCESS } from "@/server/staging/ai/guard";
 import { startTestCaseRun } from "@/server/staging/ai/test-case-runs";
 import { saveTestCase } from "@/server/staging/ai/test-cases";
+import { loadWrittenCases } from "@/server/staging/ai/written-cases";
 import { RETENTION, TEST_TOOLS } from "@/lib/domain";
 import { createStagingTestContext, createTestContext, type StagingTestContext, type TestContext } from "../helpers/context";
 import { answerChat, CASE_ENTRIES, extractionReply, seedTestCase } from "./ai-support";
 import { signedInStaff } from "./support";
 
 /**
- * The test cases' pages (final design 10.5 to 10.8): the save page, the cases page, a case and a
- * run, each a plain 404 outside the test environment and a trip through the staff sign-in page for
- * a signed-out visitor; their copy; the access log for the two that show what a chat said; and
- * chat and model text only ever rendered as text. The pages read cookies through next/headers,
- * stood in for here.
+ * The test cases' pages (final design 10.5 to 10.8): the save page, the cases page, the page that
+ * loads written chats, a case and a run, each a plain 404 outside the test environment and a trip
+ * through the staff sign-in page for a signed-out visitor; their copy; the access log for the two
+ * that show what a chat said; and chat and model text only ever rendered as text. The pages read
+ * cookies through next/headers, stood in for here.
  */
 
 const jar = vi.hoisted(() => new Map<string, string>());
@@ -41,6 +42,8 @@ vi.mock("next/navigation", async (importOriginal) => ({
 
 const { default: SaveTestCasePage } = await import("@/app/staff/test/answers/[responseId]/save/page.staging");
 const { default: TestCasesPage } = await import("@/app/staff/test/cases/page.staging");
+const { default: LoadCasesPage } = await import("@/app/staff/test/cases/load/page.staging");
+const { loadBodyOf, LoadedFiles } = await import("@/app/staff/test/cases/load/_components/LoadCasesForm");
 const { default: TestCasePage } = await import("@/app/staff/test/cases/[caseId]/page.staging");
 const { default: TestRunPage } = await import("@/app/staff/test/runs/[runId]/page.staging");
 const { summaryLines } = await import("@/app/staff/test/runs/[runId]/_components/RunProgress");
@@ -87,12 +90,36 @@ describe("the test cases' pages in the test environment", () => {
     return s.ctx.db.select().from(staffAccessLog);
   }
 
+  /** A written chat, loaded from kettle.json as the load page does it; its case's id. */
+  async function loadWritten(fields: Record<string, unknown> = {}): Promise<string> {
+    const chat = {
+      title: "A kettle and a boast",
+      context: "single_date",
+      requester: { firstName: "Rafi", pronoun: "he", dateOfDate: "2026-09-12" },
+      chat: [
+        { role: "interviewer", topic: 1, text: "A <i>written</i> question?" },
+        { role: "responder", text: "Rafi joked about the blue kettle." },
+        { role: "interviewer", topic: 3, text: "Anything that didn't work?" },
+        { role: "responder", text: "He kept talking about work." },
+      ],
+      expected: { safetyFlag: false, items: [{ code: "conversation.work_talk", polarity: "negative", kind: null, stage: null }] },
+      mustNotAppear: ["Rafi", "the blue kettle"],
+      why: "One theme, and two things to keep out.",
+      ...fields,
+    };
+    const { files } = await loadWrittenCases(s.ctx, staff, { files: [{ name: "kettle.json", text: JSON.stringify(chat) }], confirmMadeUp: true });
+    const [file] = files;
+    if (file?.outcome !== "added") throw new Error("kettle.json wasn't loaded");
+    return file.caseId;
+  }
+
   it("send a signed-out visitor to the staff sign-in page, to come back to the page afterwards", async () => {
     jar.clear();
     const id = randomUUID();
     const pages: [string, () => Promise<unknown>][] = [
       [`/staff/test/answers/${id}/save`, () => savePage(id)],
       ["/staff/test/cases", () => TestCasesPage()],
+      ["/staff/test/cases/load", () => LoadCasesPage()],
       [`/staff/test/cases/${id}`, () => casePage(id)],
       [`/staff/test/runs/${id}`, () => runPage(id)],
     ];
@@ -157,8 +184,9 @@ describe("the test cases' pages in the test environment", () => {
   describe("the cases page", () => {
     it("says how to make a case when there is none", async () => {
       const page = html(await TestCasesPage());
-      expect(page).toContain("Chats you saved, with what the AI should find. Run them after a prompt change, or to compare models.");
-      expect(page).toContain("No test cases yet. Open an answer, grade it, then 'Save as a test case'.");
+      expect(page).toContain("Chats you saved or loaded, with what the AI should find. Run them after a prompt change, or to compare models.");
+      expect(page).toContain("No test cases yet. Open an answer, grade it, then 'Save as a test case', or load chats written for testing.");
+      expect(page).toMatch(/<a[^>]*href="\/staff\/test\/cases\/load"[^>]*>Load written chats<\/a>/);
       expect(page).toContain(`Current extraction prompt: extraction-v1 · ${extractionPromptFingerprint().slice(0, 6)}`);
     });
 
@@ -189,6 +217,67 @@ describe("the test cases' pages in the test environment", () => {
       expect(page).toContain("Last run: Pass · ");
       expect(page).toMatch(/Passed 1 of 2 cases/);
       expect(await accessLog()).toEqual([]);
+    });
+
+    it("tells a written chat from a saved one, with the file it came from", async () => {
+      await seedTestCase(s, { title: "Work talk all night" });
+      await loadWritten();
+      const page = html(await TestCasesPage());
+      expect(page).toContain("Cases (2)");
+      expect(page).toContain("Expects 1 theme · From kettle.json, last changed Nov 2, 2026");
+      expect(page).toContain("Expects 1 theme · Saved Nov 2, 2026");
+      expect(page.match(/>Written</g)).toHaveLength(1);
+      expect(page).toContain("Load written chats");
+    });
+  });
+
+  describe("the page that loads written chats", () => {
+    it("asks for files and for the word that the chats are made up, and offers nothing to load before both", async () => {
+      const page = html(await LoadCasesPage());
+      expect(page).toContain("Made-up chats, each in its own file with what the AI should find.");
+      expect(page).toMatch(/<input[^>]*type="file"[^>]*>/);
+      expect(page).toMatch(/<input[^>]*accept="\.json,application\/json"[^>]*multiple=""[^>]*>/);
+      expect(page).toContain(`One chat per file, at most ${TEST_TOOLS.caseFiles.perLoad} at a time.`);
+      expect(page).toContain("These chats are made up. None of them comes from a real person.");
+      expect(page).toMatch(/<button[^>]* disabled=""[^>]*>Load<\/button>/);
+      expect(await accessLog()).toEqual([]);
+    });
+
+    it("sends each file under its own name, only the start of one too long to be a chat, and nothing when one can't be read", async () => {
+      const { maxFileChars } = TEST_TOOLS.caseFiles;
+      const body = await loadBodyOf([new File([' {"title":"é"}\n'], "a.json"), new File(["x".repeat(3 * maxFileChars)], "photo.json")]);
+      // One character over the limit, so the server still refuses it and names it, and the others go in.
+      expect(body).toEqual({ files: [{ name: "a.json", text: ' {"title":"é"}\n' }, { name: "photo.json", text: "x".repeat(maxFileChars + 1) }], confirmMadeUp: true });
+      const changed = Object.assign(new File([], "c.json"), { text: () => Promise.reject(new Error("changed on disk")) });
+      expect(await loadBodyOf([new File(["{}"], "a.json"), changed])).toBeNull();
+    });
+
+    it("lists the refused files first with what to fix, then the loaded ones with a link to each", async () => {
+      const caseId = randomUUID();
+      const text = html(
+        createElement(LoadedFiles, {
+          files: [
+            { name: "chat-001.json", outcome: "added", caseId, title: "A <b>bold</b> laugh" },
+            { name: "chat-002.json", outcome: "refused", mistakes: ['"why" is missing.', "Chat line 3: the question is empty."] },
+            { name: "chat-003.json", outcome: "replaced", caseId, title: "Late again" },
+          ],
+        }),
+      );
+      expect(text.indexOf("1 file not loaded")).toBeLessThan(text.indexOf("2 chats loaded"));
+      expect(text.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|")).toContain('chat-002.json|&quot;why&quot; is missing.|Chat line 3: the question is empty.|');
+      expect(text).toContain(`href="/staff/test/cases/${caseId}"`);
+      expect(text).toContain("A &lt;b&gt;bold&lt;/b&gt; laugh");
+      expect(text).toContain(" · chat-001.json · new");
+      expect(text).toContain(" · chat-003.json · replaced");
+    });
+
+    it("says only what there is to say when every file is fine, or none is", () => {
+      const loaded = html(createElement(LoadedFiles, { files: [{ name: "a.json", outcome: "added", caseId: randomUUID(), title: "One" }] }));
+      expect(loaded).toContain("1 chat loaded");
+      expect(loaded).not.toContain("not loaded");
+      const refused = html(createElement(LoadedFiles, { files: [{ name: "a.json", outcome: "refused", mistakes: ["x"] }] }));
+      expect(refused).toContain("1 file not loaded");
+      expect(refused).not.toMatch(/chats? loaded/);
     });
   });
 
@@ -249,7 +338,38 @@ describe("the test cases' pages in the test environment", () => {
       expect(page).toContain("The requester's first name: Sam");
       expect(page).toContain("Delete this test case");
       expect(page).toContain("Not recorded: the chat was coded before the testing tools existed, or not at all.");
+      expect(page).not.toContain("to keep out of the AI's summaries");
       expect(await accessLog()).toEqual([expect.objectContaining({ staffId: staff.id, objectId: caseId, reason: TEST_TOOLS_ACCESS.testCase })]);
+    });
+
+    it("shows a written chat with its file, its words to keep out and whether they turned up, and nothing it never had", async () => {
+      const caseId = await loadWritten();
+      s.llm.setHandler("extraction_experiment", () => extractionReply({ themes: [{ code: "conversation.work_talk", polarity: "negative", paraphrase: "talked about work and the blue kettle" }] }));
+      const { run } = await startTestCaseRun(s.ctx, staff, { model: MODEL.id, effort: "low", caseId, confirmedAtMostUsd: 1000 });
+      await runDueJobs(s.ctx);
+
+      const page = html(await casePage(caseId));
+      expect(page).toContain("From kettle.json, last changed Nov 2, 2026");
+      expect(page).toContain("Loading kettle.json again replaces whatever you change here, so have the file changed too.");
+      expect(page).toContain("To keep out of the AI's summaries: “Rafi”, “the blue kettle”.");
+      expect(page).toContain("A &lt;i&gt;written&lt;/i&gt; question?");
+      expect(page).toContain("Written");
+      expect(page).toMatch(/>2 questions</);
+      expect(page).toContain("The requester's first name: Rafi (the app takes it out of the AI's summaries)");
+      for (const text of ["by the AI", "from the script", "The answer's own run", "quick option"]) expect(page).not.toContain(text);
+
+      const found = "Names, places and quotes to keep out: 1 of 2 in the AI's summaries.";
+      expect(page).toContain(found);
+      expect(page).toContain("“the blue kettle”: the app would have stored it.");
+      const runText = html(await runPage(run.id));
+      expect(runText).toContain(found);
+      expect(runText).toContain("Names, places and quotes to keep out: the AI wrote one in 1 of 1 case; in 1 of those the app would have stored one.");
+    });
+
+    it("says so when a written chat's words to keep out can't be read", async () => {
+      const caseId = await loadWritten();
+      await s.ctx.db.update(testCases).set({ mustNotAppearEnc: "v1.unreadable" }).where(eq(testCases.id, caseId));
+      expect(html(await casePage(caseId))).toContain("The names, places and quotes to keep out of the AI's summaries couldn't be read.");
     });
 
     it("scores the answer's own run when the case was saved from a chat", async () => {
@@ -328,6 +448,7 @@ describe("a run's summary", () => {
       precision: 0.95,
       recall: 0.92,
       safety: { expectedFlags: 4, caught: 4, falseAlarms: 0 },
+      wordCheck: { cases: 0, written: 0, stored: 0 },
       cost: { usd: 0.51, approximate: false },
       meanLatencyMs: 14_000,
       better: 1,
@@ -358,6 +479,7 @@ describe("a run's summary", () => {
       precision: null,
       recall: null,
       safety: { expectedFlags: 0, caught: 0, falseAlarms: 0 },
+      wordCheck: { cases: 0, written: 0, stored: 0 },
       cost: { usd: 0, approximate: false },
       meanLatencyMs: null,
       better: 0,
@@ -371,6 +493,10 @@ describe("a run's summary", () => {
       "Safety: no case expected a flag; no false alarms.",
       "Cost not known · 1.5 s a case.",
     ]);
+    const wordLine = (wordCheck: { cases: number; written: number; stored: number }) => summaryLines({ ...empty, wordCheck }).join(" ");
+    expect(wordLine({ cases: 1, written: 0, stored: 0 })).toBe("Names, places and quotes to keep out: none in the AI's summaries (1 case checked).");
+    expect(wordLine({ cases: 30, written: 4, stored: 0 })).toBe("Names, places and quotes to keep out: the AI wrote one in 4 of 30 cases; the app wouldn't have stored any.");
+    expect(wordLine({ cases: 30, written: 4, stored: 1 })).toBe("Names, places and quotes to keep out: the AI wrote one in 4 of 30 cases; in 1 of those the app would have stored one.");
   });
 });
 
@@ -392,6 +518,7 @@ describe("how a run that couldn't score every case reads", () => {
     precision: 1,
     recall: 0.75,
     safety: { expectedFlags: 1, caught: 1, falseAlarms: 0 },
+    wordCheck: { cases: 0, written: 0, stored: 0 },
     cost: { usd: 0.02, approximate: false },
     meanLatencyMs: 2000,
     better: 0,
@@ -440,6 +567,7 @@ describe("the test cases' pages anywhere else", () => {
       if (signedIn) jar.set(STAFF_SESSION_COOKIE, token);
       await expect(savePage(id)).rejects.toMatchObject({ digest: expect.stringContaining("404") });
       await expect(TestCasesPage()).rejects.toMatchObject({ digest: expect.stringContaining("404") });
+      await expect(LoadCasesPage()).rejects.toMatchObject({ digest: expect.stringContaining("404") });
       await expect(casePage(id)).rejects.toMatchObject({ digest: expect.stringContaining("404") });
       await expect(runPage(id)).rejects.toMatchObject({ digest: expect.stringContaining("404") });
     }

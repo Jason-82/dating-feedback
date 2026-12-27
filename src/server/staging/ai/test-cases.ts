@@ -7,6 +7,7 @@ import {
   TestCaseUpdateBody,
   TestGradeMark,
   TestScore,
+  TestWordCheck,
   type TestAttemptView,
   type TestCaseCreateResponse,
   type TestCaseDetail,
@@ -28,6 +29,7 @@ import {
   type Polarity,
   type ResponderContext,
   type Stage,
+  type TestCaseOrigin,
   type TestResultError,
   type TestResultStatus,
   type TestRunOutcome,
@@ -58,6 +60,7 @@ import { parseBody, requireUuid, type StaffActor } from "../../moderation/access
 import {
   caseResultAttemptsOf,
   caseTranscriptOf,
+  openCaseMustNotAppear,
   openCaseNotes,
   openCaseOriginal,
   openCaseResponder,
@@ -91,7 +94,8 @@ import { caseAttemptsView, itemView, plainAttemptView } from "./views";
  * needs: each line's role, kind, text and script markers (never its time), the requester's first
  * name for the scrubber with the pronoun and the date's day, the quick taps' codes, the founder's
  * notes when asked, and the chat's own extraction attempts. It keeps no reference to the response,
- * link, interview or account it came from. Kept tables are on real time.
+ * link, interview or account it came from. Kept tables are on real time. A chat written for the test
+ * set (written-cases.ts) is kept, shown, changed and deleted the same way.
  *
  * This module also builds what the case and run pages show of a result, which test-case-runs.ts
  * shares.
@@ -404,10 +408,13 @@ function expectedOf(row: Pick<CaseRow, "expected">): TestCaseExpected {
 // Listing, reading, editing and deleting cases
 // ---------------------------------------------------------------------------
 
+/** Newest first. Written cases loaded together share a time, so those go by file name. */
+export const NEWEST_CASES_FIRST = [desc(testCases.createdAt), asc(testCases.sourceFile), desc(testCases.id)];
+
 /** Every test case, newest first, with its latest result. Titles are staff's own words: no access-log row. */
 export async function listTestCases(ctx: AppContext, staff: StaffActor): Promise<TestCaseSummary[]> {
   assertTestToolsCaller(ctx, staff);
-  const rows = await ctx.db.select().from(testCases).orderBy(desc(testCases.createdAt), desc(testCases.id));
+  const rows = await ctx.db.select().from(testCases).orderBy(...NEWEST_CASES_FIRST);
   const last = await lastResultsOf(ctx.db, null);
   return rows.map((row) => caseSummaryOf(ctx, row, last.get(row.id) ?? null));
 }
@@ -432,7 +439,15 @@ export async function getTestCase(ctx: AppContext, staff: StaffActor, caseId: st
   const summary = caseSummaryOf(ctx, row, results[0] ? lastResultOf(results[0]) : null);
   return {
     ...summary,
-    lines: chatLines({ entries: transcript?.entries ?? [], steps: [], endReason: null, badQuestions: [], interviewModel: ctx.config.llm.interviewModel, firstName: responder?.requesterFirstName ?? null }),
+    lines: chatLines({
+      entries: transcript?.entries ?? [],
+      written: summary.origin === "written",
+      steps: [],
+      endReason: null,
+      badQuestions: [],
+      interviewModel: ctx.config.llm.interviewModel,
+      firstName: responder?.requesterFirstName ?? null,
+    }),
     quick: quickView(row.quickTaps),
     responder: {
       requesterFirstName: responder?.requesterFirstName ?? null,
@@ -440,6 +455,7 @@ export async function getTestCase(ctx: AppContext, staff: StaffActor, caseId: st
       dateOfDate: responder?.dateOfDate ?? null,
     },
     expected,
+    mustNotAppear: row.mustNotAppearEnc === null ? [] : readableOrNull(openCaseMustNotAppear(ctx.crypto, id, row.mustNotAppearEnc)),
     notes: readableOrNull(openCaseNotes(ctx.crypto, id, row.notesEnc)),
     original: originalView(ctx, row, expected, currentFingerprint),
     results: results.map((result) => resultView(ctx, result, { caseTitle: summary.title, change: changes.get(result.result.id) ?? null, currentFingerprint })),
@@ -505,6 +521,9 @@ function caseSummaryOf(ctx: Pick<AppContext, "crypto">, row: CaseRow, lastResult
   const expected = expectedOf(row);
   return {
     id: row.id,
+    // The test_cases check holds it to the list.
+    origin: row.origin as TestCaseOrigin,
+    sourceFile: row.sourceFile,
     title: titleOf(ctx, row),
     context: contextOf(row.context),
     expectedCount: expected.items.length,
@@ -704,6 +723,11 @@ function scoreOf(value: unknown): TestScore | null {
   return parsed.success ? parsed.data : null;
 }
 
+function wordCheckOf(value: unknown): TestWordCheck | null {
+  const parsed = TestWordCheck.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
 /** A result in codes and counts, as a run's summary reads it. Nothing decrypted. */
 export function summarizedResultOf({ result }: ResultWithRun, change: ResultChange): SummarizedResult {
   const attempts = caseResultAttemptsOf(result.attempts);
@@ -711,6 +735,7 @@ export function summarizedResultOf({ result }: ResultWithRun, change: ResultChan
     status: result.status as TestResultStatus,
     outcome: result.outcome as TestRunOutcome | null,
     score: scoreOf(result.score),
+    wordCheck: wordCheckOf(result.wordCheck),
     cost: costOfAttempts(attempts),
     latencyMs: latencyOfAttempts(attempts),
     change,
@@ -724,6 +749,7 @@ export function resultView(
   extra: { caseTitle: string; change: ResultChange; currentFingerprint: string },
 ): TestRunResultView {
   const attempts = caseResultAttemptsOf(result.attempts);
+  const output = openResultOutput(ctx.crypto, result.id, result.outputEnc);
   return {
     id: result.id,
     runId: run.id,
@@ -738,13 +764,15 @@ export function resultView(
     configProblem: result.configProblem as LlmConfigProblem | null,
     outcome: result.outcome as TestRunOutcome | null,
     score: scoreOf(result.score),
+    wordCheck: wordCheckOf(result.wordCheck),
+    foundWords: readableOrNull(output)?.foundWords ?? null,
     attempts: caseAttemptsView({
       resultId: result.id,
       run,
       at: result.finishedAt ?? result.startedAt ?? run.createdAt,
       currentFingerprint: extra.currentFingerprint,
       attempts,
-      output: openResultOutput(ctx.crypto, result.id, result.outputEnc),
+      output,
     }),
     cost: costOfAttempts(attempts),
     latencyMs: latencyOfAttempts(attempts),

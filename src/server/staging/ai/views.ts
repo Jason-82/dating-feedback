@@ -267,6 +267,12 @@ function isUsage(value: unknown): boolean {
   return ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"].every((key) => typeof usage[key] === "number");
 }
 
+/** Every summary in a reply as the AI wrote it, before the scrub, those of dropped themes included. */
+export function writtenSummaries(rawReply: string | null): string[] {
+  const items = replyItems(rawReply);
+  return (items ?? []).flatMap((_, index) => writtenParaphrase(items, index) ?? []);
+}
+
 /** The items of a raw reply, when it parses as JSON with an items array; otherwise null. */
 function replyItems(rawReply: string | null): unknown[] | null {
   if (rawReply === null) return null;

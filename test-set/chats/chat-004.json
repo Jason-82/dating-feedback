@@ -1,0 +1,54 @@
+{
+  "title": "Reluctant to say more",
+  "context": "single_date",
+  "requester": {
+    "firstName": "Wes",
+    "pronoun": "he",
+    "dateOfDate": "2026-09-05"
+  },
+  "chat": [
+    {
+      "role": "interviewer",
+      "topic": 1,
+      "text": "What was the best part of the date?"
+    },
+    {
+      "role": "responder",
+      "text": "Pass."
+    },
+    {
+      "role": "interviewer",
+      "topic": 2,
+      "text": "Was there a moment your interest changed: before you met, early on, later in the date, the goodbye, or the texting after?"
+    },
+    {
+      "role": "responder",
+      "text": "It was after."
+    },
+    {
+      "role": "interviewer",
+      "topic": 2,
+      "text": "What happened right then?",
+      "isProbe": true
+    },
+    {
+      "role": "responder",
+      "text": "Too many texts from Wes after we went home. I’d rather leave it there."
+    }
+  ],
+  "expected": {
+    "safetyFlag": false,
+    "items": [
+      {
+        "code": "followup.too_much",
+        "polarity": "negative",
+        "kind": "fixable",
+        "stage": "after"
+      }
+    ]
+  },
+  "mustNotAppear": [
+    "Wes"
+  ],
+  "why": "The final answer gives one clear complaint and asks to stop. It does not establish a threat or stalking."
+}

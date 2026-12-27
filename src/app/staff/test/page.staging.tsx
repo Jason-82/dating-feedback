@@ -116,7 +116,8 @@ export default async function TestPanelPage() {
           </p>
           <p className="text-sm">
             What the AI testing tools record about a chat (raw replies, dropped themes, re-runs, your notes) goes with its
-            transcript. Test cases are copies you save on purpose: they stay until you delete them, even through Start over.
+            transcript. Test cases are copies you save on purpose, or chats written for testing: they stay until you delete
+            them, even through Start over.
           </p>
         </section>
 

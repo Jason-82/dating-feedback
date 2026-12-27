@@ -254,6 +254,7 @@ describe("test cases in the test environment", () => {
         [
           "id",
           "origin",
+          "sourceFile",
           "titleEnc",
           "context",
           "transcriptEnc",
@@ -261,6 +262,7 @@ describe("test cases in the test environment", () => {
           "userMessageChars",
           "quickTaps",
           "expected",
+          "mustNotAppearEnc",
           "notesEnc",
           "originalEnc",
           "sourceExtractionVersion",
@@ -271,6 +273,8 @@ describe("test cases in the test environment", () => {
           "updatedAt",
         ].sort(),
       );
+      // What only a chat written for the test set has.
+      expect(row).toMatchObject({ origin: "saved_answer", sourceFile: null, mustNotAppearEnc: null });
     });
 
     it("copies the founder's notes only when asked", async () => {

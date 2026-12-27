@@ -288,7 +288,7 @@ describe("the test panel's AI testing sections", () => {
       "Download test data (JSON)",
       EXPORT_HINT,
       EXPORT_LOGGED,
-      "What the AI testing tools record about a chat (raw replies, dropped themes, re-runs, your notes) goes with its transcript. Test cases are copies you save on purpose: they stay until you delete them, even through Start over.",
+      "What the AI testing tools record about a chat (raw replies, dropped themes, re-runs, your notes) goes with its transcript. Test cases are copies you save on purpose, or chats written for testing: they stay until you delete them, even through Start over.",
       "Deletes every account, date, link, answer, report, safety case and email, what the AI testing tools recorded about them, and the staff access log, and puts the clock back on real time. Staff accounts, the taxonomy and your test cases stay.",
     ]) {
       expect(page, text).toContain(escaped(text));

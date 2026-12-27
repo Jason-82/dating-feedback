@@ -174,6 +174,7 @@ describe("the AI testing tools' tables", () => {
       return columns.filter((column) => column.getSQLType() === "text" && !column.name.endsWith("_enc")).map((column) => `${name}.${column.name}`);
     });
     // Codes and versions only: each is checked against a list, or is a model id, a version or a fingerprint.
+    // The one name is source_file, a made-up chat's file in the public test set (test-set/).
     expect(plainText.sort()).toEqual(
       [
         "test_case_results.config_problem",
@@ -190,6 +191,7 @@ describe("the AI testing tools' tables", () => {
         "test_cases.context",
         "test_cases.origin",
         "test_cases.source_extraction_version",
+        "test_cases.source_file",
         "test_cases.source_interview_prompt_version",
         "test_cases.source_prompt_fingerprint",
         "test_experiments.config_problem",

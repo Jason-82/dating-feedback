@@ -12,8 +12,10 @@ import {
   RUN_OUTCOME_LABELS,
   SAFETY_RESULT_TEXT,
   STAGE_WORDS,
+  foundWordText,
   resultErrorText,
   themeText,
+  wordCheckText,
 } from "../../../_components/ai/plain-words";
 
 /** "Didn't work: Talked about work a lot". */
@@ -93,6 +95,24 @@ export function ScoreDetail({ score }: { score: TestScore }) {
   );
 }
 
+/** Whether the names, places and quotes a written chat lists turned up in the AI's summaries, and which. */
+export function FoundWords({ result }: { result: Pick<TestRunResultView, "wordCheck" | "foundWords"> }) {
+  if (!result.wordCheck) return null;
+  const words = result.foundWords ?? [];
+  return (
+    <div className="text-sm">
+      <p>{wordCheckText(result.wordCheck)}</p>
+      {words.length > 0 ? (
+        <ul className="list-disc pl-5">
+          {words.map((word) => (
+            <li key={word.phrase}>{foundWordText(word)}</li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 /** Whether a model needs data retention at the provider (a 400 then says so), from the server's options. */
 export function retentionOf(models: readonly TestModelOption[]): (model: string) => boolean {
   return (model) => models.find((option) => option.id === model)?.needsDataRetention ?? false;
@@ -101,7 +121,7 @@ export function retentionOf(models: readonly TestModelOption[]): (model: string)
 /**
  * A case's results, newest first: how each went, on which model and effort, how it changed since
  * the run before, and on expanding, the score in detail and every attempt with what the AI sent
- * back. Then the answer's own run when it was saved, scored against what the case expects.
+ * back. Then a saved answer's own run when it was saved, scored against what the case expects.
  */
 export function CaseResults({
   results,
@@ -110,7 +130,8 @@ export function CaseResults({
   models,
 }: {
   results: readonly TestRunResultView[];
-  original: TestCaseDetail["original"];
+  /** Left out for a written chat, which never had a run of its own. */
+  original?: TestCaseDetail["original"];
   limits: TestExtractionLimits;
   models: readonly TestModelOption[];
 }) {
@@ -130,6 +151,7 @@ export function CaseResults({
               <Link href={`/staff/test/runs/${result.runId}`} prefetch={false} className="inline-flex min-h-11 items-center self-start text-sm text-accent underline-offset-4 hover:underline">
                 Open the run
               </Link>
+              <FoundWords result={result} />
             </div>
             {result.score || result.attempts.length > 0 ? (
               <details className="rounded-xl border border-line">
@@ -146,28 +168,30 @@ export function CaseResults({
         ))}
       </ul>
 
-      <section aria-labelledby="case-original" className="flex flex-col gap-3">
-        <h3 id="case-original" className="font-semibold">
-          The answer&apos;s own run
-        </h3>
-        {original === null ? (
-          <p className="text-sm text-muted">Not recorded: the chat was coded before the testing tools existed, or not at all.</p>
-        ) : (
-          <>
-            {original.score ? (
-              <>
-                <p className="text-sm">{`Against what this case expects: ${RUN_OUTCOME_LABELS[original.score.outcome]}.`}</p>
-                <ScoreDetail score={original.score} />
-              </>
-            ) : (
-              <p className="text-sm text-muted">It had no usable reply, so there is nothing to score.</p>
-            )}
-            {original.attempts.map((attempt) => (
-              <AttemptCard key={attempt.id} attempt={attempt} limits={limits} needsDataRetention={needsRetention(attempt.model)} />
-            ))}
-          </>
-        )}
-      </section>
+      {original === undefined ? null : (
+        <section aria-labelledby="case-original" className="flex flex-col gap-3">
+          <h3 id="case-original" className="font-semibold">
+            The answer&apos;s own run
+          </h3>
+          {original === null ? (
+            <p className="text-sm text-muted">Not recorded: the chat was coded before the testing tools existed, or not at all.</p>
+          ) : (
+            <>
+              {original.score ? (
+                <>
+                  <p className="text-sm">{`Against what this case expects: ${RUN_OUTCOME_LABELS[original.score.outcome]}.`}</p>
+                  <ScoreDetail score={original.score} />
+                </>
+              ) : (
+                <p className="text-sm text-muted">It had no usable reply, so there is nothing to score.</p>
+              )}
+              {original.attempts.map((attempt) => (
+                <AttemptCard key={attempt.id} attempt={attempt} limits={limits} needsDataRetention={needsRetention(attempt.model)} />
+              ))}
+            </>
+          )}
+        </section>
+      )}
     </div>
   );
 }

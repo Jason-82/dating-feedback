@@ -14,6 +14,7 @@ import {
   caseTranscriptOf,
   isUnreadable,
   openAttemptItems,
+  openCaseMustNotAppear,
   openCaseNotes,
   openCaseOriginal,
   openCaseResponder,
@@ -26,6 +27,7 @@ import {
   plainAttemptOf,
   sanitizeErrorClass,
   sealAttemptItems,
+  sealCaseMustNotAppear,
   sealCaseNotes,
   sealCaseOriginal,
   sealCaseResponder,
@@ -116,11 +118,18 @@ const COLUMNS = [
     open: openCaseTranscript,
   },
   { name: "case responder", value: { requesterFirstName: SENTINEL, pronoun: "they" as const, dateOfDate: "2026-11-01" }, seal: sealCaseResponder, open: openCaseResponder },
+  { name: "case must-not-appear words", value: [SENTINEL, `the ${SENTINEL} on the corner`], seal: sealCaseMustNotAppear, open: openCaseMustNotAppear },
   { name: "case notes", value: `More about ${SENTINEL}`, seal: sealCaseNotes, open: openCaseNotes },
   { name: "case original", value: { v: 1 as const, attempts: [plainAttempt] }, seal: sealCaseOriginal, open: openCaseOriginal },
   {
     name: "result output",
     value: { rawReplies: [null, `{"x":"${SENTINEL}"}`], kept: explained.kept, dropped: explained.dropped, safetyFlag: false, turningPointStage: "during" as const },
+    seal: sealResultOutput,
+    open: openResultOutput,
+  },
+  {
+    name: "result output with the words found in it",
+    value: { rawReplies: ["{}"], kept: [], dropped: [], safetyFlag: false, turningPointStage: null, foundWords: [{ phrase: SENTINEL, stored: true }] },
     seal: sealResultOutput,
     open: openResultOutput,
   },
@@ -169,7 +178,7 @@ describe("every encrypted column", () => {
     expect(crypto.decryptJson(replies!, { table: "test_interview_steps", column: "replies", id })).toEqual([SENTINEL]);
   });
 
-  it("stores no ciphertext for an empty list of unused replies", () => {
+  it("stores no ciphertext for an empty list", () => {
     expect(sealStepReplies(crypto, randomUUID(), [])).toBeNull();
   });
 

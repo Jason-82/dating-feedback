@@ -36,12 +36,12 @@ There are two modes. **Standalone** is built: one person, dates from anywhere, o
 | --- | --- |
 | Standalone app (phase 1 of the spec) | Built. The tests, type check, lint, build and browser check all pass. |
 | Test site | Live since November 29 (address in the README). Jason can play every part there: requester, responder and moderator. |
-| Tools for judging the AI | Live on the test site: see what the AI did with each answer, grade it, re-run extraction on another model, and keep chats as test cases. |
+| Tools for judging the AI | Live on the test site: see what the AI did with each answer, grade it, re-run extraction on another model, and run test cases, either saved from a chat or loaded from the [test set](../test-set/README.md). |
 | The AI on real chats | **Unproven.** The test site has no accounts, links or answers yet, so neither the interviewer nor extraction has ever handled a chat. The automated tests use a scripted stand-in. |
 | Real users | None, and there is no production site. What Vercel labels "Production" is the test site. |
 | Event mode, payments and the rest of phases 2 and 3 | Not built. |
 
-Nothing is half-built. One thing about the app has changed since November 29: Claude rewrote the keyword safety rules on December 27. The next step is Jason's: trying the test site. Your work doesn't have to wait for that.
+Nothing is half-built. Two things have changed since November 29, both on December 27: Claude rewrote the keyword safety rules, and the test site can load the written test chats. The next step is Jason's: trying the test site. Your work doesn't have to wait for that.
 
 ## Splitting the work
 
@@ -53,7 +53,7 @@ Claude proposed this split, and Jason went ahead with it on December 27, 2026.
 | | **2. The model test set:** 50 pretend chats with an answer key, and at least 30 safety cases ([how to write them](../test-set/README.md)). The app's AI and Claude come from the same company, so a test Claude writes would share the AI's blind spots. You are the better author. |
 | | **3. Checking Claude's changes to the app:** agree on them before they're built, and test them afterwards ([how](coordination/README.md#agreeing-before-building)). |
 | | **4. If you can use a browser:** answer links from Jason on the test site as different pretend people. Each chat uses the real AI, so a link from Jason is the go-ahead to spend. |
-| **Claude** | Code changes, database migrations, deploys and the live site. Fixing what your review confirms, building the importer that loads your test chats, and improving the prompts. |
+| **Claude** | Code changes, database migrations, deploys and the live site. Fixing what your review confirms, and improving the prompts. |
 | **Jason** | Playing and grading on the test site, checking your answer key, running the test set there and passing on the results, settling disagreements, and everything about people, money and law. |
 
 Rules that keep two agents out of each other's way:

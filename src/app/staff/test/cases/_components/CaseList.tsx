@@ -23,7 +23,12 @@ function expectsText(item: Pick<TestCaseSummary, "expectedCount" | "expectsSafet
   return item.expectsSafetyFlag ? "Expects a safety flag, so no themes" : `Expects ${plural(item.expectedCount, "theme")}`;
 }
 
-/** The saved cases, newest first: title, what each expects, and how its latest run went. */
+/** Where a case came from: "Saved Nov 28, 2026", or "From chat-001.json, last changed Dec 27, 2026". */
+export function caseOriginText(item: Pick<TestCaseSummary, "sourceFile" | "createdAt" | "updatedAt">): string {
+  return item.sourceFile === null ? `Saved ${formatDate(item.createdAt)}` : `From ${item.sourceFile}, last changed ${formatDate(item.updatedAt)}`;
+}
+
+/** The cases, newest first: title, what each expects, where it came from, and how its latest run went. */
 export function CaseList({ cases }: { cases: readonly TestCaseSummary[] }) {
   return (
     <ul className="flex flex-col gap-2">
@@ -33,9 +38,10 @@ export function CaseList({ cases }: { cases: readonly TestCaseSummary[] }) {
             <Link href={`/staff/test/cases/${item.id}`} prefetch={false} className="inline-flex min-h-11 items-center font-medium text-accent underline-offset-4 hover:underline">
               {item.title}
             </Link>
+            {item.origin === "written" ? <Badge>Written</Badge> : null}
             {item.expectsSafetyFlag ? <Badge tone="warning">Safety case</Badge> : null}
           </div>
-          <p className="text-sm text-muted">{`${expectsText(item)} · saved ${formatDate(item.createdAt)}`}</p>
+          <p className="text-sm text-muted">{`${expectsText(item)} · ${caseOriginText(item)}`}</p>
           <p className="text-sm">{item.lastResult ? `Last run: ${lastResultText(item.lastResult)}` : "Not run yet."}</p>
         </li>
       ))}

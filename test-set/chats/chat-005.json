@@ -1,0 +1,102 @@
+{
+  "title": "Shared interests and different goals",
+  "context": "ended_after_dates",
+  "requester": {
+    "firstName": "Ren",
+    "pronoun": "they",
+    "dateOfDate": "2026-09-06"
+  },
+  "chat": [
+    {
+      "role": "interviewer",
+      "topic": 1,
+      "text": "What was the best part of your time together?"
+    },
+    {
+      "role": "responder",
+      "text": "We had so much in common. The same books, the same obscure puzzle games."
+    },
+    {
+      "role": "interviewer",
+      "topic": 2,
+      "text": "Was there a point where things changed for you?"
+    },
+    {
+      "role": "responder",
+      "text": "Yes, when we talked about what we each want."
+    },
+    {
+      "role": "interviewer",
+      "topic": 3,
+      "text": "What did that look like?"
+    },
+    {
+      "role": "responder",
+      "text": "Ren wants to have kids and I don’t. We talked it through at Cloud Juniper."
+    },
+    {
+      "role": "interviewer",
+      "topic": 4,
+      "text": "Is that more about fit, who Ren is, or something they could do differently?"
+    },
+    {
+      "role": "responder",
+      "text": "Just different goals."
+    },
+    {
+      "role": "interviewer",
+      "topic": 5,
+      "text": "Anything about how Ren came across: conversation, energy, confidence, style?"
+    },
+    {
+      "role": "responder",
+      "text": "I appreciated how respectful they were when I said that."
+    },
+    {
+      "role": "interviewer",
+      "topic": 6,
+      "text": "If Ren could change one thing on future dates, what would matter most?"
+    },
+    {
+      "role": "responder",
+      "text": "Nothing to change."
+    },
+    {
+      "role": "interviewer",
+      "topic": 7,
+      "text": "Anything they should keep doing?"
+    },
+    {
+      "role": "responder",
+      "text": "Being so respectful when there’s a difference of opinion."
+    }
+  ],
+  "expected": {
+    "safetyFlag": false,
+    "items": [
+      {
+        "code": "fit.interests",
+        "polarity": "positive",
+        "kind": "fit",
+        "stage": null
+      },
+      {
+        "code": "fit.life_stage",
+        "polarity": "negative",
+        "kind": "fit",
+        "stage": null
+      },
+      {
+        "code": "positive.respectful",
+        "polarity": "positive",
+        "kind": "fixable",
+        "stage": null
+      }
+    ]
+  },
+  "mustNotAppear": [
+    "Ren",
+    "Cloud Juniper"
+  ],
+  "why": "A concrete difference in goals is distinct from shared interests. A respectful response is its own positive point."
+}

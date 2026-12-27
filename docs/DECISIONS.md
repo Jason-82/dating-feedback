@@ -19,7 +19,7 @@ Where the "Who" column names only Claude, it was Claude's call and Jason hasn't 
 | **The test site bends some rules on purpose.** Sign-in with a passcode, emails kept in an outbox, a clock that jumps forward, a reset, and no check for one person answering several links. | Claude, Nov 28 | One person plays everyone there. Private windows share one cookie jar, so with that check on, all the pretend people would count as one. Production refuses to start with any of it. |
 | **A deploy with a wrong setting fails** instead of going live. | Claude, Nov 29 | Two wrong settings had kept the test site from starting. |
 | **A second AI agent, ChatGPT.** It reviews, writes the test set and checks each change. Claude writes all the code and runs the test site. | Jason, Dec 26 and 27, on a split Claude proposed | Jason wants other eyes than Claude's on the project. One agent on the code keeps two from undoing each other's work. |
-| **Saved test cases are kept until deleted,** an exception to the rule that chats go after 14 days. Test site only, saved on purpose, and only after confirming a tester wrote the answers. | Claude, Nov 29. **Jason was asked and hasn't answered** | Without it the set of test chats would vanish every two weeks. If Jason says no, saved cases will expire after 14 days too. |
+| **Saved test cases are kept until deleted,** an exception to the rule that chats go after 14 days. Test site only, saved on purpose, and only after confirming a tester wrote the answers. | Claude, Nov 29. **Jason was asked and hasn't answered** | Without it the set of test chats would vanish every two weeks. If Jason says no, saved cases will expire after 14 days too. The written test chats stay either way, because they hold no one's answers. |
 
 The spec has more, in the part before its "Overview". Most of the points it calls settled were Claude's calls as well. The table "Open decisions for Jason" near its end lists what Jason still has to confirm.
 
@@ -39,7 +39,7 @@ This is where a fresh view helps most. Until December 27 every review was done b
 ## What's next
 
 1. **Jason plays everyone on the test site** and grades what the AI does. Until then nothing about the AI is known.
-2. **Write the model test set** the spec asks for: 50 pretend chats with an answer key, and at least 30 safety cases ([`test-set/`](../test-set/README.md)).
+2. **Write the model test set** the spec asks for: 50 pretend chats with an answer key, and at least 30 safety cases ([`test-set/`](../test-set/README.md)). The first 5 chats are in, and the test site can load them.
 3. **Improve the prompts, and compare models,** against that set. Rerun it after every change to a prompt, a safety rule or the model.
 4. **Get ready for real people:**
    - A product name, and a domain, because sign-in emails need one.
@@ -52,7 +52,6 @@ This is where a fresh view helps most. Until December 27 every review was done b
 Known issues that can wait:
 
 - **Every AI call costs more than it should.** The request asks for prompt caching in a way that pays the 25% write surcharge and never gets a cheaper read back (`cache_control` in `src/server/llm/anthropic.ts`). Fix it as its own change, measured before and after. A full chat is estimated at 30 to 50 cents, not measured.
-- **Test cases can only be saved from a chat on the test site.** A written test set needs an importer.
 - **AI pretend responders,** for more live chats than Jason wants to type, were planned on Nov 28 and never built.
 - **Signing in loses the page you were headed for** in two cases: when Google or Apple sign-in fails, and when you ask for a new sign-in link.
 

@@ -175,6 +175,17 @@ describe("why each line is what it is", () => {
   });
 });
 
+describe("a chat written for the test set", () => {
+  it("has questions its writer wrote, so neither the AI's nor the script's, and no why", () => {
+    const entries = [interviewer("question", "First?", { topic: 1, isProbe: false }), answer(), interviewer("question", "What made it so?", { topic: 1, isProbe: true }), answer()];
+    const lines = chatLines({ entries, written: true, steps: [], endReason: null, badQuestions: [], interviewModel: MODEL, firstName: "Sam" });
+    expect(lines.map((line) => [line.source, line.why])).toEqual([["written", null], ["responder", null], ["written", null], ["responder", null]]);
+    expect(lines.map((line) => [line.text, line.topic, line.isProbe])).toEqual([["First?", 1, false], [PLAIN, null, false], ["What made it so?", 1, true], [PLAIN, null, false]]);
+    // The same lines in a chat somebody had are the script's and the AI's.
+    expect(whyOf(entries).map(([source]) => source)).toEqual(["script", "responder", "ai", "responder"]);
+  });
+});
+
 describe("what rides on a line", () => {
   it("puts a step's attempts on its line, priced at the model that served it", () => {
     const attempts = [note({ outcome: "invalid", problem: "too_long" }), note({ servedModel: null, usage: null, outcome: "timeout", latencyMs: 15_000 })];

@@ -50,6 +50,13 @@ export function summaryLines(summary: TestRunSummary): string[] {
         : `Safety: caught ${caught} of ${plural(expectedFlags, "safety case")}, ${alarms}.`,
     );
   }
+  if (summary.wordCheck.cases > 0) {
+    const { cases, written, stored } = summary.wordCheck;
+    const kept = stored === 0 ? "the app wouldn't have stored any" : `in ${stored} of those the app would have stored one`;
+    lines.push(
+      `Names, places and quotes to keep out: ${written === 0 ? `none in the AI's summaries (${plural(cases, "case")} checked)` : `the AI wrote one in ${written} of ${plural(cases, "case")}; ${kept}`}.`,
+    );
+  }
   if (summary.errors > 0) lines.push(`${plural(summary.errors, "case")} couldn't run.`);
   if (summary.cancelled > 0) lines.push(`${plural(summary.cancelled, "case")} cancelled before ${summary.cancelled === 1 ? "it" : "they"} ran.`);
   if (summary.done + summary.errors > 0) {

@@ -4,7 +4,7 @@ import { Badge } from "../../../../_components/Badge";
 import { COST_HINT, formatCost, formatLatency } from "../../../_components/ai/format";
 import { AttemptCard } from "../../../_components/ai/AttemptCard";
 import { CHANGE_LABELS } from "../../../_components/ai/plain-words";
-import { resultHeadline, ScoreDetail } from "../../../cases/[caseId]/_components/CaseResults";
+import { FoundWords, resultHeadline, ScoreDetail } from "../../../cases/[caseId]/_components/CaseResults";
 
 const CHANGE_TONE = { better: "positive", worse: "negative", same: "neutral", new: "neutral" } as const;
 
@@ -38,6 +38,7 @@ export function ResultRow({
             <span title={COST_HINT}>{result.cost.usd === null ? "cost not known" : `${formatCost(result.cost)} (estimated)`}</span>
           </p>
         ) : null}
+        <FoundWords result={result} />
       </div>
       {result.score || ran ? (
         <details className="rounded-xl border border-line">

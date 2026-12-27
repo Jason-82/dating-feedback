@@ -138,7 +138,7 @@ export async function startTestCaseRun(ctx: AppContext, staff: StaffActor, body:
       .select({ id: testCases.id, context: testCases.context, userMessageChars: testCases.userMessageChars })
       .from(testCases)
       .where(caseId === null ? undefined : eq(testCases.id, caseId))
-      .orderBy(asc(testCases.createdAt), asc(testCases.id));
+      .orderBy(asc(testCases.createdAt), asc(testCases.sourceFile), asc(testCases.id));
     if (caseId !== null && cases.length === 0) throw notFound();
     if (await activeRun(db)) throw conflict("A run is still going. Wait for it or cancel it.");
     if (cases.length === 0) throw conflict("There are no test cases to run yet.");

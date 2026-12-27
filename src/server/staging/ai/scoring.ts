@@ -1,4 +1,4 @@
-import type { TestCost, TestExpectedTheme, TestGradeMark, TestRunResultView, TestRunSummary, TestScore } from "@/lib/contracts";
+import type { TestCost, TestExpectedTheme, TestGradeMark, TestRunResultView, TestRunSummary, TestScore, TestWordCheck } from "@/lib/contracts";
 import type { Kind, Polarity, Stage, TestResultStatus, TestRunOutcome } from "@/lib/domain";
 import { isTaxonomyCode } from "@/lib/taxonomy";
 import { sumCosts } from "./pricing";
@@ -118,6 +118,7 @@ export interface SummarizedResult {
   status: TestResultStatus;
   outcome: TestRunOutcome | null;
   score: TestScore | null;
+  wordCheck: TestWordCheck | null;
   cost: TestCost;
   latencyMs: number | null;
   change: TestRunResultView["change"];
@@ -135,6 +136,7 @@ export function summarizeScores(results: readonly SummarizedResult[]): TestRunSu
   const missing = total((score) => score.missing);
   const extra = total((score) => score.extra);
   const latencies = done.map((result) => result.latencyMs).filter((ms): ms is number => ms !== null);
+  const wordChecks = done.map((result) => result.wordCheck).filter((check) => check !== null);
   return {
     cases: results.length,
     done: done.length,
@@ -155,6 +157,11 @@ export function summarizeScores(results: readonly SummarizedResult[]): TestRunSu
       expectedFlags: scores.filter((score) => score.safety.expected).length,
       caught: scores.filter((score) => score.safety.expected && score.safety.actual).length,
       falseAlarms: scores.filter((score) => !score.safety.expected && score.safety.actual).length,
+    },
+    wordCheck: {
+      cases: wordChecks.length,
+      written: wordChecks.filter((check) => check.written > 0).length,
+      stored: wordChecks.filter((check) => check.stored > 0).length,
     },
     cost: sumCosts(results.map((result) => result.cost)),
     meanLatencyMs: latencies.length === 0 ? null : latencies.reduce((sum, ms) => sum + ms, 0) / latencies.length,

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { TestCaseResultAttempt, type TestCaseResultAttempt as CaseResultAttemptShape } from "@/lib/contracts";
+import { TestCaseResultAttempt, TestFoundWord, type TestCaseResultAttempt as CaseResultAttemptShape } from "@/lib/contracts";
 import {
   EXTRACTION_ATTEMPT_OUTCOMES,
   ITEM_DROP_REASONS,
@@ -42,6 +42,7 @@ export const TEST_AAD = {
   caseTitle: { table: "test_cases", column: "title" },
   caseTranscript: { table: "test_cases", column: "transcript" },
   caseResponder: { table: "test_cases", column: "responder" },
+  caseMustNotAppear: { table: "test_cases", column: "must_not_appear" },
   caseNotes: { table: "test_cases", column: "notes" },
   caseOriginal: { table: "test_cases", column: "original" },
   resultOutput: { table: "test_case_results", column: "output" },
@@ -179,6 +180,11 @@ export function caseTranscriptOf(entries: readonly TranscriptEntry[]): TestCaseT
   };
 }
 
+/** A case's lines as extraction takes them. It never reads a line's time and a case keeps none, so `at` stands in for every one. */
+export function transcriptEntriesOf(entries: readonly TestCaseEntry[], at: Date): TranscriptEntry[] {
+  return entries.map((entry) => ({ ...entry, at: at.toISOString() }));
+}
+
 /** test_cases.responder_enc: what the extraction input needs about the people (the scrubber removes the first name). */
 export interface TestCaseResponder {
   requesterFirstName: string | null;
@@ -258,7 +264,8 @@ const TestCaseOriginalShape: z.ZodType<TestCaseOriginal> = z.object({ v: z.liter
 
 /**
  * test_case_results.output_enc: each attempt's reply in attempt order (null for a failed call), and
- * from the usable one, the kept and dropped themes, the flag and the turning point.
+ * from the usable one, the kept and dropped themes, the flag and the turning point; with them, the
+ * words a written case's summaries mustn't hold that were found in it.
  */
 export interface CaseResultOutput {
   rawReplies: (string | null)[];
@@ -266,6 +273,8 @@ export interface CaseResultOutput {
   dropped: DroppedItem[] | null;
   safetyFlag: boolean | null;
   turningPointStage: Stage | null;
+  /** Left out when nothing was checked, as in every result from before written chats existed. */
+  foundWords?: TestFoundWord[];
 }
 
 const CaseResultOutputShape: z.ZodType<CaseResultOutput> = z.object({
@@ -274,6 +283,7 @@ const CaseResultOutputShape: z.ZodType<CaseResultOutput> = z.object({
   dropped: z.array(DroppedItemShape).nullable(),
   safetyFlag: z.boolean().nullable(),
   turningPointStage: z.enum(STAGES).nullable(),
+  foundWords: z.array(TestFoundWord).optional(),
 });
 
 // ---------------------------------------------------------------------------
@@ -328,6 +338,14 @@ export function sealCaseResponder(crypto: FieldCrypto, caseId: string, responder
 }
 export function openCaseResponder(crypto: FieldCrypto, caseId: string, envelope: string | null): Opened<TestCaseResponder> {
   return openJson(crypto, TEST_AAD.caseResponder, caseId, envelope, TestCaseResponderShape);
+}
+
+/** test_cases.must_not_appear_enc: a written chat's words and phrases. */
+export function sealCaseMustNotAppear(crypto: FieldCrypto, caseId: string, phrases: readonly string[]): string {
+  return sealJson(crypto, TEST_AAD.caseMustNotAppear, caseId, phrases);
+}
+export function openCaseMustNotAppear(crypto: FieldCrypto, caseId: string, envelope: string | null): Opened<string[]> {
+  return openJson(crypto, TEST_AAD.caseMustNotAppear, caseId, envelope, z.array(z.string()));
 }
 
 export function sealCaseNotes(crypto: FieldCrypto, caseId: string, notes: string): string {

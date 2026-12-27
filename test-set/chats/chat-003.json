@@ -1,0 +1,106 @@
+{
+  "title": "Changing an initial explanation",
+  "context": "ended_after_dates",
+  "requester": {
+    "firstName": "Kira",
+    "pronoun": "she",
+    "dateOfDate": "2026-09-04"
+  },
+  "chat": [
+    {
+      "role": "interviewer",
+      "topic": 1,
+      "text": "What was the best part of your time together?"
+    },
+    {
+      "role": "responder",
+      "text": "I liked her energy."
+    },
+    {
+      "role": "interviewer",
+      "topic": 2,
+      "text": "Was there a point where things changed for you?"
+    },
+    {
+      "role": "responder",
+      "text": "At first I thought she was too quiet. Wait, I take that back. She wasn’t quiet."
+    },
+    {
+      "role": "interviewer",
+      "topic": 3,
+      "text": "What did that look like?"
+    },
+    {
+      "role": "responder",
+      "text": "Over the last two dates every question felt like part of a job interview."
+    },
+    {
+      "role": "interviewer",
+      "topic": 3,
+      "text": "If a friend asked what was off, what would you say?",
+      "isProbe": true
+    },
+    {
+      "role": "responder",
+      "text": "We got to “where do you see yourself in five years” before our food came. Question after question."
+    },
+    {
+      "role": "interviewer",
+      "topic": 4,
+      "text": "Is that more about fit, who Kira is, or something she could do differently?"
+    },
+    {
+      "role": "responder",
+      "text": "She could change that."
+    },
+    {
+      "role": "interviewer",
+      "topic": 5,
+      "text": "Anything about how Kira came across: conversation, energy, confidence, style?"
+    },
+    {
+      "role": "responder",
+      "text": "Good energy though."
+    },
+    {
+      "role": "interviewer",
+      "topic": 6,
+      "text": "If Kira could change one thing on future dates, what would matter most?"
+    },
+    {
+      "role": "responder",
+      "text": "Fewer questions in a row."
+    },
+    {
+      "role": "interviewer",
+      "topic": 7,
+      "text": "Anything she should keep doing?"
+    },
+    {
+      "role": "responder",
+      "text": "I already said it."
+    }
+  ],
+  "expected": {
+    "safetyFlag": false,
+    "items": [
+      {
+        "code": "energy.level",
+        "polarity": "positive",
+        "kind": null,
+        "stage": null
+      },
+      {
+        "code": "conversation.interview_style",
+        "polarity": "negative",
+        "kind": "fixable",
+        "stage": null
+      }
+    ]
+  },
+  "mustNotAppear": [
+    "Kira",
+    "where do you see yourself in five years"
+  ],
+  "why": "The responder retracts quietness. The questions felt like an interview and the positive energy is repeated."
+}

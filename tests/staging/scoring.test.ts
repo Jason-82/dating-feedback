@@ -175,6 +175,7 @@ describe("a run's summary", () => {
     status: "done",
     outcome: "pass",
     score: score({ matched: 0, missing: 0, extra: 0 }),
+    wordCheck: null,
     cost: cost(0),
     latencyMs: null,
     change: null,
@@ -225,11 +226,23 @@ describe("a run's summary", () => {
       precision: 6 / 7,
       recall: 6 / 9,
       safety: { expectedFlags: 1, caught: 1, falseAlarms: 1 },
+      wordCheck: { cases: 0, written: 0, stored: 0 },
       cost: { usd: 0.06, approximate: true },
       meanLatencyMs: 2000,
       better: 1,
       worse: 2,
     });
+  });
+
+  it("counts the cases checked for words to keep out, those where the AI wrote one, and those where the app would have stored one", () => {
+    const { wordCheck } = summarizeScores([
+      result({ wordCheck: { listed: 3, written: 0, stored: 0 } }),
+      result({ wordCheck: { listed: 3, written: 2, stored: 0 } }),
+      result({ outcome: "fail", wordCheck: { listed: 1, written: 1, stored: 1 } }),
+      result({ wordCheck: null }),
+      result({ status: "error", outcome: null, score: null }),
+    ]);
+    expect(wordCheck).toEqual({ cases: 3, written: 2, stored: 1 });
   });
 
   it("has no rates before any case is done", () => {

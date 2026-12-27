@@ -23,12 +23,17 @@ import {
   caseResultAttempt,
   caseResultOutputOf,
   isUnreadable,
+  openCaseMustNotAppear,
   openCaseResponder,
   openCaseTranscript,
   sealResultOutput,
+  transcriptEntriesOf,
+  type CaseResultOutput,
 } from "./codecs";
 import { serverSideFallbackFor } from "./models";
 import { extractedFromKept, scoreExtraction } from "./scoring";
+import { writtenSummaries } from "./views";
+import { checkSummaries } from "./word-check";
 
 export type { TestExtractionTarget } from "../../jobs/queue";
 
@@ -206,6 +211,8 @@ type RunRow = typeof testCaseRuns.$inferSelect;
 interface PreparedCase {
   input: Omit<ExtractionInput, "logFields">;
   expected: TestCaseExpected;
+  /** A written chat's words no summary may hold; none for a saved answer. */
+  mustNotAppear: string[];
 }
 
 async function runCaseBatch(ctx: AppContext, runId: string, batch: number): Promise<RunOutcome> {
@@ -283,13 +290,17 @@ async function prepareCases(ctx: AppContext, caseIds: string[]): Promise<Map<str
   for (const row of rows) {
     const transcript = openCaseTranscript(ctx.crypto, row.id, row.transcriptEnc);
     const responder = openCaseResponder(ctx.crypto, row.id, row.responderEnc);
+    const mustNotAppear = openCaseMustNotAppear(ctx.crypto, row.id, row.mustNotAppearEnc);
     const expected = TestCaseExpected.safeParse(row.expected);
-    if (transcript === null || isUnreadable(transcript) || responder === null || isUnreadable(responder) || !expected.success) continue;
-    // Extraction never reads an entry's time; the case kept none, so its own creation stands in.
-    const at = row.createdAt.toISOString();
+    if (transcript === null || isUnreadable(transcript) || responder === null || isUnreadable(responder) || isUnreadable(mustNotAppear) || !expected.success) continue;
     prepared.set(row.id, {
-      input: { context: contextOf(row.context), entries: transcript.entries.map((entry) => ({ ...entry, at })), requesterFirstName: responder.requesterFirstName },
+      input: {
+        context: contextOf(row.context),
+        entries: transcriptEntriesOf(transcript.entries, row.createdAt),
+        requesterFirstName: responder.requesterFirstName,
+      },
       expected: expected.data,
+      mustNotAppear: mustNotAppear ?? [],
     });
   }
   return prepared;
@@ -321,11 +332,14 @@ async function writeCaseResult(
     if (outcome.kind === "deferred" && outcome.why === "over_budget") return finish({ status: "queued", startedAt: null });
 
     const records = outcome.attempts.map((attempt) => ({ attempt, call: recordedCallOf(attempt.result) }));
+    const output = caseResultOutputOf(records.map(({ attempt, call }) => ({ call, judgement: attempt.judgement })));
+    const words = outcome.kind === "usable" ? wordsFound(prepared, output) : null;
     const kept = {
       attempts: records.map(({ attempt, call }) =>
         caseResultAttempt({ attempt: attempt.attempt, model: attempt.model, effort: attempt.effort, promptChars: attempt.promptChars, call, judgement: attempt.judgement }),
       ),
-      outputEnc: sealResultOutput(tx.crypto, result.id, caseResultOutputOf(records.map(({ attempt, call }) => ({ call, judgement: attempt.judgement })))),
+      outputEnc: sealResultOutput(tx.crypto, result.id, words ? { ...output, foundWords: words.found } : output),
+      wordCheck: words?.check ?? null,
       finishedAt: now,
     };
     switch (outcome.kind) {
@@ -339,6 +353,16 @@ async function writeCaseResult(
       case "deferred":
         return finish({ ...kept, status: "error", error: "config_error", configProblem: outcome.configProblem });
     }
+  });
+}
+
+/** A written case's words looked for in the usable reply, the last one; null for a saved answer, which has none. It says nothing about passing. */
+function wordsFound(prepared: PreparedCase, output: CaseResultOutput): ReturnType<typeof checkSummaries> | null {
+  if (prepared.mustNotAppear.length === 0) return null;
+  return checkSummaries({
+    mustNotAppear: prepared.mustNotAppear,
+    written: writtenSummaries(output.rawReplies.at(-1) ?? null),
+    stored: (output.kept ?? []).flatMap(({ item }) => item.paraphrase ?? []),
   });
 }
 

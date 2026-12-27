@@ -3,12 +3,14 @@ import type {
   TestDroppedItemView,
   TestEstimate,
   TestExtractionLimits,
+  TestFoundWord,
   TestItemView,
   TestModelOption,
   TestModelStatus,
   TestRunResultView,
   TestScore,
   TestTurnAttemptView,
+  TestWordCheck,
 } from "@/lib/contracts";
 import {
   FIRST_IMPRESSION_MINUTES,
@@ -147,6 +149,7 @@ export const LINE_SOURCE_LABELS: Record<TestChatLine["source"], string> = {
   ai: "AI",
   script: "Script",
   fixed_copy: "Fixed text",
+  written: "Written",
   responder: "Responder",
 };
 
@@ -473,6 +476,16 @@ export const CHANGE_LABELS: Record<NonNullable<TestRunResultView["change"]>, str
   same: "Same as last time",
   new: "First run on this model and effort",
 };
+
+/** Whether the AI's summaries hold what a written chat's mustn't: its names, places and quotes. */
+export function wordCheckText({ listed, written }: TestWordCheck): string {
+  return `Names, places and quotes to keep out: ${written === 0 ? `none in the AI's summaries (${listed} checked)` : `${written} of ${listed} in the AI's summaries`}.`;
+}
+
+/** One of those words, and whether the app would have kept it: it may have taken it out, or dropped the theme it was in. */
+export function foundWordText({ phrase, stored }: TestFoundWord): string {
+  return `“${phrase}”: the app ${stored ? "would have stored it" : "wouldn't have stored it"}.`;
+}
 
 export const EXPERIMENT_STATUS_LABELS: Record<TestExperimentStatusCode, string> = {
   queued: "Waiting for the next background run…",
